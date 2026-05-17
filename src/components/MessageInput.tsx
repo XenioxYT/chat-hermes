@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ClipboardEvent, type DragEvent } from "react"
-import { FileUp, Loader2, SendHorizontal, Sparkles, X, BrainCircuit, Check, ChevronDown, Square } from "lucide-react"
+import { FileUp, Loader2, SendHorizontal, Sparkles, X, Square } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
+import { ModelPicker } from "./ModelPicker"
 
 export interface ModelProvider {
   slug: string
@@ -45,9 +46,6 @@ export default function MessageInput({
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [files, setFiles] = useState<File[]>([])
-  const [modelDropdownOpen, setModelDropdownOpen] = useState(false)
-  const dropdownRef = useRef<HTMLDivElement>(null)
-  const modelButtonRef = useRef<HTMLButtonElement>(null)
   const [isDragging, setIsDragging] = useState(false)
   const dragCounterRef = useRef(0)
 
@@ -130,23 +128,6 @@ export default function MessageInput({
     }
   }, [value])
 
-  // Close dropdown on outside click
-  useEffect(() => {
-    if (!modelDropdownOpen) return
-    const handleClick = (e: MouseEvent) => {
-      if (
-        dropdownRef.current &&
-        !dropdownRef.current.contains(e.target as Node) &&
-        modelButtonRef.current &&
-        !modelButtonRef.current.contains(e.target as Node)
-      ) {
-        setModelDropdownOpen(false)
-      }
-    }
-    document.addEventListener("mousedown", handleClick)
-    return () => document.removeEventListener("mousedown", handleClick)
-  }, [modelDropdownOpen])
-
   const handleSend = () => {
     if (!canSend) return
     onSend(files)
@@ -165,25 +146,10 @@ export default function MessageInput({
     }
   }
 
-  const handleModelSelect = (providerSlug: string, modelId: string) => {
-    console.log("[ModelSelector] User selected:", modelId, "from provider:", providerSlug)
-    setModelDropdownOpen(false)
-    onModelChange?.(providerSlug, modelId)
-  }
 
-  // Truncate model name for display
   const displayModel = currentModel
     ? (currentModel.includes("/") ? currentModel.split("/").pop()! : currentModel)
     : "No model"
-
-  // Group models by provider and organise into sections
-  const providerSections = providers
-    .filter((p) => p.models.length > 0)
-    .map((p) => ({
-      ...p,
-      displayModels: p.models.length > 20 ? p.models.slice(0, 20) : p.models,
-      extra: p.models.length > 20 ? p.models.length - 20 : 0,
-    }))
 
   return (
     <div
@@ -276,109 +242,17 @@ export default function MessageInput({
             </div>
 
             <div className="flex items-center gap-2">
-              {/* Model selector badge */}
-              {modelLoading ? (
-                <div className="h-5 w-20 animate-pulse rounded-full bg-muted/50" />
-              ) : currentModel ? (
-                <div className="relative">
-                  <button
-                    ref={modelButtonRef}
-                    type="button"
-                    onClick={() => setModelDropdownOpen(!modelDropdownOpen)}
-                    disabled={modelChanging}
-                    className={cn(
-                      "flex items-center gap-1.5 rounded-lg border border-border/50 px-2.5 py-1 text-[11px] transition-colors",
-                      "text-muted-foreground/60 hover:border-primary/30 hover:text-foreground",
-                      modelChanging && "animate-pulse opacity-60",
-                    )}
-                    title={`Current model: ${currentModel}`}
-                  >
-                    <BrainCircuit className="size-3" />
-                    <span className="max-w-24 truncate">{displayModel}</span>
-                    <ChevronDown className="size-2.5 opacity-50" />
-                  </button>
-
-                  {/* Dropdown */}
-                  {modelDropdownOpen && (
-                    <div
-                      ref={dropdownRef}
-                      className={cn(
-                        "absolute bottom-full right-0 z-50 mb-2 w-72",
-                        "max-h-[60vh] overflow-y-auto rounded-xl border border-border/70",
-                        "bg-card/60 shadow-xl backdrop-blur-2xl",
-                        "animate-in fade-in zoom-in-95",
-                        "duration-150 ease-out",
-                      )}
-                    >
-                      <div className="sticky top-0 z-10 border-b border-border/50 bg-card px-3 py-2 text-xs font-medium text-muted-foreground">
-                        Select model
-                      </div>
-
-                      {providerSections.length === 0 ? (
-                        <div className="px-3 py-4 text-center text-xs text-muted-foreground">
-                          No models available
-                        </div>
-                      ) : (
-                        providerSections.map((provider) => (
-                          <div key={provider.slug}>
-                            <div className="flex items-center gap-2 border-b border-border/30 bg-muted/30 px-3 py-1.5">
-                              <span className="text-xs font-medium text-muted-foreground">
-                                {provider.name}
-                              </span>
-                              {provider.is_current && (
-                                <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">
-                                  active
-                                </span>
-                              )}
-                            </div>
-                            {provider.displayModels.map((modelId) => {
-                              const shortName = modelId.includes("/")
-                                ? modelId.split("/").pop()!
-                                : modelId
-                              const isActive =
-                                modelId === currentModel &&
-                                provider.slug === currentProvider
-                              return (
-                                <button
-                                  key={`${provider.slug}-${modelId}`}
-                                  type="button"
-                                  onClick={() =>
-                                    handleModelSelect(provider.slug, modelId)
-                                  }
-                                  className={cn(
-                                    "flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors",
-                                    "hover:bg-accent/50",
-                                    isActive && "bg-accent/30 font-medium text-foreground",
-                                  )}
-                                >
-                                  <span
-                                    className={cn(
-                                      "flex-1 truncate",
-                                      isActive
-                                        ? "text-foreground"
-                                        : "text-muted-foreground",
-                                    )}
-                                  >
-                                    {shortName}
-                                  </span>
-                                  {isActive && (
-                                    <Check className="size-3 shrink-0 text-primary" />
-                                  )}
-                                </button>
-                              )
-                            })}
-                            {provider.extra > 0 && (
-                              <div className="px-3 py-1 text-[10px] text-muted-foreground/60">
-                                +{provider.extra} more models
-                              </div>
-                            )}
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  )}
-                </div>
-              ) : null}
+              {/* Model picker */}
+              <ModelPicker
+                currentModel={currentModel}
+                currentProvider={currentProvider}
+                currentProviderLabel=""
+                providers={providers}
+                modelLoading={modelLoading}
+                modelChanging={modelChanging}
+                displayModel={displayModel}
+                onModelChange={(provider, model) => onModelChange?.(provider, model)}
+              />
 
               {isStreaming && hasTextOrFiles ? (
                 <>

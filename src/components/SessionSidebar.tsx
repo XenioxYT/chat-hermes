@@ -344,7 +344,7 @@ export default function SessionSidebar({
               className={cn(
                 "absolute right-0 top-0 z-50 w-44",
                 "rounded-[6px] border border-border/70",
-                "bg-card/60 shadow-xl backdrop-blur-2xl",
+                "bg-card shadow-xl",
                 "animate-in fade-in zoom-in-95",
                 "duration-150 ease-out",
                 "overflow-hidden",

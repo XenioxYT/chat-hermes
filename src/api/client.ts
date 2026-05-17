@@ -71,7 +71,6 @@ export interface Session {
   message_count: number
   pinned: number
   archived: number
-  slug?: string
 }
 
 /** User colour settings */
@@ -323,6 +322,17 @@ export async function sendMessage(
     throw new ChatError("Not authenticated", 401)
   }
 
+  // ---- TTFT: start timing ----
+  const t0 = performance.now()
+  let t_headers: number | null = null
+  let t_first_event: number | null = null
+  let t_first_reasoning: number | null = null
+  let t_first_response: number | null = null
+  let t_done: number | null = null
+  let firstEventType: string | null = null
+
+  console.log("[TTFT t0=" + (performance.now() - t0).toFixed(1) + "] Sending message (session=" + (sessionId || "new") + ', text="' + message.slice(0, 50) + '")')
+
   let response: Response
   if (files.length > 0) {
     const form = new FormData()
@@ -350,6 +360,9 @@ export async function sendMessage(
       }),
     })
   }
+
+  t_headers = performance.now()
+  console.log(`[TTFT t0→headers: ${(t_headers - t0).toFixed(1)}ms] HTTP ${response.status} received`)
 
   if (!response.ok) {
     if (response.status === 401) {
@@ -402,6 +415,27 @@ export async function sendMessage(
 
         try {
           const event: StreamEvent = JSON.parse(jsonStr)
+
+          // ---- TTFT: track first events ----
+          const now = performance.now()
+          if (t_first_event === null) {
+            t_first_event = now
+            firstEventType = event.type
+            console.log(`[TTFT t0→first_event: ${(t_first_event - t0).toFixed(1)}ms] type="${event.type}"`)
+          }
+          if (event.type === "reasoning" && t_first_reasoning === null) {
+            t_first_reasoning = now
+            console.log(`[TTFT t0→first_reasoning: ${(t_first_reasoning - t0).toFixed(1)}ms]`)
+          }
+          if ((event.type === "response" || event.type === "replace") && t_first_response === null) {
+            t_first_response = now
+            console.log(`[TTFT t0→first_response: ${(t_first_response - t0).toFixed(1)}ms] "${(event.content || "").slice(0, 40)}"`)
+          }
+          if (event.type === "done") {
+            t_done = now
+            console.log(`[TTFT t0→done: ${(t_done - t0).toFixed(1)}ms] msgId=${event.message_id}`)
+            console.log(`[TTFT SUMMARY] headers=${(t_headers! - t0).toFixed(0)}ms | first_event(${firstEventType})=${(t_first_event! - t0).toFixed(0)}ms | first_reasoning=${t_first_reasoning ? (t_first_reasoning - t0).toFixed(0) : "N/A"}ms | first_response=${t_first_response ? (t_first_response - t0).toFixed(0) : "N/A"}ms | done=${(t_done - t0).toFixed(0)}ms`)
+          }
 
           // Debug: log key events for interactive features
           if (event.type === "interaction" && event.interaction) {
@@ -626,17 +660,6 @@ export async function toggleArchiveSession(sessionId: string): Promise<void> {
   await apiRequest<void>(`/api/sessions/${sessionId}/archive`, {
     method: "POST",
   })
-}
-
-export async function fetchSessionBySlug(slug: string): Promise<Session | null> {
-  try {
-    const data = await apiRequest<{ session: Session }>(
-      `/api/sessions/slug/${encodeURIComponent(slug)}`,
-    )
-    return data.session
-  } catch {
-    return null
-  }
 }
 
 /**

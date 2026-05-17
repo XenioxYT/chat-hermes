@@ -22,7 +22,6 @@ import {
   renameSession,
   togglePinSession,
   toggleArchiveSession,
-  fetchSessionBySlug,
 } from "../api/client"
 import type { ModelInfo, ModelProvider } from "../api/client"
 import { Button } from "@/components/ui/button"
@@ -158,6 +157,7 @@ export default function ChatPage() {
   const [isStreaming, setIsStreaming] = useState(false)
   const isStreamingRef = useRef(false)
   const resumingStreamsRef = useRef<Set<string>>(new Set())
+  const sendT0Ref = useRef(0)
   // Keep the ref in sync with the React state for re-render-triggering checks
   const updateStreamingState = useCallback((val: boolean) => {
     isStreamingRef.current = val
@@ -208,22 +208,10 @@ export default function ChatPage() {
     return () => clearInterval(interval)
   }, [])
 
-  // On mount, check URL hash for a conversation slug and navigate to it
+  // On mount, check URL hash for a conversation fragment and navigate to it
   useEffect(() => {
     const hash = window.location.hash.slice(1) // remove '#'
     if (!hash) return
-    // Try slug lookup first
-    const slugMatch = hash.match(/^slug=(.+)$/)
-    if (slugMatch) {
-      const slug = slugMatch[1]
-      fetchSessionBySlug(slug).then((session) => {
-        if (session) {
-          handleSelectSession(session.session_id)
-        }
-      })
-      return
-    }
-    // Fallback: session fragment from URL
     const sessionMatch = hash.match(/^session=(.+)$/)
     if (sessionMatch) {
       const frag = sessionMatch[1]
@@ -236,11 +224,6 @@ export default function ChatPage() {
         }
       })
     }
-  }, [])
-
-  useEffect(() => {
-    // Load model info in a separate effect so it doesn't delay chat rendering
-    loadModelInfo()
   }, [])
 
   useEffect(() => {
@@ -287,6 +270,11 @@ export default function ChatPage() {
     }
   }
 
+  useEffect(() => {
+    // Load model info in a separate effect so it doesn't delay chat rendering
+    loadModelInfo()
+  }, [])
+
   const handleSelectSession = (sessionId: string) => {
     if (isStreamingRef.current) return
     setActiveSessionId(sessionId)
@@ -296,14 +284,8 @@ export default function ChatPage() {
     } else {
       requestAnimationFrame(() => onContent())
     }
-    // Update URL hash with session slug
-    const session = sessions.find((s) => s.session_id === sessionId)
-    if (session?.slug) {
-      window.history.replaceState(null, "", `#slug=${session.slug}`)
-    } else {
-      // Fallback: use a fragment from the session ID so the URL still reflects the active conversation
-      window.history.replaceState(null, "", `#session=${sessionId.slice(0, 12)}`)
-    }
+    // Update URL hash with session ID fragment
+    window.history.replaceState(null, "", `#session=${sessionId.slice(0, 12)}`)
   }
 
   const handleNewSession = () => {
@@ -358,6 +340,13 @@ export default function ChatPage() {
 
   const handleStreamEvent = (event: StreamEvent) => {
     const content = event.content || ""
+    const evtT0 = performance.now()
+    if (event.type === "typing") {
+      console.log(`[TTFT-stream] typing event received at t=${(evtT0 - sendT0Ref.current).toFixed(0)}ms`)
+    }
+    if (event.type === "status") {
+      console.log(`[TTFT-stream] status="${event.status}" event received at t=${(evtT0 - sendT0Ref.current).toFixed(0)}ms`)
+    }
     // Issue 3 debug: track done event
     if (event.type === "done") {
       console.log("[FINALIZE] done event received, session:", event.session_id, "msgId:", event.message_id)
@@ -502,6 +491,10 @@ export default function ChatPage() {
     const text = input.trim()
     if ((!text && files.length === 0) || (loading && !isStreamingRef.current)) return
 
+    const sendT0 = performance.now()
+    sendT0Ref.current = sendT0
+    console.log(`[TTFT-handleSend t0] handleSend invoked`)
+
     // If the agent is currently streaming, send as a /steer command
     if (isStreamingRef.current) {
       if (!text) return
@@ -630,13 +623,18 @@ export default function ChatPage() {
     // Always scroll to bottom when user sends — don't rely on sticky state
     scrollToBottom()
 
+    console.log(`[TTFT-handleSend] pre-send UI update took ${(performance.now() - sendT0).toFixed(0)}ms, now calling sendMessage()`)
+
     try {
+      const t_await_msg = performance.now()
       const returnedSessionId = await sendMessage(
         text,
         currentSessionId,
         handleStreamEvent,
         files,
       )
+      const t_post_stream = performance.now()
+      console.log(`[TTFT-handleSend] sendMessage() returned in ${(t_post_stream - sendT0).toFixed(0)}ms`)
 
       const finalSessionId = returnedSessionId || currentSessionId || ""
 
@@ -690,18 +688,18 @@ export default function ChatPage() {
         setActiveSessionId(finalSessionId)
       }
 
+      const t_loadSessions = performance.now()
       await loadSessions()
+      console.log(`[TTFT-handleSend] loadSessions() took ${(performance.now() - t_loadSessions).toFixed(0)}ms`)
 
-      // Update URL hash with the slug from the refreshed session list
+      // Update URL hash with the session ID fragment
+      const t_fetchSessions = performance.now()
       const updatedSessions = await fetchSessions()
+      console.log(`[TTFT-handleSend] fetchSessions() took ${(performance.now() - t_fetchSessions).toFixed(0)}ms`)
       setSessions(updatedSessions)
-      const activeSessionFromList = updatedSessions.find(
-        (s) => s.session_id === (finalSessionId || currentSessionId)
-      )
-      if (activeSessionFromList?.slug) {
-        window.history.replaceState(null, "", `#slug=${activeSessionFromList.slug}`)
-      } else if (finalSessionId || currentSessionId) {
-        window.history.replaceState(null, "", `#session=${(finalSessionId || currentSessionId || "").slice(0, 12)}`)
+      const sid = finalSessionId || currentSessionId
+      if (sid) {
+        window.history.replaceState(null, "", `#session=${sid.slice(0, 12)}`)
       }
     } catch (err: any) {
       const errorMsg =
