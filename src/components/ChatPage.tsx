@@ -6,7 +6,7 @@ import SessionSidebar from "./SessionSidebar"
 import MessageList from "./MessageList"
 import MessageInput from "./MessageInput"
 import { useAutoScroll } from "../hooks/useAutoScroll"
-import type { ChatInteraction, ChatMessage, Session, StreamEvent } from "../api/client"
+import type { ChatInteraction, ChatMessage, Session, StreamEvent, ProcessEvent } from "../api/client"
 import {
   sendMessage,
   streamSession,
@@ -22,12 +22,14 @@ import {
   renameSession,
   togglePinSession,
   toggleArchiveSession,
+  connectProcessEvents,
 } from "../api/client"
 import type { ModelInfo, ModelProvider } from "../api/client"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import ArtifactRenderer from "./ArtifactRenderer"
+import { ProcessNotification } from "./ProcessNotification"
 
 // ── Command panel configurations ──────────────────────────────────────────
 
@@ -166,6 +168,11 @@ export default function ChatPage() {
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const [sidebarArtifact, setSidebarArtifact] = useState<{ code: string; language: string } | null>(null)
 
+  // Process notification state
+  const [processEvents, setProcessEvents] = useState<ProcessEvent[]>([])
+  const [dismissedPills, setDismissedPills] = useState<Set<string>>(new Set())
+  const processSseRef = useRef<AbortController | null>(null)
+
   const user = getStoredUser()
 
   // Single auto-scroll hook — manages the scroll container ref, sticky tracking,
@@ -273,6 +280,25 @@ export default function ChatPage() {
   useEffect(() => {
     // Load model info in a separate effect so it doesn't delay chat rendering
     loadModelInfo()
+  }, [])
+
+  // ── Process event SSE connection ──────────────────────────────────────
+  useEffect(() => {
+    if (!user) return
+
+    const controller = connectProcessEvents((event: ProcessEvent) => {
+      setProcessEvents((prev) => [...prev, event])
+    })
+    processSseRef.current = controller
+
+    return () => {
+      controller.abort()
+      processSseRef.current = null
+    }
+  }, [user])
+
+  const handleDismiss = useCallback((eventKey: string) => {
+    setDismissedPills((prev) => new Set(prev).add(eventKey))
   }, [])
 
   const handleSelectSession = (sessionId: string) => {
@@ -1022,6 +1048,36 @@ export default function ChatPage() {
               </div>
             </div>
           )}
+
+          {/* Process notifications */}
+          {processEvents.length > 0 && (
+            <div className="pointer-events-auto px-4 pb-2">
+              <div className="mx-auto max-w-3xl space-y-2">
+                <AnimatePresence>
+                  {processEvents.map((evt) => {
+                    const eventKey = `${evt.session_id}-${evt.event_type}`
+                    const isDismissed = dismissedPills.has(eventKey)
+
+                    return (
+                      !isDismissed && (
+                        <ProcessNotification
+                          key={eventKey}
+                          event={evt}
+                          onDismiss={() => handleDismiss(eventKey)}
+                          onRemove={() => {
+                            setProcessEvents((prev) =>
+                              prev.filter((e) => e.session_id !== evt.session_id),
+                            )
+                          }}
+                        />
+                      )
+                    )
+                  })}
+                </AnimatePresence>
+              </div>
+            </div>
+          )}
+
           <MessageInput
             value={input}
             onChange={setInput}

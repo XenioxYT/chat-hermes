@@ -695,4 +695,54 @@ export function localMediaUrl(absolutePath: string): string {
   return `${API_BASE}/api/media?path=${encodeURIComponent(absolutePath)}&token=${encodeURIComponent(token || "")}`
 }
 
+// ---------------------------------------------------------------------------
+// Process event streaming (/api/events SSE)
+// ---------------------------------------------------------------------------
 
+/** SSE process event received from /api/events */
+export interface ProcessEvent {
+  type: "process_event"
+  event_type: string
+  session_id: string
+  command: string
+  exit_code?: number
+  output: string
+  pattern?: string
+  message?: string
+}
+
+/** Callback for process events */
+export type OnProcessEvent = (event: ProcessEvent) => void
+
+/**
+ * Connect to /api/events SSE for background process completion notifications.
+ * Auto-reconnects on drop (EventSource built-in). Returns an AbortController.
+ */
+export function connectProcessEvents(onEvent: OnProcessEvent): AbortController {
+  const controller = new AbortController()
+  const token = getToken()
+  if (!token) return controller
+
+  const url = `${API_BASE}/api/events?token=${encodeURIComponent(token)}`
+  const source = new EventSource(url)
+
+  source.onmessage = (msg) => {
+    try {
+      onEvent(JSON.parse(msg.data))
+    } catch {
+      // skip malformed
+    }
+  }
+
+  source.onerror = () => {
+    // EventSource auto-reconnects
+  }
+
+  const origAbort = controller.abort.bind(controller)
+  controller.abort = () => {
+    source.close()
+    origAbort()
+  }
+
+  return controller
+}
