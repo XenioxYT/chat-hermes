@@ -194,6 +194,16 @@ export function getToken(): string | null {
 
 export function setToken(token: string): void {
   localStorage.setItem(TOKEN_KEY, token)
+  // Notify native Android wrapper of token for push notification registration
+  try {
+    if ((window as any).ReactNativeWebView) {
+      (window as any).ReactNativeWebView.postMessage(
+        JSON.stringify({ type: 'token', token })
+      )
+    }
+  } catch {
+    // Not running inside a WebView wrapper — silently ignore
+  }
 }
 
 export function clearToken(): void {

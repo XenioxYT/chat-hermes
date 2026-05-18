@@ -3,7 +3,7 @@
  *
  * A comprehensive markdown rendering component that handles:
  * - GitHub Flavored Markdown (tables, task lists, strikethrough, etc.)
- * - LaTeX math (inline with $...$ and block with $$...$$)
+ * - LaTeX math (block with $$...$$ only; single $ is literal to avoid price mangling)
  * - Syntax-highlighted code blocks with copy buttons
  * - Standard formatting (bold, italic, links, images)
  *
@@ -365,7 +365,7 @@ export default function MarkdownRenderer({ content, onArtifactSidebar }: Markdow
       <ReactMarkdown
         // Plugins: GFM adds tables, strikethrough, task lists, etc.
         // Math plugins add $...$ and $$...$$ LaTeX support
-        remarkPlugins={[remarkGfm, remarkMath]}
+        remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: false }]]}
         rehypePlugins={[[rehypeKatex, { throwOnError: false, strict: false }]]}
         components={{
           // Code blocks with syntax highlighting

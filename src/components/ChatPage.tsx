@@ -215,22 +215,29 @@ export default function ChatPage() {
     return () => clearInterval(interval)
   }, [])
 
-  // On mount, check URL hash for a conversation fragment and navigate to it
+  // On mount, check URL hash for a conversation fragment and navigate to it.
+  // Also listen for hashchange events (e.g. from push notification taps).
   useEffect(() => {
-    const hash = window.location.hash.slice(1) // remove '#'
-    if (!hash) return
-    const sessionMatch = hash.match(/^session=(.+)$/)
-    if (sessionMatch) {
-      const frag = sessionMatch[1]
-      // Try to find a matching session by the fragment prefix
-      fetchSessions().then((sessions) => {
-        const found = sessions.find((s) => s.session_id.startsWith(frag))
-        if (found) {
-          setSessions(sessions)
-          handleSelectSession(found.session_id)
-        }
-      })
+    function handleHash() {
+      const hash = window.location.hash.slice(1) // remove '#'
+      if (!hash) return
+      const sessionMatch = hash.match(/^session=(.+)$/)
+      if (sessionMatch) {
+        const frag = sessionMatch[1]
+        // Try to find a matching session by the fragment prefix
+        fetchSessions().then((sessions) => {
+          const found = sessions.find((s) => s.session_id.startsWith(frag))
+          if (found) {
+            setSessions(sessions)
+            handleSelectSession(found.session_id)
+          }
+        })
+      }
     }
+
+    handleHash()
+    window.addEventListener("hashchange", handleHash)
+    return () => window.removeEventListener("hashchange", handleHash)
   }, [])
 
   useEffect(() => {
@@ -916,21 +923,52 @@ export default function ChatPage() {
   }
 
   return (
-    <div className="flex h-screen bg-background text-foreground">
-      <SessionSidebar
-        sessions={sessions}
-        activeSessionId={activeSessionId}
-        onSelect={handleSelectSession}
-        onNew={handleNewSession}
-        onDelete={handleDeleteSession}
-        onRename={handleRenameSession}
-        onTogglePin={handleTogglePin}
-        onToggleArchive={handleToggleArchive}
-        open={sidebarOpen}
-      />
+    <div className="flex h-dvh bg-background text-foreground">
+      {/* Mobile drawer backdrop */}
+      {sidebarOpen && (
+        <div
+          className="sidebar-backdrop md:hidden"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
+      {/* Desktop sidebar — inline */}
+      <div className="hidden md:block">
+        <SessionSidebar
+          sessions={sessions}
+          activeSessionId={activeSessionId}
+          onSelect={handleSelectSession}
+          onNew={handleNewSession}
+          onDelete={handleDeleteSession}
+          onRename={handleRenameSession}
+          onTogglePin={handleTogglePin}
+          onToggleArchive={handleToggleArchive}
+          open={sidebarOpen}
+        />
+      </div>
+
+      {/* Mobile sidebar — overlay drawer */}
+      <div
+        className={cn(
+          "sidebar-drawer-mobile md:hidden",
+          sidebarOpen ? "block" : "hidden",
+        )}
+      >
+        <SessionSidebar
+          sessions={sessions}
+          activeSessionId={activeSessionId}
+          onSelect={(id) => { handleSelectSession(id); setSidebarOpen(false) }}
+          onNew={() => { handleNewSession(); setSidebarOpen(false) }}
+          onDelete={handleDeleteSession}
+          onRename={handleRenameSession}
+          onTogglePin={handleTogglePin}
+          onToggleArchive={handleToggleArchive}
+          open={true}
+        />
+      </div>
 
       <div className="relative flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center justify-between border-b border-border/40 bg-background/40 px-3 py-2.5 backdrop-blur-2xl">
+        <header className="chat-header flex items-center justify-between border-b border-border/40 bg-background/40 px-3 py-2.5 backdrop-blur-2xl">
           <div className="flex items-center gap-2">
             <Button
               variant="ghost"
@@ -942,7 +980,7 @@ export default function ChatPage() {
             </Button>
             <Button variant="outline" size="sm" onClick={handleNewSession}>
               <Plus className="size-3.5" />
-              New chat
+              <span className="new-chat-label">New chat</span>
             </Button>
           </div>
 
@@ -950,7 +988,7 @@ export default function ChatPage() {
             {modelLoading ? (
               <div className="h-6 w-24 animate-pulse rounded-full bg-muted/50" />
             ) : (
-              <Badge variant="outline" className="hidden border-border/70 bg-card text-xs text-muted-foreground sm:inline-flex">
+              <Badge variant="outline" className="desktop-badge hidden border-border/70 bg-card text-xs text-muted-foreground sm:inline-flex">
                 {activeSessionId ? "Web Chat" : "No conversation"}
               </Badge>
             )}
@@ -963,15 +1001,17 @@ export default function ChatPage() {
               {darkMode ? <Sun className="size-4" /> : <Moon className="size-4" />}
             </Button>
             {user && (
-              <Button variant="ghost" size="sm" onClick={handleLogout} title="Sign out">
-                <LogOut className="size-3.5" />
-                {user.username}
-              </Button>
+              <span className="header-user-info">
+                <Button variant="ghost" size="sm" onClick={handleLogout} title="Sign out">
+                  <LogOut className="size-3.5" />
+                  {user.username}
+                </Button>
+              </span>
             )}
           </div>
         </header>
 
-        <main ref={scrollContainerRef} className="scroll-container flex-1 overflow-y-auto pb-36">
+        <main ref={scrollContainerRef} className="scroll-container chat-messages flex-1 overflow-y-auto pb-36">
           <div className="mx-auto w-full max-w-3xl">
             {!activeSessionId && !loading && (
               <motion.div
@@ -1033,7 +1073,7 @@ export default function ChatPage() {
         </main>
 
         {/* Floating message input — sits directly over scroll content so backdrop-filter sees messages */}
-        <div className="pointer-events-none absolute bottom-0 left-0 right-0 z-10">
+        <div className="message-input-container pointer-events-none absolute bottom-0 left-0 right-0 z-10">
           {error && (
             <div className="pointer-events-auto px-4 pb-2">
               <div className="mx-auto max-w-3xl">

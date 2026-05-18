@@ -206,7 +206,7 @@ export default function MessageInput({
             placeholder={modelsBlocking ? "Loading model..." : "Write a message..."}
             disabled={(loading && !isStreaming) || modelsBlocking}
             rows={1}
-            className="max-h-48 min-h-10 w-full resize-none bg-transparent px-2 py-1.5 text-sm leading-6 text-foreground outline-none placeholder:text-muted-foreground/50 disabled:opacity-40"
+            className="message-input-field max-h-48 min-h-10 w-full resize-none bg-transparent px-2 py-1.5 text-sm leading-6 text-foreground outline-none placeholder:text-muted-foreground/50 disabled:opacity-40"
           />
 
           <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-border/40 pt-2">

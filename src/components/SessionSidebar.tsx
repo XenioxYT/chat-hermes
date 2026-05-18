@@ -411,7 +411,7 @@ export default function SessionSidebar({
   return (
     <aside
       className={cn(
-        "flex h-full flex-col border-r border-sidebar-border sidebar-bg text-sidebar-foreground backdrop-blur transition-all duration-300 ease-in-out",
+        "sidebar-drawer flex h-full flex-col border-r border-sidebar-border sidebar-bg text-sidebar-foreground backdrop-blur transition-all duration-300 ease-in-out",
         open ? "w-64" : "w-0 overflow-hidden",
       )}
     >
