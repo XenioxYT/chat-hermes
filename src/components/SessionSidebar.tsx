@@ -8,6 +8,7 @@ import {
   Archive,
   MoreHorizontal,
   Edit2,
+  Clock,
 } from "lucide-react"
 import { motion, AnimatePresence } from "framer-motion"
 import type { Session } from "../api/client"
@@ -208,9 +209,13 @@ export default function SessionSidebar({
   )
 
   // Filter sessions
-  const pinned = sessions.filter((s) => s.pinned && (showArchived || !s.archived))
-  const unpinned = sessions.filter((s) => !s.pinned && (showArchived || !s.archived))
-  const archived = sessions.filter((s) => s.archived)
+  const cronSessions = sessions.filter((s) => s.type === "cron")
+  const agentSessions = sessions.filter((s) => s.type === "agent")
+  const normalSessions = sessions.filter((s) => !s.type || s.type === "normal")
+
+  const pinned = normalSessions.filter((s) => s.pinned && (showArchived || !s.archived))
+  const unpinned = normalSessions.filter((s) => !s.pinned && (showArchived || !s.archived))
+  const archived = normalSessions.filter((s) => s.archived)
 
   const query = debouncedSearch.toLowerCase().trim()
   const filterBySearch = (list: Session[]) =>
@@ -226,7 +231,57 @@ export default function SessionSidebar({
   const groupedUnpinned = groupSessionsByDate(visibleUnpinned)
 
   const hasAnySessions =
-    displayPinned.length + displayUnpinned.length + displayArchived.length > 0
+    displayPinned.length + displayUnpinned.length + displayArchived.length + cronSessions.length > 0
+
+  const renderCronSessionItem = (session: Session) => {
+    const isActive = session.session_id === activeSessionId
+    const formattedTime = formatCronTimestamp(session.updated_at)
+
+    return (
+      <motion.li
+        key={session.session_id}
+        variants={itemVariants}
+        custom={0}
+        initial="hidden"
+        animate="visible"
+        layout
+      >
+        <div
+          className={cn(
+            "group relative rounded-[6px] border transition-all duration-200",
+            isActive
+              ? "sidebar-active-border bg-sidebar-accent shadow-sm"
+              : "sidebar-hover border-transparent",
+          )}
+        >
+          <button
+            onClick={() => onSelect(session.session_id)}
+            className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left"
+          >
+            <Clock className="size-3 shrink-0 text-muted-foreground/50" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-xs font-medium leading-4">
+                {session.title || "Cron job"}
+              </span>
+              <span className="block text-[10px] leading-3 text-muted-foreground/40">
+                {formattedTime}
+              </span>
+            </span>
+          </button>
+        </div>
+      </motion.li>
+    )
+  }
+
+  const formatCronTimestamp = (timestamp: number) => {
+    const date = new Date(timestamp * 1000)
+    const now = new Date()
+    const isToday = date.toDateString() === now.toDateString()
+    if (isToday) {
+      return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    }
+    return date.toLocaleDateString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
+  }
 
   const renderSessionItem = (session: Session, index: number) => {
     const isActive = session.session_id === activeSessionId
@@ -343,8 +398,7 @@ export default function SessionSidebar({
               ref={contextMenuRef}
               className={cn(
                 "absolute right-0 top-0 z-50 w-44",
-                "rounded-[6px] border border-border/70",
-                "bg-card shadow-xl",
+                "glass rounded-[6px] shadow-xl",
                 "animate-in fade-in zoom-in-95",
                 "duration-150 ease-out",
                 "overflow-hidden",
@@ -425,7 +479,7 @@ export default function SessionSidebar({
             variant="outline"
             className="border-sidebar-border bg-sidebar-accent px-1.5 py-0 text-[10px] text-sidebar-accent-foreground"
           >
-            {sessions.length}
+            {normalSessions.length}
           </Badge>
         </div>
         <Button onClick={onNew} className="w-full justify-start rounded-[6px]" size="sm">
@@ -479,6 +533,30 @@ export default function SessionSidebar({
             initial="hidden"
             animate="visible"
           >
+            {/* Cron Jobs section */}
+            {cronSessions.length > 0 && (
+              <>
+                <motion.li variants={itemVariants} custom={0}>
+                  <div className="flex items-center gap-2 px-3 pb-1 pt-3">
+                    <Clock className="size-2.5 text-muted-foreground/40" />
+                    <span className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground/40">
+                      Cron Jobs
+                    </span>
+                  </div>
+                </motion.li>
+                {cronSessions.map((s) => renderCronSessionItem(s))}
+                {displayPinned.length + displayUnpinned.length > 0 && (
+                  <motion.li
+                    variants={itemVariants}
+                    custom={cronSessions.length}
+                    className="px-3 py-1"
+                  >
+                    <Separator className="sidebar-border-semi" />
+                  </motion.li>
+                )}
+              </>
+            )}
+
             {/* Pinned section */}
             {displayPinned.length > 0 && (
               <>

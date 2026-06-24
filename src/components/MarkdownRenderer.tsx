@@ -21,7 +21,8 @@ import remarkMath from "remark-math"
 import rehypeKatex from "rehype-katex"
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter"
 import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism"
-import { Copy, Check } from "lucide-react"
+import { Copy, Check, ChevronDown, ChevronUp } from "lucide-react"
+import { motion } from "framer-motion"
 import ArtifactRenderer from "./ArtifactRenderer"
 import MermaidRenderer from "./MermaidRenderer"
 import { cn } from "@/lib/utils"
@@ -65,6 +66,9 @@ function normalizeArtifactLanguage(language: string): string | null {
  * copy-to-clipboard button. Uses Prism.js via react-syntax-highlighter
  * with the One Dark theme for consistency with the dark UI.
  */
+const LONG_CODE_THRESHOLD = 50
+const PREVIEW_LINES = 15
+
 function CodeBlock({
   className,
   children,
@@ -74,10 +78,17 @@ function CodeBlock({
   children?: React.ReactNode
 }) {
   const [copied, setCopied] = useState(false)
+  const [isCollapsed, setIsCollapsed] = useState(true)
 
   // Extract the language from the className (e.g., "language-python")
   const language = normalizeFenceLanguage(className)
   const code = String(children).replace(/\n$/, "")
+  const lines = code.split("\n")
+  const lineCount = lines.length
+  const isLongCode = lineCount > LONG_CODE_THRESHOLD
+  const displayCode = isLongCode && isCollapsed
+    ? lines.slice(0, PREVIEW_LINES).join("\n")
+    : code
 
   const handleCopy = async () => {
     try {
@@ -88,6 +99,10 @@ function CodeBlock({
       // Clipboard API not available
     }
   }
+
+  const toggleCollapse = useCallback(() => {
+    setIsCollapsed((prev) => !prev)
+  }, [])
 
   return (
     <div className="group relative my-3 overflow-hidden rounded-xl border border-border/70 bg-card shadow-sm">
@@ -113,24 +128,60 @@ function CodeBlock({
         </button>
       </div>
 
-      {/* Syntax-highlighted code */}
-      <div className="overflow-x-auto">
-        <SyntaxHighlighter
-          style={oneDark}
-          language={language || "text"}
-          PreTag="div"
-          customStyle={{
-            margin: 0,
-            borderRadius: 0,
-            padding: "1rem",
-            fontSize: "0.875rem",
-            lineHeight: "1.5",
-          }}
-          {...props}
+      {/* Syntax-highlighted code with collapse support */}
+      <div className="overflow-x-auto relative">
+        <motion.div
+          layout
+          transition={{ duration: 0.3, ease: "easeInOut" }}
         >
-          {code}
-        </SyntaxHighlighter>
+          <SyntaxHighlighter
+            style={oneDark}
+            language={language || "text"}
+            PreTag="div"
+            customStyle={{
+              margin: 0,
+              borderRadius: 0,
+              padding: "1rem",
+              fontSize: "0.875rem",
+              lineHeight: "1.5",
+            }}
+            {...props}
+          >
+            {displayCode}
+          </SyntaxHighlighter>
+        </motion.div>
+
+        {/* Gradient fade overlay when collapsed */}
+        {isLongCode && isCollapsed && (
+          <div className="absolute bottom-0 left-0 right-0 h-16 bg-gradient-to-t from-card via-card/80 to-transparent pointer-events-none" />
+        )}
       </div>
+
+      {/* Expand/collapse toggle for long code blocks */}
+      {isLongCode && (
+        <motion.div
+          className="flex justify-center border-t border-border/50 bg-muted/20"
+          layout
+          transition={{ duration: 0.3, ease: "easeInOut" }}
+        >
+          <button
+            onClick={toggleCollapse}
+            className="flex items-center gap-1.5 rounded-md px-4 py-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground hover:bg-muted/50"
+          >
+            {isCollapsed ? (
+              <>
+                <ChevronDown className="h-3.5 w-3.5" />
+                <span>Show all {lineCount} lines</span>
+              </>
+            ) : (
+              <>
+                <ChevronUp className="h-3.5 w-3.5" />
+                <span>Show less</span>
+              </>
+            )}
+          </button>
+        </motion.div>
+      )}
     </div>
   )
 }

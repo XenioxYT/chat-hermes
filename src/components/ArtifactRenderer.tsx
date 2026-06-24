@@ -23,36 +23,88 @@ function normalizeArtifactKind(language: string): ArtifactKind {
   return "react"
 }
 
-function artifactStyles(): string {
+/**
+ * Design tokens mirrored from the host app (src/index.css). Keeping these in
+ * sync means artifacts rendered inside the sandbox iframe look identical to the
+ * shadcn UI used everywhere else — same colours, radius, fonts — in both light
+ * and dark mode.
+ */
+function themeTokens(theme: "light" | "dark"): string {
+  if (theme === "dark") {
+    return `
+      color-scheme: dark;
+      --background: oklch(0.08 0 0);
+      --foreground: oklch(0.9551 0 0);
+      --card: oklch(0.13 0.005 200);
+      --card-foreground: oklch(0.9551 0 0);
+      --popover: oklch(0.18 0.006 200);
+      --popover-foreground: oklch(0.9551 0 0);
+      --primary: oklch(0.8833 0.2282 147.0345);
+      --primary-foreground: oklch(0 0 0);
+      --secondary: oklch(0.22 0.004 200);
+      --secondary-foreground: oklch(0.9551 0 0);
+      --muted: oklch(0.22 0.004 200);
+      --muted-foreground: oklch(0.60 0 0);
+      --accent: oklch(0.3216 0.0929 146.2133);
+      --accent-foreground: oklch(0.9970 0 0);
+      --border: oklch(0.26 0.006 200);
+      --input: oklch(0.22 0.004 200);
+      --ring: oklch(0.8833 0.2282 147.0345);
+      --destructive: oklch(0.7859 0.1660 341.3487);
+      --destructive-foreground: oklch(1 0 0);
+    `
+  }
+  return `
+    color-scheme: light;
+    --background: oklch(0.9940 0 0);
+    --foreground: oklch(0 0 0);
+    --card: oklch(1 0 0);
+    --card-foreground: oklch(0 0 0);
+    --popover: oklch(0.9911 0 0);
+    --popover-foreground: oklch(0 0 0);
+    --primary: oklch(0.8833 0.2282 147.0345);
+    --primary-foreground: oklch(0 0 0);
+    --secondary: oklch(0.9702 0 0);
+    --secondary-foreground: oklch(0.1344 0 0);
+    --muted: oklch(0.9702 0 0);
+    --muted-foreground: oklch(0.4386 0 0);
+    --accent: oklch(0.9962 0.0058 153.7789);
+    --accent-foreground: oklch(0.6712 0.2168 144.1256);
+    --border: oklch(0.9180 0 0);
+    --input: oklch(0.9401 0 0);
+    --ring: oklch(0.8833 0.2282 147.0345);
+    --destructive: oklch(0.7106 0.2415 342.3498);
+    --destructive-foreground: oklch(1 0 0);
+  `
+}
+
+function artifactStyles(theme: "light" | "dark"): string {
   return `
     :root {
-      color-scheme: light;
-      --background: #fbfbfb;
-      --foreground: #0a0a0a;
-      --card: #ffffff;
-      --card-foreground: #0a0a0a;
-      --muted: #f4f4f5;
-      --muted-foreground: #71717a;
-      --primary: #22c55e;
-      --primary-foreground: #052e16;
-      --secondary: #f4f4f5;
-      --secondary-foreground: #18181b;
-      --border: #e4e4e7;
-      --input: #e4e4e7;
-      --destructive: #ef4444;
-      --radius: 16px;
+      ${themeTokens(theme)}
+      --radius: 0.9rem;
       font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
     * { box-sizing: border-box; }
-    body { margin: 0; background: transparent; color: var(--foreground); }
+    body {
+      margin: 0;
+      background: transparent;
+      color: var(--foreground);
+      font-size: 14px;
+      line-height: 1.55;
+    }
     #root { min-height: 120px; padding: 16px; }
-    a { color: inherit; }
+    h1, h2, h3, h4 { color: var(--foreground); line-height: 1.25; }
+    p { color: var(--foreground); }
+    small, .muted { color: var(--muted-foreground); }
+    a { color: var(--accent-foreground); }
     button, input, textarea, select { font: inherit; }
+    ::selection { background: color-mix(in oklch, var(--primary) 28%, transparent); }
     .artifact-error {
-      border: 1px solid rgba(239, 68, 68, 0.35);
+      border: 1px solid color-mix(in oklch, var(--destructive) 35%, transparent);
       border-radius: var(--radius);
       color: var(--destructive);
-      background: rgba(239, 68, 68, 0.06);
+      background: color-mix(in oklch, var(--destructive) 8%, transparent);
       padding: 12px;
       white-space: pre-wrap;
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -64,42 +116,67 @@ function artifactStyles(): string {
       border-radius: var(--radius);
       background: var(--card);
       color: var(--card-foreground);
-      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+      box-shadow: 0 1px 2px color-mix(in oklch, black 6%, transparent);
     }
     .artifact-button {
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 6px;
-      height: 34px;
+      height: 36px;
       border: 1px solid transparent;
-      border-radius: 10px;
-      padding: 0 12px;
+      border-radius: calc(var(--radius) - 0.45rem);
+      padding: 0 14px;
       background: var(--primary);
       color: var(--primary-foreground);
       cursor: pointer;
       font-size: 13px;
       font-weight: 600;
-      transition: filter 120ms ease, transform 80ms ease;
+      transition: filter 120ms ease, transform 80ms ease, background 120ms ease;
     }
-    .artifact-button:hover { filter: brightness(0.97); }
+    .artifact-button:hover { filter: brightness(0.96); }
     .artifact-button:active { transform: translateY(1px); }
+    .artifact-button:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 35%, transparent);
+    }
     .artifact-button.secondary {
-      border-color: var(--border);
+      border-color: transparent;
       background: var(--secondary);
       color: var(--secondary-foreground);
+    }
+    .artifact-button.outline {
+      border-color: var(--border);
+      background: transparent;
+      color: var(--foreground);
+    }
+    .artifact-button.outline:hover { background: var(--accent); color: var(--accent-foreground); filter: none; }
+    .artifact-button.ghost {
+      border-color: transparent;
+      background: transparent;
+      color: var(--foreground);
+    }
+    .artifact-button.ghost:hover { background: var(--accent); color: var(--accent-foreground); filter: none; }
+    .artifact-button.destructive {
+      background: var(--destructive);
+      color: var(--destructive-foreground);
     }
     .artifact-input {
       height: 36px;
       width: 100%;
       border: 1px solid var(--input);
-      border-radius: 10px;
-      background: white;
+      border-radius: calc(var(--radius) - 0.45rem);
+      background: var(--card);
       color: var(--foreground);
       padding: 0 10px;
       outline: none;
+      transition: border-color 120ms ease, box-shadow 120ms ease;
     }
-    .artifact-input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.16); }
+    .artifact-input::placeholder { color: var(--muted-foreground); }
+    .artifact-input:focus {
+      border-color: var(--ring);
+      box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 22%, transparent);
+    }
   `
 }
 
@@ -169,9 +246,14 @@ function buildShadcnRuntime(): string {
     }
     const Icons = new Proxy({}, { get: (_target, name) => makeIcon(String(name)) });
     function Button(props) {
-      const { className, variant, children, ...rest } = props || {};
+      const { className, variant, size, children, ...rest } = props || {};
+      var variantClass = "";
+      if (variant === "secondary") variantClass = "secondary";
+      else if (variant === "outline") variantClass = "outline";
+      else if (variant === "ghost" || variant === "link") variantClass = "ghost";
+      else if (variant === "destructive") variantClass = "destructive";
       return React.createElement("button", {
-        className: cx("artifact-button", variant === "secondary" || variant === "outline" || variant === "ghost" ? "secondary" : "", className),
+        className: cx("artifact-button", variantClass, className),
         ...rest
       }, children);
     }
@@ -196,19 +278,23 @@ function buildShadcnRuntime(): string {
       return React.createElement("div", { className, style: { padding: 16, ...(props && props.style) }, ...rest }, children);
     }
     function Badge(props) {
-      const { className, children, ...rest } = props || {};
+      const { className, variant, children, ...rest } = props || {};
+      var bg = "var(--primary)", fg = "var(--primary-foreground)", bd = "transparent";
+      if (variant === "secondary") { bg = "var(--secondary)"; fg = "var(--secondary-foreground)"; }
+      else if (variant === "outline") { bg = "transparent"; fg = "var(--foreground)"; bd = "var(--border)"; }
+      else if (variant === "destructive") { bg = "var(--destructive)"; fg = "var(--destructive-foreground)"; }
       return React.createElement("span", {
         className,
         style: {
           display: "inline-flex",
           alignItems: "center",
-          border: "1px solid var(--border)",
+          border: "1px solid " + bd,
           borderRadius: 999,
-          padding: "2px 8px",
+          padding: "2px 9px",
           fontSize: 12,
           fontWeight: 600,
-          background: "var(--muted)",
-          color: "var(--secondary-foreground)",
+          background: bg,
+          color: fg,
           ...(props && props.style)
         },
         ...rest
@@ -247,7 +333,7 @@ function buildShadcnRuntime(): string {
           border: 0,
           borderRadius: 8,
           padding: "6px 10px",
-          background: active ? "white" : "transparent",
+          background: active ? "var(--card)" : "transparent",
           color: active ? "var(--foreground)" : "var(--muted-foreground)",
           cursor: "pointer",
           ...(props && props.style)
@@ -279,15 +365,15 @@ function buildShadcnRuntime(): string {
   `
 }
 
-function buildReactSrcdoc(code: string, targetOrigin: string): string {
+function buildReactSrcdoc(code: string, targetOrigin: string, theme: "light" | "dark"): string {
   const source = safeScriptLiteral(code)
 
   return `<!doctype html>
-<html>
+<html${theme === "dark" ? ' class="dark"' : ""}>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <style>${artifactStyles()}</style>
+  <style>${artifactStyles(theme)}</style>
 </head>
 <body>
   <div id="root">Loading artifact...</div>
@@ -384,22 +470,22 @@ function buildReactSrcdoc(code: string, targetOrigin: string): string {
 </html>`
 }
 
-function buildHtmlSrcdoc(code: string, targetOrigin: string): string {
+function buildHtmlSrcdoc(code: string, targetOrigin: string, theme: "light" | "dark"): string {
   const helperScript = `<script>${buildSharedRuntimeScript(targetOrigin)}<\/script>`
 
   if (/<html[\s>]/i.test(code)) {
     if (/<\/head>/i.test(code)) {
-      code = code.replace(/<\/head>/i, `<style>${artifactStyles()}</style></head>`)
+      code = code.replace(/<\/head>/i, `<style>${artifactStyles(theme)}</style></head>`)
     }
     return code.replace(/<\/body>/i, `${helperScript}</body>`)
   }
 
   return `<!doctype html>
-<html>
+<html${theme === "dark" ? ' class="dark"' : ""}>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <style>${artifactStyles()}</style>
+  <style>${artifactStyles(theme)}</style>
 </head>
 <body>
 ${code}
@@ -418,6 +504,24 @@ function ArtifactRenderer({ code, language, onSidebar }: ArtifactRendererProps) 
   const targetOrigin = typeof window === "undefined" ? "*" : window.location.origin
   const kind = normalizeArtifactKind(language)
   const label = kind === "html" ? "HTML artifact" : "React artifact"
+
+  // Mirror the host app's light/dark theme inside the sandbox so artifacts use
+  // the same shadcn tokens. Track <html class="dark"> changes live.
+  const [theme, setTheme] = useState<"light" | "dark">(() =>
+    typeof document !== "undefined" && document.documentElement.classList.contains("dark")
+      ? "dark"
+      : "light",
+  )
+  useEffect(() => {
+    if (typeof document === "undefined") return
+    const root = document.documentElement
+    const update = () =>
+      setTheme(root.classList.contains("dark") ? "dark" : "light")
+    update()
+    const observer = new MutationObserver(update)
+    observer.observe(root, { attributes: true, attributeFilter: ["class"] })
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     setIsPreparing(true)
@@ -445,9 +549,9 @@ function ArtifactRenderer({ code, language, onSidebar }: ArtifactRendererProps) 
 
   const srcDoc = useMemo(
     () => kind === "html"
-      ? buildHtmlSrcdoc(readyCode, targetOrigin)
-      : buildReactSrcdoc(readyCode, targetOrigin),
-    [readyCode, kind, targetOrigin],
+      ? buildHtmlSrcdoc(readyCode, targetOrigin, theme)
+      : buildReactSrcdoc(readyCode, targetOrigin, theme),
+    [readyCode, kind, targetOrigin, theme],
   )
 
   const handleCopy = async () => {

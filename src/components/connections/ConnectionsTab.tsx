@@ -1,0 +1,836 @@
+import { useState, useEffect, useCallback } from "react"
+import { AnimatePresence, motion } from "framer-motion"
+import { Bot, Check, Cable, Unplug, Globe, Mail, Calendar, Cloud, CheckSquare, Github, Music, Image, FileText, Youtube, Sparkles, AlertCircle, Link, Settings2, Eye, EyeOff, ExternalLink, ChevronDown, Database, Users } from "lucide-react"
+import { Card } from "../ui/card"
+import { Button } from "../ui/button"
+import { Badge } from "../ui/badge"
+import { Input } from "../ui/input"
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "../ui/dialog"
+import {
+  ProviderDef,
+  UserConnection,
+  fetchProviders,
+  fetchConnections,
+  connectService,
+  disconnectConnection,
+  getProviderCredentials,
+  setProviderCredentials,
+  linkAllServices,
+} from "../../api/client"
+
+const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
+  mail: Mail,
+  calendar: Calendar,
+  cloud: Cloud,
+  "check-square": CheckSquare,
+  github: Github,
+  globe: Globe,
+  music: Music,
+  image: Image,
+  youtube: Youtube,
+  "file-text": FileText,
+  database: Database,
+  users: Users,
+}
+
+/** Provider favicon URLs */
+const PROVIDER_FAVICONS: Record<string, string> = {
+  google: "https://www.google.com/favicon.ico",
+  microsoft: "https://www.microsoft.com/favicon.ico",
+  github: "https://github.com/favicon.ico",
+  spotify: "https://open.spotifycdn.com/cdn/images/favicon32.b64ecc03.png",
+  notion: "https://www.notion.so/favicon.ico",
+  nextcloud: "https://nextcloud.com/favicon.ico",
+}
+
+/** Providers where the user supplies their own API keys */
+const SELF_HOSTED_PROVIDERS = new Set(["github", "spotify", "notion", "nextcloud"])
+
+/** Providers that need an extra Site URL field */
+const NEEDS_SITE_URL = new Set(["nextcloud"])
+
+function ServiceIcon({ icon, color }: { icon: string; color: string }) {
+  const Icon = ICONS[icon] || Globe
+  return (
+    <div
+      className="flex size-8 items-center justify-center rounded-lg"
+      style={{ background: `color-mix(in oklch, ${color} 15%, transparent)` }}
+    >
+      <Icon className="size-4" style={{ color }} />
+    </div>
+  )
+}
+
+function StatusBadge({ status }: { status: string }) {
+  const map: Record<string, { label: string }> = {
+    available: { label: "Available" },
+    connecting: { label: "Connecting\u2026" },
+    connected: { label: "Connected" },
+    error: { label: "Error" },
+  }
+  const { label } = map[status] || { label: status }
+  const variant: "default" | "secondary" | "destructive" | "outline" =
+    status === "connected"
+      ? "default"
+      : status === "connecting"
+        ? "secondary"
+        : status === "error"
+          ? "destructive"
+          : "outline"
+
+  return (
+    <Badge variant={variant} className="gap-1 text-[10px] uppercase tracking-widest px-2 py-0.5 whitespace-nowrap">
+      {status === "connected" && <Check className="size-2.5" />}
+      {status === "connecting" && (
+        <span className="size-2.5 rounded-full border-2 border-current border-t-transparent animate-spin" />
+      )}
+      {label}
+    </Badge>
+  )
+}
+
+function ProviderIcon({ providerId, color }: { providerId: string; color: string }) {
+  const favicon = PROVIDER_FAVICONS[providerId]
+  if (favicon) {
+    return (
+      <div
+        className="flex size-9 items-center justify-center rounded-xl overflow-hidden shrink-0"
+        style={{ background: `color-mix(in oklch, ${color} 18%, transparent)` }}
+      >
+        <img src={favicon} alt="" className="size-5" />
+      </div>
+    )
+  }
+  return (
+    <div
+      className="flex size-9 items-center justify-center rounded-xl shrink-0"
+      style={{ background: `color-mix(in oklch, ${color} 18%, transparent)` }}
+    >
+      <Globe className="size-5" style={{ color }} />
+    </div>
+  )
+}
+
+const INSTRUCTIONS: Record<string, { title: string; steps: string[]; links: Record<string, string> }> = {
+  github: {
+    title: "GitHub OAuth App",
+    steps: [
+      'Go to Settings \u2192 Developer settings \u2192 OAuth Apps \u2192 "Register a new application"',
+      'Application name: "Hermes Agent"',
+      "Homepage URL: {origin}",
+      "Authorization callback URL: {origin}/api/connections/callback",
+      'After registering, copy the "Client ID" and "Client Secret" below.',
+    ],
+    links: { "Open GitHub Apps": "https://github.com/settings/developers" },
+  },
+  spotify: {
+    title: "Spotify App",
+    steps: [
+      'Go to Spotify Developer Dashboard \u2192 "Create an App"',
+      'App name: "Hermes Agent"',
+      "Redirect URIs: {origin}/api/connections/callback",
+      'Save and copy the "Client ID" and "Client Secret" below.',
+    ],
+    links: { "Open Spotify Dashboard": "https://developer.spotify.com/dashboard" },
+  },
+  notion: {
+    title: "Notion Integration",
+    steps: [
+      'Go to Notion \u2192 Settings & Members \u2192 Integrations \u2192 "Develop or manage integrations"',
+      'Click "New Integration", name it "Hermes Agent"',
+      "Under Capabilities, ensure Read content, Update content, Insert content are enabled",
+      "Copy the \"Internal Integration Secret\" (this is your Client Secret)",
+      "The client_id for Notion integrations is the OAuth client ID shown in the integration settings",
+    ],
+    links: { "Open Notion Integrations": "https://www.notion.so/my-integrations" },
+  },
+  nextcloud: {
+    title: "Nextcloud OAuth Client",
+    steps: [
+      "Log in to your Nextcloud instance as admin",
+      "Go to Settings \u2192 Security \u2192 OAuth 2.0 clients \u2192 \"Add client\"",
+      'Name: "Hermes Agent"',
+      "Redirect URI: {origin}/api/connections/callback",
+      'Copy the "Client ID" and "Client Secret" and enter your Nextcloud Site URL below.',
+    ],
+    links: {},
+  },
+}
+
+export default function ConnectionsTab() {
+  const [providers, setProviders] = useState<ProviderDef[]>([])
+  const [connections, setConnections] = useState<UserConnection[]>([])
+  const [credentials, setCredentials] = useState<Record<string, { client_id: string; configured: boolean; has_site_url?: boolean }>>({})
+  const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  const [loading, setLoading] = useState(true)
+  const [actionLoading, setActionLoading] = useState<string | null>(null)
+  const [toast, setToast] = useState<{ type: "success" | "error"; message: string } | null>(null)
+  const [disconnectConfirm, setDisconnectConfirm] = useState<{ connectionId: string; isBulk: boolean; providerName: string } | null>(null)
+
+  // Credential modal state
+  const [credModal, setCredModal] = useState<{
+    providerId: string
+    providerName: string
+    pendingServiceId?: string
+    client_id: string
+    client_secret: string
+    site_url: string
+    show_secret: boolean
+  } | null>(null)
+
+  const origin = typeof window !== "undefined" ? window.location.origin : ""
+
+  const loadData = useCallback(async () => {
+    try {
+      const [provs, conns] = await Promise.all([
+        fetchProviders(),
+        fetchConnections(),
+      ])
+      setProviders(provs)
+      setConnections(conns)
+      for (const p of provs) {
+        if (SELF_HOSTED_PROVIDERS.has(p.id)) {
+          try {
+            const c = await getProviderCredentials(p.id)
+            setCredentials((prev) => ({ ...prev, [p.id]: c }))
+          } catch { /* ignore */ }
+        }
+      }
+    } catch {
+      // Server might not be available yet
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    loadData()
+
+    const params = new URLSearchParams(window.location.search)
+    const connResult = params.get("connection")
+    if (connResult === "success") {
+      const provider = params.get("provider") || "unknown"
+      setToast({ type: "success", message: `Connected to ${provider}!` })
+      window.history.replaceState(null, "", window.location.pathname)
+      setTimeout(() => loadData(), 500)
+    } else if (connResult === "error") {
+      const service = params.get("service") || "unknown"
+      setToast({ type: "error", message: `Connection failed: ${service}` })
+      window.history.replaceState(null, "", window.location.pathname)
+    }
+  }, [loadData])
+
+  useEffect(() => {
+    if (toast) {
+      const timer = setTimeout(() => setToast(null), 5000)
+      return () => clearTimeout(timer)
+    }
+  }, [toast])
+
+  // Poll for connecting state changes
+  useEffect(() => {
+    const hasConnecting = connections.some((c) => c.status === "connecting")
+    if (!hasConnecting) return
+    const interval = setInterval(() => {
+      fetchConnections().then(setConnections).catch(() => {})
+    }, 2000)
+    return () => clearInterval(interval)
+  }, [connections])
+
+  // ── Group connections by provider+service (multi-account support) ──
+  const serviceConns = new Map<string, UserConnection[]>()
+  for (const c of connections) {
+    const key = `${c.provider_id}:${c.service_id}`
+    const existing = serviceConns.get(key) || []
+    existing.push(c)
+    serviceConns.set(key, existing)
+  }
+
+  const getServiceConnections = (providerId: string, serviceId: string): UserConnection[] => {
+    return serviceConns.get(`${providerId}:${serviceId}`) || []
+  }
+
+  const getStatus = (providerId: string, serviceId: string): string => {
+    const conns = getServiceConnections(providerId, serviceId)
+    if (conns.length === 0) return "available"
+    // Return the best status: connected > connecting > error
+    if (conns.some((c) => c.status === "connected")) return "connected"
+    if (conns.some((c) => c.status === "connecting")) return "connecting"
+    if (conns.some((c) => c.status === "error")) return "error"
+    return "available"
+  }
+
+  const getConnection = (providerId: string, serviceId: string): UserConnection | undefined => {
+    return getServiceConnections(providerId, serviceId)[0]
+  }
+
+  const handleConnect = async (serviceId: string, provider: ProviderDef) => {
+    const needsCreds = SELF_HOSTED_PROVIDERS.has(provider.id)
+    const hasCreds = credentials[provider.id]?.configured
+
+    // If self-hosted and no creds configured, show credential modal first
+    if (needsCreds && !hasCreds) {
+      setCredModal({
+        providerId: provider.id,
+        providerName: provider.name,
+        pendingServiceId: serviceId,
+        client_id: "",
+        client_secret: "",
+        site_url: "",
+        show_secret: false,
+      })
+      return
+    }
+
+    setActionLoading(serviceId)
+    try {
+      const result = await connectService(serviceId)
+      if (result.auth_url && result.auth_url.startsWith("http")) {
+        window.location.href = result.auth_url
+      } else {
+        loadData()
+        setActionLoading(null)
+      }
+    } catch {
+      setActionLoading(null)
+    }
+  }
+
+  const handleLinkAll = async (providerId: string) => {
+    setActionLoading(`link-all-${providerId}`)
+    try {
+      const result = await linkAllServices(providerId)
+      if (result.auth_url && result.auth_url.startsWith("http")) {
+        window.location.href = result.auth_url
+      }
+    } catch {
+      setActionLoading(null)
+    }
+    setActionLoading(null)
+  }
+
+  const handleDisconnect = async (connectionId: string) => {
+    setActionLoading(connectionId)
+    try {
+      const result = await disconnectConnection(connectionId)
+      await loadData()
+      if (result.bulk_disconnected) {
+        setToast({ type: "success", message: `Disconnected ${result.disconnected_count} grouped connections` })
+      }
+    } catch { /* ignore */ }
+    setActionLoading(null)
+    setDisconnectConfirm(null)
+  }
+
+  const handleSaveCredentials = async () => {
+    if (!credModal) return
+    if (!credModal.client_id) return
+    setActionLoading(`creds-${credModal.providerId}`)
+    try {
+      await setProviderCredentials(credModal.providerId, credModal.client_id, credModal.client_secret, credModal.site_url)
+      setCredentials((prev) => ({
+        ...prev,
+        [credModal.providerId]: { client_id: credModal.client_id, configured: true, has_site_url: !!credModal.site_url },
+      }))
+      setToast({ type: "success", message: `Credentials saved for ${credModal.providerName}` })
+
+      // If there's a pending connect, proceed
+      if (credModal.pendingServiceId) {
+        const sid = credModal.pendingServiceId
+        setCredModal(null)
+        setActionLoading(sid)
+        try {
+          const result = await connectService(sid)
+          if (result.auth_url && result.auth_url.startsWith("http")) {
+            window.location.href = result.auth_url
+          }
+        } catch { /* ignore */ }
+        setActionLoading(null)
+      } else {
+        setCredModal(null)
+      }
+    } catch {
+      setToast({ type: "error", message: "Failed to save credentials" })
+    }
+    setActionLoading(null)
+  }
+
+  const toggleExpand = (providerId: string) => {
+    setExpanded((prev) => {
+      const next = new Set(prev)
+      if (next.has(providerId)) {
+        next.delete(providerId)
+      } else {
+        next.add(providerId)
+      }
+      return next
+    })
+  }
+
+  const anyConnected = connections.some((c) => c.status === "connected")
+
+  // ── Loading state ──
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-12">
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <span className="size-3 rounded-full border-2 border-muted-foreground border-t-transparent animate-spin" />
+          Loading connections...
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Summary bar */}
+      <motion.div
+        initial={{ opacity: 0, y: -8 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="glass rounded-xl px-4 py-3 flex items-center gap-3"
+      >
+        <div className="flex size-9 items-center justify-center rounded-xl bg-primary/10">
+          <Bot className="size-5 text-primary" />
+        </div>
+        <div className="flex-1">
+          <p className="text-sm font-semibold">Agent Connections</p>
+          <p className="text-[10px] uppercase tracking-widest text-muted-foreground">
+            {connections.filter((c) => c.status === "connected").length} connected
+            {" \u00b7 "}
+            {providers.length} providers available
+          </p>
+        </div>
+        {anyConnected && (
+          <motion.div initial={{ scale: 0 }} animate={{ scale: 1 }}>
+            <Sparkles className="size-4 text-primary/60" />
+          </motion.div>
+        )}
+      </motion.div>
+
+      {/* Provider cards */}
+      <div className="grid grid-cols-1 gap-3">
+        <AnimatePresence mode="popLayout">
+        {providers.map((provider) => {
+          const connectedCount = provider.services.filter(
+            (s) => getStatus(provider.id, s.id) === "connected",
+          ).length
+          const needsCreds = SELF_HOSTED_PROVIDERS.has(provider.id)
+          const hasCreds = credentials[provider.id]?.configured
+          const allConnected = connectedCount === provider.services.length
+          const isExpanded = expanded.has(provider.id)
+
+          return (
+            <motion.div
+              key={provider.id}
+              layout
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.25, ease: "easeOut" }}
+            >
+              <Card className="overflow-hidden border border-border/30">
+                {/* ── Clickable header ── */}
+                <button
+                  onClick={() => toggleExpand(provider.id)}
+                  className="flex items-center gap-3 w-full px-4 py-3 border-b border-border/20 bg-card/30 hover:bg-card/40 transition-colors text-left"
+                >
+                  <ProviderIcon providerId={provider.id} color={provider.color} />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <p className="text-sm font-semibold">{provider.name}</p>
+                    </div>
+                    <p className="text-[10px] uppercase tracking-widest text-muted-foreground">
+                      {connectedCount}/{provider.services.length} services connected
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {allConnected && (
+                      <motion.div initial={{ scale: 0 }} animate={{ scale: 1 }}>
+                        <Badge variant="default" className="gap-1 text-[10px]">
+                          <Check className="size-2.5" />
+                          All connected
+                        </Badge>
+                      </motion.div>
+                    )}
+                    {!allConnected && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-xs gap-1"
+                        onClick={(e) => { e.stopPropagation(); handleLinkAll(provider.id) }}
+                        disabled={actionLoading === `link-all-${provider.id}` || (needsCreds && !hasCreds)}
+                        title={needsCreds && !hasCreds ? "Configure API credentials first" : "Connect all services at once"}
+                      >
+                        {actionLoading === `link-all-${provider.id}` ? (
+                          <span className="size-3 rounded-full border-2 border-current border-t-transparent animate-spin" />
+                        ) : (
+                          <Link className="size-3" />
+                        )}
+                        Link All
+                      </Button>
+                    )}
+                    <motion.div
+                      animate={{ rotate: isExpanded ? 0 : -90 }}
+                      transition={{ duration: 0.2 }}
+                    >
+                      <ChevronDown className="size-4 text-muted-foreground" />
+                    </motion.div>
+                  </div>
+                </button>
+
+                {/* ── Expandable content ── */}
+                <AnimatePresence initial={false}>
+                  {isExpanded && (
+                    <motion.div
+                      key="content"
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: "auto", opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: 0.2, ease: "easeInOut" }}
+                      className="overflow-hidden"
+                    >
+                      <div>
+                        {/* Service rows */}
+                        <div className="divide-y divide-border/10">
+                          {provider.services.map((svc, idx) => {
+                            const conns = getServiceConnections(provider.id, svc.id)
+                            const status = getStatus(provider.id, svc.id)
+                            const isAvailable = conns.length === 0
+                            const anyConnected = conns.some(c => c.status === "connected")
+                            const isLoadingAny = conns.some(c => actionLoading === c?.id)
+
+                            return (
+                              <motion.div
+                                key={svc.id}
+                                initial={{ opacity: 0, x: -8 }}
+                                animate={{ opacity: 1, x: 0 }}
+                                transition={{ delay: idx * 0.04, duration: 0.2 }}
+                              >
+                                {/* ── Service header row ── */}
+                                <div className="flex items-center justify-between px-4 py-2.5 hover:bg-card/20 transition-colors">
+                                  <div className="flex items-center gap-3 min-w-0">
+                                    <ServiceIcon icon={svc.icon} color={provider.color} />
+                                    <div className="min-w-0">
+                                      <p className="text-sm font-medium leading-tight truncate">
+                                        {svc.name}
+                                      </p>
+                                      <p className="text-[10px] uppercase tracking-widest text-muted-foreground">
+                                        {svc.type}
+                                      </p>
+                                    </div>
+                                  </div>
+
+                                  <div className="flex items-center gap-2 shrink-0 ml-3">
+                                    <StatusBadge status={status} />
+
+                                    {isAvailable && (
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        className="h-7 text-xs gap-1"
+                                        onClick={() => handleConnect(svc.id, provider)}
+                                        disabled={actionLoading === svc.id}
+                                      >
+                                        {actionLoading === svc.id ? (
+                                          <span className="size-3 rounded-full border-2 border-current border-t-transparent animate-spin" />
+                                        ) : (
+                                          <Cable className="size-3" />
+                                        )}
+                                        Connect
+                                      </Button>
+                                    )}
+
+                                    {anyConnected && (
+                                      <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        className="h-7 text-xs gap-1 text-primary/70 hover:text-primary"
+                                        onClick={() => handleConnect(svc.id, provider)}
+                                        disabled={actionLoading === svc.id}
+                                        title="Connect another account"
+                                      >
+                                        {actionLoading === svc.id ? (
+                                          <span className="size-3 rounded-full border-2 border-current border-t-transparent animate-spin" />
+                                        ) : (
+                                          <Cable className="size-3" />
+                                        )}
+                                        Add another account
+                                      </Button>
+                                    )}
+
+                                    {!isAvailable && !anyConnected && status === "connecting" && (
+                                      <Button size="sm" variant="ghost" className="h-7 text-xs text-muted-foreground" disabled>
+                                        <span className="size-3 rounded-full border-2 border-current border-t-transparent animate-spin" />
+                                      </Button>
+                                    )}
+
+                                    {!isAvailable && !anyConnected && status === "error" && (
+                                      <div className="flex items-center gap-1">
+                                        <AlertCircle className="size-3.5 text-destructive" />
+                                        <Button
+                                          size="sm"
+                                          variant="outline"
+                                          className="h-7 text-xs gap-1 border-destructive/30 text-destructive"
+                                          onClick={() => handleConnect(svc.id, provider)}
+                                          disabled={actionLoading === svc.id}
+                                        >
+                                          Retry
+                                        </Button>
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {/* ── Connected account sub-rows ── */}
+                                {conns.filter(c => c.status === "connected").map((conn) => (
+                                  <div
+                                    key={conn.id}
+                                    className="flex items-center justify-between pl-12 pr-4 py-1.5 bg-card/10 border-t border-border/5"
+                                  >
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <span className="size-1.5 rounded-full bg-primary/50 shrink-0" />
+                                      <p className="text-[11px] text-muted-foreground truncate max-w-[220px]">
+                                        {conn.account_email || "Connected account"}
+                                      </p>
+                                    </div>
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      className="h-6 text-[10px] text-muted-foreground hover:text-destructive gap-1"
+                                      onClick={() => setDisconnectConfirm({
+                                        connectionId: conn.id,
+                                        isBulk: false,
+                                        providerName: provider.name,
+                                      })}
+                                      disabled={actionLoading === conn.id}
+                                    >
+                                      {actionLoading === conn.id ? (
+                                        <span className="size-2.5 rounded-full border-2 border-current border-t-transparent animate-spin" />
+                                      ) : (
+                                        <Unplug className="size-2.5" />
+                                      )}
+                                      Disconnect
+                                    </Button>
+                                  </div>
+                                ))}
+                              </motion.div>
+                            )
+                          })}
+                        </div>
+
+                        {/* Credentials footer */}
+                        {needsCreds && (
+                          <div className="px-4 py-2 border-t border-border/10 bg-card/20 flex items-center justify-between">
+                            <span className="text-[10px] uppercase tracking-widest text-muted-foreground">
+                              {hasCreds ? "API keys configured" : "API keys required"}
+                            </span>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-6 text-[10px] gap-1"
+                              onClick={() => {
+                                const cred = credentials[provider.id]
+                                setCredModal({
+                                  providerId: provider.id,
+                                  providerName: provider.name,
+                                  client_id: cred?.client_id || "",
+                                  client_secret: "",
+                                  site_url: "",
+                                  show_secret: false,
+                                })
+                              }}
+                            >
+                              <Settings2 className="size-3" />
+                              {hasCreds ? "Update keys" : "Set up keys"}
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </Card>
+            </motion.div>
+          )
+        })}
+        </AnimatePresence>
+      </div>
+
+      {/* ── Credential Modal ── */}
+      <Dialog open={!!credModal} onOpenChange={(open) => { if (!open) setCredModal(null) }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{credModal?.providerName || ""} Credentials</DialogTitle>
+            <DialogDescription>
+              {credModal && INSTRUCTIONS[credModal.providerId]?.title ? (
+                <span>Configure your {INSTRUCTIONS[credModal.providerId].title}</span>
+              ) : (
+                <span>Enter your API credentials</span>
+              )}
+            </DialogDescription>
+          </DialogHeader>
+
+          {credModal && (
+            <div className="space-y-4">
+              {/* Instructions */}
+              <div className="bg-card/20 rounded-lg p-3 space-y-1.5">
+                {INSTRUCTIONS[credModal.providerId]?.steps.map((step, i) => (
+                  <p key={i} className="text-[11px] text-muted-foreground flex gap-1.5">
+                    <span className="text-primary/60 shrink-0 mt-px">{i + 1}.</span>
+                    <span>{step.replace(/\{origin\}/g, origin)}</span>
+                  </p>
+                ))}
+                {INSTRUCTIONS[credModal.providerId]?.links && (
+                  <div className="flex flex-wrap gap-2 pt-2 mt-2 border-t border-border/10">
+                    {Object.entries(INSTRUCTIONS[credModal.providerId].links).map(([label, url]) => (
+                      <a
+                        key={label}
+                        href={url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[10px] text-primary/70 hover:text-primary inline-flex items-center gap-1"
+                      >
+                        <ExternalLink className="size-2.5" />
+                        {label}
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Input fields */}
+              <div className="space-y-3">
+                {NEEDS_SITE_URL.has(credModal.providerId) && (
+                  <div>
+                    <label className="text-[10px] uppercase tracking-widest text-muted-foreground mb-1 block">
+                      Site URL
+                    </label>
+                    <Input
+                      placeholder="https://cloud.example.com"
+                      className="h-9 text-xs"
+                      value={credModal.site_url}
+                      onChange={(e) =>
+                        setCredModal({ ...credModal, site_url: e.target.value })
+                      }
+                    />
+                  </div>
+                )}
+                <div>
+                  <label className="text-[10px] uppercase tracking-widest text-muted-foreground mb-1 block">
+                    Client ID
+                  </label>
+                  <Input
+                    placeholder="Client ID"
+                    className="h-9 text-xs"
+                    value={credModal.client_id}
+                    onChange={(e) =>
+                      setCredModal({ ...credModal, client_id: e.target.value })
+                    }
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] uppercase tracking-widest text-muted-foreground mb-1 block">
+                    Client Secret
+                  </label>
+                  <div className="relative">
+                    <Input
+                      placeholder="Client Secret"
+                      className="h-9 text-xs pr-8"
+                      type={credModal.show_secret ? "text" : "password"}
+                      value={credModal.client_secret}
+                      onChange={(e) =>
+                        setCredModal({ ...credModal, client_secret: e.target.value })
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                      onClick={() =>
+                        setCredModal({ ...credModal, show_secret: !credModal.show_secret })
+                      }
+                    >
+                      {credModal.show_secret ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setCredModal(null)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={handleSaveCredentials}
+                  disabled={actionLoading === `creds-${credModal.providerId}` || !credModal.client_id}
+                >
+                  {actionLoading === `creds-${credModal.providerId}` ? "Saving..." : "Save & Connect"}
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Disconnect confirmation ── */}
+      <Dialog open={!!disconnectConfirm} onOpenChange={(open) => { if (!open) setDisconnectConfirm(null) }}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Disconnect</DialogTitle>
+            <DialogDescription>
+              {disconnectConfirm?.isBulk
+                ? "This connection is part of a bulk group. Disconnecting it will disconnect ALL linked services under this provider."
+                : `Disconnect this service from ${disconnectConfirm?.providerName || "the agent"}?`}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-end gap-2">
+            <Button size="sm" variant="outline" onClick={() => setDisconnectConfirm(null)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              variant="destructive"
+              onClick={() => disconnectConfirm && handleDisconnect(disconnectConfirm.connectionId)}
+            >
+              Disconnect
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Toast ── */}
+      <AnimatePresence>
+        {toast && (
+          <motion.div
+            initial={{ opacity: 0, y: 16, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 8, scale: 0.95 }}
+            className={`fixed bottom-6 right-6 z-50 glass-heavy rounded-xl px-4 py-3 shadow-lg border max-w-sm ${
+              toast.type === "success"
+                ? "border-primary/30"
+                : "border-destructive/30"
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {toast.type === "success" ? (
+                <Check className="size-4 text-primary" />
+              ) : (
+                <AlertCircle className="size-4 text-destructive" />
+              )}
+              <p className="text-sm">{toast.message}</p>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  )
+}

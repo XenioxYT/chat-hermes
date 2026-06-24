@@ -1,18 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { motion, AnimatePresence } from "framer-motion"
-import { ArrowDownCircle, Bot, LogOut, Menu, Moon, PanelLeftClose, PanelRightClose, Plus, Sun, X } from "lucide-react"
+import { ArrowDownCircle, Bot, LogOut, Moon, Menu, PanelLeftClose, PanelRightClose, Plus, Search, Star, Sun, X, Pencil } from "lucide-react"
 import { cn } from "@/lib/utils"
 import SessionSidebar from "./SessionSidebar"
 import MessageList from "./MessageList"
 import MessageInput from "./MessageInput"
+import SourcesPanel from "./SourcesPanel"
+import SlashCommandMenu from "./SlashCommandMenu"
 import { useAutoScroll } from "../hooks/useAutoScroll"
-import type { ChatInteraction, ChatMessage, Session, StreamEvent, ProcessEvent } from "../api/client"
+import type { ChatInteraction, ChatMessage, ConversationMessage, Session, StreamEvent } from "../api/client"
 import {
   sendMessage,
   streamSession,
   sendCommand,
-  fetchSessions,
   fetchMessages,
+  checkSession,
+  fetchSessions,
   deleteSession as apiDeleteSession,
   performAction,
   logout,
@@ -22,14 +25,22 @@ import {
   renameSession,
   togglePinSession,
   toggleArchiveSession,
-  connectProcessEvents,
+  fetchMe,
+  editSessionMessage,
+  deleteSessionMessage,
+  toggleSessionMessageBookmark,
+  fetchSessionBookmarkedMessages,
+  getLastTtftTiming,
 } from "../api/client"
 import type { ModelInfo, ModelProvider } from "../api/client"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import ArtifactRenderer from "./ArtifactRenderer"
-import { ProcessNotification } from "./ProcessNotification"
+import UserManagementDialog from "./UserManagementDialog"
+import WatchdogPage from "./WatchdogPage"
+import UsagePanel from "./UsagePanel"
+import { Activity, BarChart3, Users } from "lucide-react"
 
 // ── Command panel configurations ──────────────────────────────────────────
 
@@ -118,7 +129,15 @@ function upsertInteraction(
   return interactions.map((interaction, i) => (i === index ? next : interaction))
 }
 
-export default function ChatPage() {
+export default function ChatPage({
+  pendingSessionId = null,
+  onSessionOpened,
+  defaultSessionId = null,
+}: {
+  pendingSessionId?: string | null
+  onSessionOpened?: () => void
+  defaultSessionId?: string | null
+}) {
   const [sessions, setSessions] = useState<Session[]>([])
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
   const [input, setInput] = useState("")
@@ -153,6 +172,10 @@ export default function ChatPage() {
   const [streamingInteractions, setStreamingInteractions] = useState<ChatInteraction[]>([])
   const streamingToolCallsRef = useRef<ChatInteraction[]>([])
   const [streamingToolCalls, setStreamingToolCalls] = useState<ChatInteraction[]>([])
+
+  // Cross-tab/device live-update polling
+  const lastCheckedTsRef = useRef<number>(0)
+  const sessionPollRef = useRef<ReturnType<typeof setInterval> | null>(null)
   // Streaming blocks: chronologically ordered segments of reasoning text + tool calls
   const streamingBlocksRef = useRef<any[]>([])
   const [streamingBlocks, setStreamingBlocks] = useState<any[]>([])
@@ -167,17 +190,50 @@ export default function ChatPage() {
   }, [])
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const [sidebarArtifact, setSidebarArtifact] = useState<{ code: string; language: string } | null>(null)
+  const [usersOpen, setUsersOpen] = useState(false)
 
-  // Process notification state
-  const [processEvents, setProcessEvents] = useState<ProcessEvent[]>([])
-  const [dismissedPills, setDismissedPills] = useState<Set<string>>(new Set())
-  const processSseRef = useRef<AbortController | null>(null)
+  const [user, setUser] = useState(getStoredUser)
+  const isAdmin = user?.role === "admin"
+  const [showWatchdog, setShowWatchdog] = useState(false)
+  const [showUsagePanel, setShowUsagePanel] = useState(false)
+  const [usagePanelDefaultTab, setUsagePanelDefaultTab] = useState<string>("overview")
 
-  const user = getStoredUser()
+  // ── Features ported from Chat mode ──────────────────────────────────────
+  const [showSearch, setShowSearch] = useState(false)
+  const [searchQuery, setSearchQuery] = useState("")
+  const [searchResults, setSearchResults] = useState<{ id: string; role: string; content: string; timestamp: string }[]>([])
+  const [searching, setSearching] = useState(false)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null)
+  const [editingContent, setEditingContent] = useState("")
+  const editInputRef = useRef<HTMLTextAreaElement>(null)
+
+  const [showSlashMenu, setShowSlashMenu] = useState(false)
+  const [slashSearch, setSlashSearch] = useState("")
+  const inputContainerRef = useRef<HTMLDivElement>(null)
+
+  // Refresh identity/role from the server so the admin tools appear even for
+  // sessions whose stored user object predates the role field.
+  useEffect(() => {
+    fetchMe()
+      .then((me) => {
+        setUser(me)
+        try {
+          localStorage.setItem("webchat_user", JSON.stringify(me))
+        } catch {
+          // ignore storage failures
+        }
+      })
+      .catch(() => {
+        // not fatal — fall back to the stored user
+      })
+  }, [])
 
   // Single auto-scroll hook — manages the scroll container ref, sticky tracking,
-  // banner state, onContent() for direct scroll-on-change, and jumpDown()
-  const { scrollRef: scrollContainerRef, showBanner, onContent, clearBanner, jumpDown } = useAutoScroll()
+  // banner state, onContent() for streaming follow, scrollToBottom() for hard
+  // jumps on send, and jumpDown() for the banner's smooth glide.
+  const { scrollRef: scrollContainerRef, showBanner, onContent, clearBanner, jumpDown, scrollToBottom } = useAutoScroll()
 
   const forceUpdate = useCallback(() => {
     setRenderKey((k) => k + 1)
@@ -201,6 +257,37 @@ export default function ChatPage() {
     // Load sessions immediately — don't block on model info
     loadSessions()
   }, [])
+
+  // When a session is opened from Chat export, select it
+  useEffect(() => {
+    if (pendingSessionId) {
+      setActiveSessionId(pendingSessionId)
+      loadMessages(pendingSessionId)
+      // Update URL hash
+      window.history.replaceState(
+        null,
+        "",
+        `#session=${pendingSessionId.slice(0, 12)}`,
+      )
+      onSessionOpened?.()
+    }
+  }, [pendingSessionId])
+
+  // Auto-select default session when sessions have loaded
+  useEffect(() => {
+    if (defaultSessionId && sessions.length > 0 && !activeSessionId) {
+      const found = sessions.find((s) => s.session_id === defaultSessionId)
+      if (found && !pendingSessionId) {
+        setActiveSessionId(found.session_id)
+        loadMessages(found.session_id)
+        window.history.replaceState(
+          null,
+          "",
+          `#session=${defaultSessionId.slice(0, 12)}`,
+        )
+      }
+    }
+  }, [defaultSessionId, sessions, activeSessionId, pendingSessionId])
 
   // Poll for session title updates (Hermes renames sessions after AI generates a title)
   useEffect(() => {
@@ -245,8 +332,6 @@ export default function ChatPage() {
     localStorage.setItem("webchat_theme", darkMode ? "dark" : "light")
   }, [darkMode])
 
-  const scrollToBottom = jumpDown
-
   const loadSessions = async () => {
     try {
       const s = await fetchSessions()
@@ -289,24 +374,44 @@ export default function ChatPage() {
     loadModelInfo()
   }, [])
 
-  // ── Process event SSE connection ──────────────────────────────────────
+  // ── Cross-tab/device session poll ──────────────────────────────────────
+  // While a session is open and not actively streaming, poll the backend
+  // every 3 seconds for new messages (cron job outputs, replies from other
+  // tabs, push action replies, etc.).
   useEffect(() => {
-    if (!user) return
+    // Clean up previous poll interval
+    if (sessionPollRef.current) {
+      clearInterval(sessionPollRef.current)
+      sessionPollRef.current = null
+    }
+    if (!activeSessionId) return
 
-    const controller = connectProcessEvents((event: ProcessEvent) => {
-      setProcessEvents((prev) => [...prev, event])
-    })
-    processSseRef.current = controller
+    const sessionId = activeSessionId
+    lastCheckedTsRef.current = Date.now() / 1000
+
+    sessionPollRef.current = setInterval(async () => {
+      if (isStreamingRef.current) return  // SSE handles real-time for active streams
+      const since = lastCheckedTsRef.current
+      try {
+        const result = await checkSession(sessionId, since)
+        if (result.has_new && result.last_timestamp) {
+          lastCheckedTsRef.current = result.last_timestamp
+          await loadMessages(sessionId)
+        } else if (result.last_timestamp) {
+          lastCheckedTsRef.current = result.last_timestamp
+        }
+      } catch {
+        // Silently retry next tick — transient network blips are expected
+      }
+    }, 3000)
 
     return () => {
-      controller.abort()
-      processSseRef.current = null
+      if (sessionPollRef.current) {
+        clearInterval(sessionPollRef.current)
+        sessionPollRef.current = null
+      }
     }
-  }, [user])
-
-  const handleDismiss = useCallback((eventKey: string) => {
-    setDismissedPills((prev) => new Set(prev).add(eventKey))
-  }, [])
+  }, [activeSessionId])
 
   const handleSelectSession = (sessionId: string) => {
     if (isStreamingRef.current) return
@@ -676,6 +781,7 @@ export default function ChatPage() {
 
       if (finalContent || finalThinking || streamingInteractionsRef.current.length > 0) {
         const sessionMessages = messagesBySession.get(finalSessionId) || []
+        const ttftTiming = getLastTtftTiming()
         const assistantMessage: ChatMessage = {
           role: "assistant",
           content: finalContent,
@@ -684,6 +790,12 @@ export default function ChatPage() {
           blocks: streamingBlocksRef.current,
           id: streamingMessageIdRef.current || generateMessageId(),
           timestamp: new Date().toISOString(),
+          token_usage: ttftTiming ? {
+            total: 0,
+            input: 0,
+            output: 0,
+            duration_ms: ttftTiming.total_duration_ms,
+          } : undefined,
         }
         messagesBySession.set(finalSessionId, [
           ...sessionMessages,
@@ -755,6 +867,176 @@ export default function ChatPage() {
     })
   }, [activeSessionId])
 
+  // ── Features ported from Chat mode: edit, delete, search, slash, shortcuts ──
+  const [bookmarkedMessages, setBookmarkedMessages] = useState<ConversationMessage[]>([])
+  const [showBookmarks, setShowBookmarks] = useState(false)
+
+  const handleEditMessage = useCallback((messageId: string) => {
+    const msg = activeMessages.find((m) => m.id === messageId)
+    if (!msg) return
+    setEditingMessageId(messageId)
+    setEditingContent(msg.content)
+    requestAnimationFrame(() => editInputRef.current?.focus())
+  }, [activeMessages])
+
+  const handleSaveEdit = useCallback(async () => {
+    if (!activeSessionId || !editingMessageId) return
+    try {
+      await editSessionMessage(activeSessionId, editingMessageId, editingContent)
+      const msgs = messagesBySession.get(activeSessionId) || []
+      messagesBySession.set(
+        activeSessionId,
+        msgs.map((m) => (m.id === editingMessageId ? { ...m, content: editingContent } : m)),
+      )
+      setEditingMessageId(null)
+      setEditingContent("")
+      forceUpdate()
+    } catch (err) {
+      console.error("[Workspace] Failed to edit message:", err)
+    }
+  }, [activeSessionId, editingMessageId, editingContent, messagesBySession, forceUpdate])
+
+  const handleCancelEdit = useCallback(() => {
+    setEditingMessageId(null)
+    setEditingContent("")
+  }, [])
+
+  const handleDeleteMessage = useCallback(async (messageId: string) => {
+    if (!activeSessionId) return
+    if (!confirm("Delete this message?")) return
+    try {
+      await deleteSessionMessage(activeSessionId, messageId)
+      const msgs = messagesBySession.get(activeSessionId) || []
+      messagesBySession.set(
+        activeSessionId,
+        msgs.filter((m) => m.id !== messageId),
+      )
+      forceUpdate()
+    } catch (err) {
+      console.error("[Workspace] Failed to delete message:", err)
+    }
+  }, [activeSessionId, messagesBySession, forceUpdate])
+
+  const handleBookmarkMessage = useCallback(async (messageId: string) => {
+    if (!activeSessionId) return
+    try {
+      const bookmarked = await toggleSessionMessageBookmark(activeSessionId, messageId)
+      const msgs = messagesBySession.get(activeSessionId) || []
+      messagesBySession.set(
+        activeSessionId,
+        msgs.map((m) => (m.id === messageId ? { ...m, bookmarked } : m)),
+      )
+      forceUpdate()
+    } catch (err) {
+      console.error("[Workspace] Failed to toggle bookmark:", err)
+    }
+  }, [activeSessionId, messagesBySession, forceUpdate])
+
+  const handleSearchMessages = useCallback(async () => {
+    if (!activeSessionId || !searchQuery.trim()) return
+    setSearching(true)
+    try {
+      const msgs = messagesBySession.get(activeSessionId) || []
+      const q = searchQuery.trim().toLowerCase()
+      const results = msgs
+        .filter((m) => m.content.toLowerCase().includes(q))
+        .map((m) => ({ id: m.id, role: m.role, content: m.content.slice(0, 200), timestamp: m.timestamp }))
+      setSearchResults(results)
+    } catch {
+      // ignore
+    } finally {
+      setSearching(false)
+    }
+  }, [activeSessionId, searchQuery, messagesBySession])
+
+  const toggleSearch = useCallback(() => {
+    setShowSearch((v) => !v)
+    setSearchQuery("")
+    setSearchResults([])
+    setShowBookmarks(false)
+  }, [])
+
+  const toggleBookmarks = useCallback(async () => {
+    if (showBookmarks) {
+      setShowBookmarks(false)
+      return
+    }
+    setShowBookmarks(true)
+    setShowSearch(false)
+    try {
+      const all = await fetchSessionBookmarkedMessages()
+      setBookmarkedMessages(all)
+    } catch (err) {
+      console.error("[Workspace] Failed to fetch bookmarks:", err)
+    }
+  }, [showBookmarks])
+
+  const handleSlashInput = useCallback((value: string) => {
+    setInput(value)
+    if (value.startsWith("/")) {
+      const cmd = value.slice(1).split(" ")[0]
+      setShowSlashMenu(true)
+      setSlashSearch(cmd)
+    } else if (showSlashMenu) {
+      setShowSlashMenu(false)
+      setSlashSearch("")
+    }
+  }, [showSlashMenu])
+
+  const handleSlashSelect = useCallback((command: string) => {
+    setInput(command + " ")
+    setShowSlashMenu(false)
+    requestAnimationFrame(() => {
+      const ta = document.querySelector<HTMLTextAreaElement>(".message-input textarea")
+      ta?.focus()
+    })
+  }, [])
+
+  // ── Keyboard shortcuts ──────────────────────────────────────────────────
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement).tagName
+      const isInput = tag === "INPUT" || tag === "TEXTAREA"
+
+      if (e.key === "Escape") {
+        if (showSearch) { setShowSearch(false); e.preventDefault() }
+        else if (showBookmarks) { setShowBookmarks(false); e.preventDefault() }
+        else if (editingMessageId) { handleCancelEdit(); e.preventDefault() }
+        else if (showSlashMenu) { setShowSlashMenu(false); e.preventDefault() }
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === "F") {
+        e.preventDefault(); toggleSearch()
+        setTimeout(() => searchInputRef.current?.focus(), 100)
+      }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === "B") {
+        e.preventDefault(); toggleBookmarks()
+      }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === "E") {
+        e.preventDefault()
+        // Workspace has no export-to-workspace, but keep the shortcut for consistency
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key === "n" && !isInput) {
+        e.preventDefault(); handleNewSession()
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key === "ArrowUp" && !isInput) {
+        e.preventDefault()
+        scrollContainerRef.current?.scrollTo({ top: 0, behavior: "smooth" })
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key === "ArrowDown" && !isInput) {
+        e.preventDefault()
+        const el = scrollContainerRef.current
+        if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" })
+      }
+      if (e.key === "/" && !isInput) {
+        e.preventDefault(); toggleSearch()
+        setTimeout(() => searchInputRef.current?.focus(), 100)
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown)
+    return () => window.removeEventListener("keydown", handleKeyDown)
+  }, [showSearch, showSlashMenu, showBookmarks, editingMessageId, toggleSearch, toggleBookmarks, handleCancelEdit])
+
   const updateInteractionEverywhere = useCallback((interaction: ChatInteraction) => {
     if (!activeSessionId) return
     streamingInteractionsRef.current = upsertInteraction(
@@ -780,6 +1062,25 @@ export default function ChatPage() {
     if (interactionId.startsWith("panel-")) {
       const command = value
       if (!command || !activeSessionId) return
+
+      // Intercept /usage commands — show UsagePanel instead of sending to gateway
+      if (command.startsWith("/usage ")) {
+        const subCmd = command.split(" ")[1]
+        setUsagePanelDefaultTab(subCmd === "insights" ? "history" : "overview")
+        setShowUsagePanel(true)
+
+        // Disable the panel interaction
+        updateInteractionEverywhere({
+          id: interactionId,
+          kind: "command_panel",
+          title: "",
+          content: "",
+          controls: [],
+          disabled: true,
+          selected: command,
+        } as ChatInteraction)
+        return
+      }
 
       setLoading(true)
       updateStreamingState(true)
@@ -819,6 +1120,10 @@ export default function ChatPage() {
           blocks: streamingBlocksRef.current,
           id: streamingMessageIdRef.current || generateMessageId(),
           timestamp: new Date().toISOString(),
+          token_usage: getLastTtftTiming() ? {
+            total: 0, input: 0, output: 0,
+            duration_ms: getLastTtftTiming()!.total_duration_ms,
+          } : undefined,
         }
         messagesBySession.set(activeSessionId, [...sessionMessages, assistantMsg])
       }
@@ -923,7 +1228,11 @@ export default function ChatPage() {
   }
 
   return (
-    <div className="flex h-dvh bg-background text-foreground">
+    <div className="flex h-full bg-background text-foreground">
+      {showWatchdog ? (
+        <WatchdogPage onClose={() => setShowWatchdog(false)} />
+      ) : (
+        <>
       {/* Mobile drawer backdrop */}
       {sidebarOpen && (
         <div
@@ -968,7 +1277,7 @@ export default function ChatPage() {
       </div>
 
       <div className="relative flex min-w-0 flex-1 flex-col">
-        <header className="chat-header flex items-center justify-between border-b border-border/40 bg-background/40 px-3 py-2.5 backdrop-blur-2xl">
+        <header className="chat-header glass z-20 flex items-center justify-between rounded-none border-x-0 border-t-0 border-b border-border/40 px-3 py-2.5">
           <div className="flex items-center gap-2">
             <Button
               variant="ghost"
@@ -985,6 +1294,37 @@ export default function ChatPage() {
           </div>
 
           <div className="flex items-center gap-2">
+            {activeSessionId && (
+              <>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={toggleSearch}
+                  title="Search messages (Ctrl+Shift+F)"
+                  className={cn(showSearch && "text-primary")}
+                >
+                  <Search className="size-3.5" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={toggleBookmarks}
+                  title="Bookmarked messages"
+                  className={cn(showBookmarks && "text-yellow-500")}
+                >
+                  <Star className="size-3.5" />
+                </Button>
+              </>
+            )}
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onClick={() => setShowUsagePanel(true)}
+              title="Usage statistics"
+              className={cn(showUsagePanel && "text-primary")}
+            >
+              <BarChart3 className="size-4" />
+            </Button>
             {modelLoading ? (
               <div className="h-6 w-24 animate-pulse rounded-full bg-muted/50" />
             ) : (
@@ -992,6 +1332,24 @@ export default function ChatPage() {
                 {activeSessionId ? "Web Chat" : "No conversation"}
               </Badge>
             )}
+            {isAdmin && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => setUsersOpen(true)}
+                title="Manage users"
+              >
+                <Users className="size-4" />
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onClick={() => setShowWatchdog(true)}
+              title="Watchdog status"
+            >
+              <Activity className="size-4" />
+            </Button>
             <Button
               variant="ghost"
               size="icon-sm"
@@ -1011,6 +1369,91 @@ export default function ChatPage() {
           </div>
         </header>
 
+        {/* ── Search Panel ──────────────────────────────────────────────── */}
+        <AnimatePresence>
+          {showSearch && activeSessionId && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.2, ease: "easeOut" }}
+              className="overflow-hidden border-b border-border/20"
+            >
+              <div className="mx-auto max-w-3xl px-4 py-3">
+                <div className="flex items-center gap-2">
+                  <Search className="size-4 text-muted-foreground shrink-0" />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") handleSearchMessages() }}
+                    placeholder="Search messages..."
+                    className="flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground/50"
+                  />
+                  {searchQuery && (
+                    <button type="button" onClick={() => { setSearchQuery(""); setSearchResults([]) }} className="text-muted-foreground hover:text-foreground">
+                      <X className="size-3.5" />
+                    </button>
+                  )}
+                  <Button variant="secondary" size="xs" onClick={handleSearchMessages} disabled={searching || !searchQuery.trim()}>
+                    {searching ? "Searching..." : "Search"}
+                  </Button>
+                  <Button variant="ghost" size="icon-xs" onClick={toggleSearch}>
+                    <X className="size-3.5" />
+                  </Button>
+                </div>
+                {searchResults.length > 0 && (
+                  <div className="mt-2 space-y-1 max-h-48 overflow-y-auto">
+                    {searchResults.map((r) => (
+                      <div key={r.id} className="flex items-start gap-2 rounded-lg bg-card/50 px-3 py-2 text-xs">
+                        <Badge variant="outline" className="shrink-0 text-[9px] uppercase">{r.role}</Badge>
+                        <span className="line-clamp-2 text-muted-foreground">{r.content}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* ── Bookmarks View ──────────────────────────────────────────── */}
+        <AnimatePresence>
+          {showBookmarks && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.2, ease: "easeOut" }}
+              className="overflow-hidden border-b border-border/20"
+            >
+              <div className="mx-auto max-w-3xl px-4 py-3">
+                <div className="mb-2 flex items-center gap-2">
+                  <Star className="size-4 fill-yellow-500 text-yellow-500" />
+                  <span className="text-xs font-medium">Bookmarked Messages</span>
+                  <Button variant="ghost" size="icon-xs" onClick={toggleBookmarks}>
+                    <X className="size-3.5" />
+                  </Button>
+                </div>
+                {bookmarkedMessages.length === 0 ? (
+                  <p className="text-xs text-muted-foreground/50">No bookmarked messages yet.</p>
+                ) : (
+                  <div className="space-y-1 max-h-48 overflow-y-auto">
+                    {bookmarkedMessages.map((bm) => (
+                      <div key={bm.id} className="flex items-start gap-2 rounded-lg bg-card/50 px-3 py-2 text-xs">
+                        <Star className="size-3 shrink-0 fill-yellow-500/50 text-yellow-500/50 mt-0.5" />
+                        <Badge variant="outline" className="shrink-0 text-[9px] uppercase">{bm.role}</Badge>
+                        <span className="line-clamp-2 text-muted-foreground">{bm.content}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         <main ref={scrollContainerRef} className="scroll-container chat-messages flex-1 overflow-y-auto pb-36">
           <div className="mx-auto w-full max-w-3xl">
             {!activeSessionId && !loading && (
@@ -1020,9 +1463,14 @@ export default function ChatPage() {
                 transition={{ duration: 0.3, ease: "easeOut" }}
                 className="flex flex-col items-center justify-center px-6 py-32 text-center"
               >
-                <div className="mb-5 flex size-16 items-center justify-center rounded-3xl border border-border/60 bg-card shadow-sm">
+                <motion.div
+                  initial={{ scale: 0.6, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  transition={{ delay: 0.1, type: "spring", stiffness: 200 }}
+                  className="mb-5 flex size-16 items-center justify-center rounded-3xl border border-border/60 bg-card shadow-sm"
+                >
                   <Bot className="size-7 text-primary" />
-                </div>
+                </motion.div>
                 <h1 className="text-2xl font-semibold tracking-tight">Hermes Web Chat</h1>
                 <p className="mt-2 max-w-md text-sm leading-6 text-muted-foreground/80">
                   Ask your agent anything. Markdown, math, code blocks, streaming replies,
@@ -1035,9 +1483,44 @@ export default function ChatPage() {
               <>
                 <MessageList
                   messages={allDisplayMessages}
+                  sessionId={activeSessionId || undefined}
                   onAction={handleAction}
                   onArtifactSidebar={handleArtifactSidebar}
+                  onEdit={handleEditMessage}
+                  onDelete={handleDeleteMessage}
+                  onBookmark={handleBookmarkMessage}
                 />
+                {/* ── Sources panel (latest assistant message) ── */}
+                {!isStreaming && activeMessages.length > 0 && (() => {
+                  const lastAssistant = [...activeMessages].reverse().find(m => m.role === "assistant")
+                  if (lastAssistant?.sources && lastAssistant.sources.length > 0) {
+                    return <SourcesPanel sources={lastAssistant.sources} />
+                  }
+                  return null
+                })()}
+                {/* ── Inline editing UI ── */}
+                {editingMessageId && (
+                  <div className="mx-auto max-w-3xl px-4 py-3">
+                    <div className="rounded-xl border border-primary/30 bg-card p-3 shadow-sm">
+                      <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
+                        <Pencil className="size-3" />
+                        <span>Editing message</span>
+                      </div>
+                      <textarea
+                        ref={editInputRef}
+                        value={editingContent}
+                        onChange={(e) => setEditingContent(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleSaveEdit() } }}
+                        className="w-full resize-none rounded-lg border border-border/50 bg-background p-2 text-sm text-foreground outline-none focus:border-primary/50"
+                        rows={3}
+                      />
+                      <div className="mt-2 flex items-center justify-end gap-2">
+                        <Button variant="ghost" size="xs" onClick={handleCancelEdit}>Cancel</Button>
+                        <Button variant="default" size="xs" onClick={handleSaveEdit}>Save</Button>
+                      </div>
+                    </div>
+                  </div>
+                )}
                 <div ref={messagesEndRef} className="h-4" />
               </>
             )}
@@ -1057,9 +1540,9 @@ export default function ChatPage() {
                     type="button"
                     onClick={jumpDown}
                     className={cn(
-                      "flex items-center gap-1.5 rounded-full border border-border/60 bg-card/50 px-4 py-2 text-xs",
-                      "text-muted-foreground shadow-lg backdrop-blur-lg transition-all",
-                      "hover:bg-accent hover:text-foreground hover:shadow-xl",
+                      "glass flex items-center gap-1.5 rounded-full px-4 py-2 text-xs",
+                      "text-muted-foreground shadow-lg transition-all",
+                      "hover:text-foreground hover:shadow-xl hover:glow-border",
                       "active:scale-95",
                     )}
                   >
@@ -1072,12 +1555,20 @@ export default function ChatPage() {
           )}
         </main>
 
+        {/* ── Slash Command Menu ────────────────────────────────────────── */}
+        <SlashCommandMenu
+          isOpen={showSlashMenu}
+          searchText={slashSearch}
+          onSelect={handleSlashSelect}
+          inputRef={inputContainerRef as React.RefObject<HTMLTextAreaElement | HTMLInputElement | null>}
+        />
+
         {/* Floating message input — sits directly over scroll content so backdrop-filter sees messages */}
-        <div className="message-input-container pointer-events-none absolute bottom-0 left-0 right-0 z-10">
+        <div ref={inputContainerRef} className="message-input-container pointer-events-none absolute bottom-0 left-0 right-0 z-10">
           {error && (
             <div className="pointer-events-auto px-4 pb-2">
               <div className="mx-auto max-w-3xl">
-                <Alert variant="destructive" className="py-2.5">
+                <Alert variant="destructive" className="glass py-2.5 border-destructive/30 backdrop-blur-xl">
                   <AlertDescription className="flex items-center justify-between gap-3 text-sm">
                     <span>{error}</span>
                     <Button variant="ghost" size="xs" onClick={() => setError(null)}>
@@ -1089,38 +1580,9 @@ export default function ChatPage() {
             </div>
           )}
 
-          {/* Process notifications */}
-          {processEvents.length > 0 && (
-            <div className="pointer-events-auto px-4 pb-2">
-              <div className="mx-auto max-w-3xl space-y-2">
-                <AnimatePresence>
-                  {processEvents.map((evt) => {
-                    const eventKey = `${evt.session_id}-${evt.event_type}`
-                    const isDismissed = dismissedPills.has(eventKey)
-
-                    return (
-                      !isDismissed && (
-                        <ProcessNotification
-                          key={eventKey}
-                          event={evt}
-                          onDismiss={() => handleDismiss(eventKey)}
-                          onRemove={() => {
-                            setProcessEvents((prev) =>
-                              prev.filter((e) => e.session_id !== evt.session_id),
-                            )
-                          }}
-                        />
-                      )
-                    )
-                  })}
-                </AnimatePresence>
-              </div>
-            </div>
-          )}
-
           <MessageInput
             value={input}
-            onChange={setInput}
+            onChange={handleSlashInput}
             onSend={handleSend}
             loading={loading}
             isStreaming={isStreaming}
@@ -1161,6 +1623,22 @@ export default function ChatPage() {
         </div>
 
       )}
+
+      {isAdmin && user && (
+        <UserManagementDialog
+          open={usersOpen}
+          onOpenChange={setUsersOpen}
+          currentUserId={user.user_id}
+        />
+      )}
+
+      <AnimatePresence>
+        {showUsagePanel && (
+          <UsagePanel key={usagePanelDefaultTab} onClose={() => setShowUsagePanel(false)} />
+        )}
+      </AnimatePresence>
+    </>
+    )}
     </div>
   )
 }

@@ -38,16 +38,24 @@ const DROPDOWN_MAX_H = 480
 const GAP = 6
 
 const MODEL_META: Record<string, ModelMeta> = {
-  "deepseek-v4-pro":            { quant: "Q4_0",   ctxInput: 1_000_000, ctxOutput: 131_072, vision: false },
+  "deepseek-v4-pro":            { quant: "Q8_0",   ctxInput: 1_000_000, ctxOutput: 131_072, vision: false },
   "deepseek-v4-pro-precision":  { quant: "Q8_0",   ctxInput: 1_000_000, ctxOutput: 131_072, vision: false },
+  "deepseek-v4-pro-lightning":  { quant: "Q8_0",   ctxInput: 1_000_000, ctxOutput: 131_072, vision: false },
   "deepseek-v4-flash":          { quant: "Q4_0",   ctxInput: 1_000_000, ctxOutput: 131_072, vision: false },
-  "deepseek-v3.2":              { quant: "Q4_0",   ctxInput: 163_840,   ctxOutput: 163_840,  vision: false },
-  "mimo-v2.5-pro":              { quant: "Q4_0",   ctxInput: 1_000_000, ctxOutput: 131_072, vision: false },
+  "deepseek-v3.2":              { quant: "Q6_K",   ctxInput: 163_840,   ctxOutput: 163_840,  vision: false },
+  "mimo-v2.5-pro":              { quant: "Q8_0",   ctxInput: 1_000_000, ctxOutput: 131_072, vision: false },
   "mimo-v2.5-pro-precision":    { quant: "Q8_0",   ctxInput: 1_000_000, ctxOutput: 131_072, vision: false },
-  "glm-5.1":                    { quant: "Q6_K",   ctxInput: 202_752,   ctxOutput: 202_752,  vision: false },
+  "glm-5.2":                    { quant: "Q8_0",   ctxInput: 1_000_000, ctxOutput: 131_072, vision: false },
+  "glm-5.1":                    { quant: "Q8_0",   ctxInput: 202_752,   ctxOutput: 202_752,  vision: false },
   "glm-5.1-precision":          { quant: "Q8_0",   ctxInput: 202_752,   ctxOutput: 202_752,  vision: false },
-  "greg":                       { quant: "greg",   ctxInput: 200_000,   ctxOutput: 200_000,  vision: false },
-  "kimi-k2.6":                  { quant: "Q3_K_L", ctxInput: 262_144,   ctxOutput: 262_144,  vision: true },
+  "greg-2-ultra":               { quant: "int4",   ctxInput: 229_376,   ctxOutput: 229_376,  vision: false },
+  "greg-2-super":               { quant: "int4",   ctxInput: 229_376,   ctxOutput: 229_376,  vision: false },
+  "greg-1-mini":                { quant: "Q4_0",   ctxInput: 229_376,   ctxOutput: 229_376,  vision: true },
+  "greg-1":                     { quant: "Q4_0",   ctxInput: 229_376,   ctxOutput: 229_376,  vision: false },
+  "greg-1-super":               { quant: "Q4_0",   ctxInput: 229_376,   ctxOutput: 229_376,  vision: false },
+  "greg-rp":                    { quant: "Q4_0",   ctxInput: 229_376,   ctxOutput: 229_376,  vision: false },
+  "kimi-k2.7-code":             { quant: "int4",   ctxInput: 262_144,   ctxOutput: 262_144,  vision: false },
+  "kimi-k2.6":                  { quant: "int4",   ctxInput: 262_144,   ctxOutput: 262_144,  vision: true },
   "kimi-k2.6-precision":        { quant: "int4",   ctxInput: 262_144,   ctxOutput: 262_144,  vision: true },
   "kimi-k2.5":                  { quant: "Q4_K_M", ctxInput: 262_144,   ctxOutput: 262_144,  vision: true },
   "kimi-k2.5-lightning":        { quant: "530b",   ctxInput: 131_072,   ctxOutput: 32_768,   vision: true },
@@ -59,7 +67,6 @@ const MODEL_META: Record<string, ModelMeta> = {
   "qwen3.6-27b":                { quant: "Q4_0",   ctxInput: 262_144,   ctxOutput: 262_144,  vision: true },
   "qwen3.5-397b-a17b":          { quant: "Q4_0",   ctxInput: 262_144,   ctxOutput: 262_144,  vision: true },
   "qwen3.5-9b":                 { quant: "fp8",    ctxInput: 262_144,   ctxOutput: 262_144,  vision: true },
-  "qwen3.5-9b-chat":            { quant: "fp8",    ctxInput: 262_144,   ctxOutput: 262_144,  vision: true },
 }
 
 function fmtCtx(n: number): string {

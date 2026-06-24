@@ -1,9 +1,28 @@
 import React, { useCallback, useMemo, useState, useEffect, useRef } from "react"
 import { motion, AnimatePresence } from "framer-motion"
-import { Check, ChevronDown, Copy, Download, File, Sparkles, User, X, Eye } from "lucide-react"
+import {
+  Check,
+  ChevronDown,
+  Copy,
+  Download,
+  File,
+  FileText,
+  FileCode,
+  FileImage,
+  Sparkles,
+  User,
+  X,
+  Eye,
+  Star,
+  MoreHorizontal,
+  Edit3,
+  Trash2,
+  ThumbsUp,
+  ThumbsDown,
+} from "lucide-react"
 import MarkdownRenderer from "./MarkdownRenderer"
 import type { ChatAttachment, ChatInteraction, ChatMessage } from "../api/client"
-import { authedFileUrl, localMediaUrl, mediaFileUrl } from "../api/client"
+import { authedFileUrl, localMediaUrl, mediaFileUrl, sendAgentFeedback } from "../api/client"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Dialog, DialogContent, DialogTrigger, DialogTitle, DialogClose } from "@/components/ui/dialog"
@@ -15,8 +34,12 @@ import { cn } from "@/lib/utils"
 
 interface MessageListProps {
   messages: ChatMessage[]
+  sessionId?: string
   onAction?: (interactionId: string, value: string) => Promise<void> | void
   onArtifactSidebar?: (code: string, language: string) => void
+  onEdit?: (id: string) => void
+  onDelete?: (id: string) => void
+  onBookmark?: (id: string) => void
 }
 
 interface MediaSegment {
@@ -746,7 +769,7 @@ const ThinkingDisclosure = React.memo(function ThinkingDisclosure({
   }
 
   return (
-    <div className="mb-3 rounded-xl border border-border/50 bg-muted/10 backdrop-blur">
+    <div className="glass glass-edge mb-3 rounded-xl">
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
@@ -754,6 +777,12 @@ const ThinkingDisclosure = React.memo(function ThinkingDisclosure({
         aria-expanded={open}
       >
         <Sparkles className={cn("size-4 shrink-0 transition-colors duration-300", streaming && "text-primary")} />
+        {streaming && (
+          <span className="relative flex size-2 shrink-0">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-75" />
+            <span className="relative inline-flex size-2 rounded-full bg-primary" />
+          </span>
+        )}
         <span className="relative min-w-0 flex-1 overflow-hidden">
           <AnimatePresence initial={false} mode="wait">
             <motion.span
@@ -846,15 +875,38 @@ const InlineMediaRenderer = React.memo(function InlineMediaRenderer({
 })
 
 // ---------------------------------------------------------------------------
-// MessageActions — copy button (unchanged)
+// MessageActions — copy, MD, edit, delete, bookmark
 // ---------------------------------------------------------------------------
 
 function MessageActions({
   message,
+  onEdit,
+  onDelete,
+  onBookmark,
+  isBookmarked,
 }: {
   message: ChatMessage
+  onEdit?: (id: string) => void
+  onDelete?: (id: string) => void
+  onBookmark?: (id: string) => void
+  isBookmarked?: boolean
 }) {
   const [copied, setCopied] = useState(false)
+  const [copiedMd, setCopiedMd] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useRef<HTMLDivElement>(null)
+
+  // Close menu on outside click
+  useEffect(() => {
+    if (!menuOpen) return
+    const handleClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false)
+      }
+    }
+    document.addEventListener("mousedown", handleClick)
+    return () => document.removeEventListener("mousedown", handleClick)
+  }, [menuOpen])
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(message.content)
@@ -862,11 +914,106 @@ function MessageActions({
     setTimeout(() => setCopied(false), 1500)
   }
 
+  const handleCopyMarkdown = async () => {
+    await navigator.clipboard.writeText(message.content)
+    setCopiedMd(true)
+    setTimeout(() => setCopiedMd(false), 1500)
+  }
+
   return (
     <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+      {message.token_usage && (
+        (() => {
+          const tu = message.token_usage
+          const inputTok = tu.input_tokens || tu.input || 0
+          const outputTok = tu.output_tokens || tu.output || 0
+          const totalTok = tu.total_tokens || tu.total || inputTok + outputTok
+          const cost = tu.estimated_cost_usd || tu.cost || 0
+          // Estimate TPS from output tokens and wall-clock duration
+          const tps = outputTok > 0 && tu.duration_ms ? Math.round(outputTok / (tu.duration_ms / 1000)) : 0
+          return (
+            <span
+              className="mr-1 inline-flex items-center gap-1.5 text-[10px] text-muted-foreground/50"
+              title={`Input: ${inputTok.toLocaleString()} · Output: ${outputTok.toLocaleString()} · Total: ${totalTok.toLocaleString()}${cost > 0 ? ` · Cost: $${cost.toFixed(4)}` : ""}${tps > 0 ? ` · Est. TPS: ${tps}` : ""}`}
+            >
+              <span className="tabular-nums">{totalTok.toLocaleString()} tok</span>
+              {inputTok > 0 && outputTok > 0 && (
+                <>
+                  <span className="inline-flex items-center gap-0.5">
+                    <span className="text-[8px] uppercase tracking-wider text-muted-foreground/40">in</span>
+                    <span className="tabular-nums font-medium text-primary/70">{inputTok.toLocaleString()}</span>
+                  </span>
+                  <span className="text-muted-foreground/20">·</span>
+                  <span className="inline-flex items-center gap-0.5">
+                    <span className="text-[8px] uppercase tracking-wider text-muted-foreground/40">out</span>
+                    <span className="tabular-nums font-medium text-secondary/70">{outputTok.toLocaleString()}</span>
+                  </span>
+                </>
+              )}
+              {cost > 0 && (
+                <span className="tabular-nums text-emerald-500/70">
+                  ${cost.toFixed(4)}
+                </span>
+              )}
+              {tps > 0 && (
+                <span className="tabular-nums text-primary/60">
+                  {tps} t/s
+                </span>
+              )}
+            </span>
+          )
+        })()
+      )}
       <Button variant="ghost" size="icon-xs" onClick={handleCopy} title="Copy message">
         {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
       </Button>
+      <Button variant="ghost" size="icon-xs" onClick={handleCopyMarkdown} title="Copy as markdown">
+        {copiedMd ? <Check className="size-3" /> : <span className="text-[9px] font-mono font-bold">MD</span>}
+      </Button>
+      {onBookmark && (
+        <Button variant="ghost" size="icon-xs" onClick={() => onBookmark(message.id)} title={isBookmarked ? "Remove bookmark" : "Bookmark message"}>
+          <Star className={cn("size-3", isBookmarked ? "fill-yellow-500 text-yellow-500" : "")} />
+        </Button>
+      )}
+      {(onEdit || onDelete) && (
+        <div className="relative" ref={menuRef}>
+          <Button variant="ghost" size="icon-xs" onClick={() => setMenuOpen((v) => !v)} title="More actions">
+            <MoreHorizontal className="size-3" />
+          </Button>
+          <AnimatePresence>
+            {menuOpen && (
+              <motion.div
+                initial={{ opacity: 0, scale: 0.95, y: -4 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.95, y: -4 }}
+                transition={{ duration: 0.12 }}
+                className="absolute right-0 top-full z-50 mt-1 w-36 overflow-hidden rounded-lg border border-border/50 bg-popover shadow-lg backdrop-blur-xl"
+              >
+                {onEdit && (
+                  <button
+                    type="button"
+                    onClick={() => { onEdit(message.id); setMenuOpen(false) }}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground transition-colors hover:bg-accent"
+                  >
+                    <Edit3 className="size-3" />
+                    Edit
+                  </button>
+                )}
+                {onDelete && (
+                  <button
+                    type="button"
+                    onClick={() => { onDelete(message.id); setMenuOpen(false) }}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-xs text-destructive transition-colors hover:bg-destructive/10"
+                  >
+                    <Trash2 className="size-3" />
+                    Delete
+                  </button>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      )}
     </div>
   )
 }
@@ -885,12 +1032,27 @@ function InteractionPanel({
   onArtifactSidebar?: (code: string, language: string) => void
 }) {
   const [pendingValue, setPendingValue] = useState<string | null>(null)
+  const [freeText, setFreeText] = useState("")
+  const [showResolved, setShowResolved] = useState(false)
 
   const handleClick = async (value: string) => {
     if (!onAction || interaction.disabled) return
     setPendingValue(value)
     try {
       await onAction(interaction.id, value)
+      setFreeText("")
+    } finally {
+      setPendingValue(null)
+    }
+  }
+
+  const handleFreeTextSubmit = async () => {
+    const trimmed = freeText.trim()
+    if (!trimmed || !onAction || interaction.disabled) return
+    setPendingValue(trimmed)
+    try {
+      await onAction(interaction.id, trimmed)
+      setFreeText("")
     } finally {
       setPendingValue(null)
     }
@@ -898,6 +1060,58 @@ function InteractionPanel({
 
   // Skip tool_call interactions — they are rendered inside ThinkingDisclosure
   if (interaction.kind === "tool_call") return null
+
+  // Check if this interaction has a free-text control (value === "__open__")
+  const openControl = interaction.controls.find(c => c.value === "__open__")
+  const choiceControls = interaction.controls.filter(c => c.value !== "__open__")
+
+  // Resolved state: show compact toggle
+  if (interaction.disabled) {
+    return (
+      <div className="mt-2">
+        <button
+          type="button"
+          onClick={() => setShowResolved((v) => !v)}
+          className="inline-flex items-center gap-1.5 rounded-full border border-border/40 bg-card/30 px-3 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-card/60 hover:text-foreground"
+        >
+          <ChevronDown
+            className={cn(
+              "size-3 transition-transform duration-200",
+              showResolved && "rotate-180",
+            )}
+          />
+          {interaction.title || "Clarification"} resolved
+          {interaction.selected && (
+            <span className="text-muted-foreground/50">· {interaction.selected}</span>
+          )}
+        </button>
+        <AnimatePresence>
+          {showResolved && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.2, ease: "easeOut" }}
+              className="overflow-hidden"
+            >
+              <div className="mt-2 rounded-xl border border-border/70 bg-card p-3 shadow-sm">
+                {interaction.content && (
+                  <div className="text-sm">
+                    <MarkdownRenderer content={interaction.content} onArtifactSidebar={onArtifactSidebar} />
+                  </div>
+                )}
+                {interaction.selected && (
+                  <div className="mt-2 text-xs text-muted-foreground">
+                    Your answer: <span className="font-medium text-foreground">{interaction.selected}</span>
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    )
+  }
 
   return (
     <div className="mt-3 rounded-xl border border-border/70 bg-card p-3 shadow-sm">
@@ -920,7 +1134,7 @@ function InteractionPanel({
         </div>
       )}
       <div className="flex flex-wrap gap-2">
-        {interaction.controls.map((control) => (
+        {choiceControls.map((control) => (
           <Button
             key={`${interaction.id}-${control.value}-${control.label}`}
             variant={control.variant || "secondary"}
@@ -931,6 +1145,29 @@ function InteractionPanel({
             {pendingValue === control.value ? "Working..." : control.label}
           </Button>
         ))}
+        {openControl && !interaction.disabled && (
+          <div className="flex w-full gap-2 mt-1">
+            <input
+              type="text"
+              placeholder={openControl.label || "Type your answer..."}
+              value={freeText}
+              onChange={(e) => setFreeText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") handleFreeTextSubmit()
+              }}
+              className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={pendingValue !== null}
+              autoFocus
+            />
+            <Button
+              size="sm"
+              disabled={!freeText.trim() || pendingValue !== null}
+              onClick={handleFreeTextSubmit}
+            >
+              {pendingValue ? "Working..." : "Send"}
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   )
@@ -962,7 +1199,12 @@ function AttachmentList({ attachments }: { attachments?: ChatAttachment[] }) {
           )
         }
 
-        // Non-image: compact pill with size
+        // Non-image: compact pill with size and type icon
+        const ext = (attachment.name || "").split(".").pop()?.toLowerCase() || ""
+        const isPdf = ext === "pdf"
+        const isCode = ["js", "ts", "tsx", "jsx", "py", "go", "rs", "java", "cpp", "c", "rb", "php", "swift", "kt", "scala", "sql", "sh", "yaml", "yml", "json", "xml", "toml", "css", "scss", "less", "html", "md"].includes(ext)
+        const FileIcon = isPdf ? FileText : isCode ? FileCode : File
+
         return (
           <a
             key={`${attachment.name}-${index}`}
@@ -971,7 +1213,18 @@ function AttachmentList({ attachments }: { attachments?: ChatAttachment[] }) {
             rel="noreferrer"
             className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-card px-3 py-1 text-xs text-foreground no-underline shadow-xs transition-colors hover:bg-accent"
           >
-            <File className="size-3 shrink-0 text-muted-foreground" />
+            {isPdf ? (
+              <FileText className="size-3 shrink-0 text-destructive/70" />
+            ) : isCode ? (
+              <FileCode className="size-3 shrink-0 text-primary/70" />
+            ) : (
+              <File className="size-3 shrink-0 text-muted-foreground" />
+            )}
+            {ext && (
+              <span className="shrink-0 rounded bg-muted/50 px-1 text-[9px] font-medium uppercase text-muted-foreground/70">
+                {ext}
+              </span>
+            )}
             <span className="truncate max-w-[160px]">{attachment.name}</span>
             <span className="shrink-0 text-muted-foreground">
               {Math.max(1, Math.round((attachment.size || 0) / 1024))} KB
@@ -990,13 +1243,21 @@ function AttachmentList({ attachments }: { attachments?: ChatAttachment[] }) {
 
 function MessageRow({
   message,
+  sessionId,
   onAction,
   onArtifactSidebar,
+  onEdit,
+  onDelete,
+  onBookmark,
   messageIndex,
 }: {
   message: ChatMessage
+  sessionId?: string
   onAction?: (interactionId: string, value: string) => Promise<void> | void
   onArtifactSidebar?: (code: string, language: string) => void
+  onEdit?: (id: string) => void
+  onDelete?: (id: string) => void
+  onBookmark?: (id: string) => void
   messageIndex?: number
 }) {
   const isUser = message.role === "user"
@@ -1039,7 +1300,7 @@ function MessageRow({
         </div>
         <div className="flex items-center gap-2 pr-1 text-xs text-muted-foreground">
           <span>{formatTime(message.timestamp)}</span>
-          <MessageActions message={{ ...message, content: textOnlyContent }} />
+          <MessageActions message={{ ...message, content: textOnlyContent }} onEdit={onEdit} onDelete={onDelete} onBookmark={onBookmark} isBookmarked={message.bookmarked} />
         </div>
       </div>
     </motion.article>
@@ -1060,6 +1321,11 @@ function MessageRow({
           </Badge>
           <span className="text-xs text-muted-foreground">{formatTime(message.timestamp)}</span>
           {isStreaming && <span className="text-xs text-primary/70">streaming</span>}
+          {!isStreaming && message.model && (
+            <Badge variant="outline" className="text-[10px] font-mono text-muted-foreground/60 border-border/30 px-1.5 py-0">
+              {message.model}
+            </Badge>
+          )}
         </div>
         <div className="min-w-0">
           <ThinkingDisclosure
@@ -1082,8 +1348,11 @@ function MessageRow({
                 onArtifactSidebar={onArtifactSidebar}
               />
             ))}
-          <div className="mt-2">
-            <MessageActions message={{ ...message, content: textOnlyContent }} />
+          <div className="mt-2 flex items-center gap-2">
+            <MessageActions message={{ ...message, content: textOnlyContent }} onEdit={onEdit} onDelete={onDelete} onBookmark={onBookmark} isBookmarked={message.bookmarked} />
+            {sessionId === "agent:main" && !isUser && !isStreaming && (
+              <AgentFeedback messageId={message.id} />
+            )}
           </div>
         </div>
       </div>
@@ -1092,10 +1361,68 @@ function MessageRow({
 }
 
 // ---------------------------------------------------------------------------
+// AgentFeedback — thumbs up/down for proactive messages
+// ---------------------------------------------------------------------------
+
+function AgentFeedback({ messageId }: { messageId: string }) {
+  const [feedback, setFeedback] = useState<"thumbs_up" | "thumbs_down" | null>(null)
+  const [sending, setSending] = useState(false)
+
+  const handleFeedback = async (type: "thumbs_up" | "thumbs_down") => {
+    if (sending || feedback === type) return
+    setSending(true)
+    try {
+      await sendAgentFeedback(messageId, type, {
+        source: "agent:main",
+        user_agent: navigator.userAgent,
+      })
+      setFeedback(type)
+    } catch {
+      // silently fail — feedback is best-effort
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return (
+    <div className="ml-auto flex items-center gap-0.5">
+      <button
+        type="button"
+        onClick={() => handleFeedback("thumbs_up")}
+        disabled={sending}
+        className={cn(
+          "flex size-6 items-center justify-center rounded-md transition-colors",
+          feedback === "thumbs_up"
+            ? "bg-primary/20 text-primary"
+            : "text-muted-foreground/40 opacity-0 hover:opacity-100 group-hover:opacity-100 hover:text-muted-foreground/70",
+        )}
+        title="This was useful / well-timed"
+      >
+        <ThumbsUp className="size-3" />
+      </button>
+      <button
+        type="button"
+        onClick={() => handleFeedback("thumbs_down")}
+        disabled={sending}
+        className={cn(
+          "flex size-6 items-center justify-center rounded-md transition-colors",
+          feedback === "thumbs_down"
+            ? "bg-destructive/20 text-destructive"
+            : "text-muted-foreground/40 opacity-0 hover:opacity-100 group-hover:opacity-100 hover:text-muted-foreground/70",
+        )}
+        title="This was not useful / poorly timed"
+      >
+        <ThumbsDown className="size-3" />
+      </button>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
 // MessageList — the main exported component
 // ---------------------------------------------------------------------------
 
-export default React.memo(function MessageList({ messages, onAction, onArtifactSidebar }: MessageListProps) {
+export default React.memo(function MessageList({ messages, sessionId, onAction, onArtifactSidebar, onEdit, onDelete, onBookmark }: MessageListProps) {
   if (messages.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-24 text-center">
@@ -1114,8 +1441,12 @@ export default React.memo(function MessageList({ messages, onAction, onArtifactS
           <MessageRow
             key={msg.id || `${msg.role}-${idx}`}
             message={msg}
+            sessionId={sessionId}
             onAction={onAction}
             onArtifactSidebar={onArtifactSidebar}
+            onEdit={onEdit}
+            onDelete={onDelete}
+            onBookmark={onBookmark}
             messageIndex={idx}
           />
         ))}

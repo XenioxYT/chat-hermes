@@ -178,6 +178,15 @@
   will-change: backdrop-filter;
 }
 
+/* Stronger glass panel edges — foreground tint improves contrast on dark UI */
+.glass.glass-edge {
+  border: 1px solid color-mix(in oklch, var(--foreground) 12%, var(--border) 88%);
+}
+
+.glass.glass-edge-strong {
+  border: 1px solid color-mix(in oklch, var(--foreground) 18%, var(--border) 82%);
+}
+
 .glow-border {
   box-shadow:
     0 0 0 1px color-mix(in oklch, var(--primary) 35%, transparent),
@@ -404,4 +413,18 @@ html {
   from { opacity: 0; }
   to { opacity: 1; }
 }
+
+/* Recharts: remove grey background on bar hover */
+.recharts-bar-rectangle:hover,
+.recharts-active-bar {
+  fill-opacity: 1 !important;
+}
+.recharts-bar-rectangles {
+  transition: none;
+}
+.recharts-tooltip-cursor {
+  fill: transparent !important;
+  stroke: transparent !important;
+}
+
 

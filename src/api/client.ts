@@ -31,6 +31,11 @@ export interface ChatMessage {
   reactions?: Record<string, string[]>
   /** Chronologically-ordered blocks for streaming — text + tool_call segments */
   blocks?: any[]
+  sources?: Array<{title?: string; url?: string; favicon?: string; snippet?: string}>
+  token_usage?: {input?: number; output?: number; total?: number; cost?: number; input_tokens?: number; output_tokens?: number; total_tokens?: number; estimated_cost_usd?: number; duration_ms?: number}
+  bookmarked?: boolean
+  /** Model name used for this response */
+  model?: string
   /** Unique ID for this message, used for rendering keys and references */
   id: string
   /** ISO timestamp of when this message was received/created */
@@ -71,19 +76,23 @@ export interface Session {
   message_count: number
   pinned: number
   archived: number
-}
-
-/** User colour settings */
-export interface UserSettings {
-  accent_color: string
-  bg_color: string
-  theme: string
+  type?: string
 }
 
 /** User information returned from login */
 export interface User {
   username: string
   user_id: string
+  role?: "admin" | "user"
+}
+
+/** A managed account (admin user list) */
+export interface ManagedUser {
+  user_id: string
+  username: string
+  role: "admin" | "user"
+  created_at: number
+  created_by: string
 }
 
 /** Login response from the API */
@@ -113,6 +122,8 @@ export interface StreamEvent {
   path?: string
   /** Search sources (for type: "sources_update" events) */
   sources?: Source[]
+  /** Model name used for this response (on type: "done") */
+  model?: string
 }
 
 export interface ActionResponse {
@@ -148,6 +159,15 @@ export interface SetModelResponse {
   model: string
   provider: string
   provider_label: string
+}
+
+/**
+ * True when the SPA is running inside the Android WebView wrapper. The native
+ * shell injects `window.ReactNativeWebView`; we use this to tell the backend
+ * (and therefore the agent) that a message was sent from mobile.
+ */
+export function isMobileApp(): boolean {
+  return typeof window !== "undefined" && !!(window as any).ReactNativeWebView
 }
 
 export function authedFileUrl(url: string): string {
@@ -204,11 +224,13 @@ export function setToken(token: string): void {
   } catch {
     // Not running inside a WebView wrapper — silently ignore
   }
+  window.dispatchEvent(new Event('auth-changed'))
 }
 
 export function clearToken(): void {
   localStorage.removeItem(TOKEN_KEY)
   localStorage.removeItem(USER_KEY)
+  window.dispatchEvent(new Event('auth-changed'))
 }
 
 export function getStoredUser(): User | null {
@@ -343,14 +365,18 @@ export async function sendMessage(
 
   console.log("[TTFT t0=" + (performance.now() - t0).toFixed(1) + "] Sending message (session=" + (sessionId || "new") + ', text="' + message.slice(0, 50) + '")')
 
+  const channel = isMobileApp() ? "mobile" : "web"
+
   let response: Response
   if (files.length > 0) {
     const form = new FormData()
     form.append("message", message)
     if (sessionId) form.append("session_id", sessionId)
     files.forEach((file) => form.append("files", file, file.name))
-    const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ""
-    response = await fetch(`${API_BASE}/api/send${query}`, {
+    const params = new URLSearchParams()
+    if (sessionId) params.set("session_id", sessionId)
+    params.set("client", channel)
+    response = await fetch(`${API_BASE}/api/send?${params.toString()}`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
@@ -367,6 +393,7 @@ export async function sendMessage(
       body: JSON.stringify({
         message,
         session_id: sessionId,
+        client: channel,
       }),
     })
   }
@@ -445,6 +472,16 @@ export async function sendMessage(
             t_done = now
             console.log(`[TTFT t0→done: ${(t_done - t0).toFixed(1)}ms] msgId=${event.message_id}`)
             console.log(`[TTFT SUMMARY] headers=${(t_headers! - t0).toFixed(0)}ms | first_event(${firstEventType})=${(t_first_event! - t0).toFixed(0)}ms | first_reasoning=${t_first_reasoning ? (t_first_reasoning - t0).toFixed(0) : "N/A"}ms | first_response=${t_first_response ? (t_first_response - t0).toFixed(0) : "N/A"}ms | done=${(t_done - t0).toFixed(0)}ms`)
+            // Expose TTFT timing to the UI
+            try {
+              setLastTtftTiming({
+                ttft_headers_ms: Math.round((t_headers! - t0)),
+                ttft_first_event_ms: Math.round((t_first_event! - t0)),
+                ttft_first_response_ms: t_first_response ? Math.round((t_first_response - t0)) : -1,
+                ttft_done_ms: Math.round((t_done - t0)),
+                total_duration_ms: Math.round((t_done - t0)),
+              })
+            } catch {}
           }
 
           // Debug: log key events for interactive features
@@ -600,6 +637,23 @@ export async function fetchMessages(sessionId: string): Promise<ChatMessage[]> {
   return data.messages
 }
 
+/** Result of a session check poll. */
+export interface SessionCheckResult {
+  has_new: boolean
+  last_timestamp: number | null
+}
+
+/** Lightweight poll — checks if a session has messages newer than `since` timestamp. */
+export async function checkSession(
+  sessionId: string,
+  since?: number,
+): Promise<SessionCheckResult> {
+  const qs = since !== undefined ? `?since=${since}` : ""
+  return apiRequest<SessionCheckResult>(
+    `/api/sessions/${sessionId}/check${qs}`,
+  )
+}
+
 export async function performAction(
   actionId: string,
   value: string,
@@ -672,20 +726,49 @@ export async function toggleArchiveSession(sessionId: string): Promise<void> {
   })
 }
 
-/**
- * Fetch user colour/theme settings.
- */
-export async function fetchUserSettings(): Promise<UserSettings> {
-  return apiRequest<UserSettings>("/api/settings")
+// ---------------------------------------------------------------------------
+// User accounts (multi-user)
+// ---------------------------------------------------------------------------
+
+/** Fetch the current authenticated user (incl. role). */
+export async function fetchMe(): Promise<User> {
+  return apiRequest<User>("/api/me")
 }
 
-/**
- * Save user colour/theme settings.
- */
-export async function saveUserSettings(settings: Partial<UserSettings>): Promise<UserSettings> {
-  return apiRequest<UserSettings>("/api/settings", {
+/** List all accounts (admin only). */
+export async function fetchUsers(): Promise<ManagedUser[]> {
+  const data = await apiRequest<{ users: ManagedUser[] }>("/api/users")
+  return data.users
+}
+
+/** Create a new account (admin only). */
+export async function createUser(
+  username: string,
+  password: string,
+  role: "admin" | "user" = "user",
+): Promise<ManagedUser> {
+  const data = await apiRequest<{ user: ManagedUser }>("/api/users", {
     method: "POST",
-    body: JSON.stringify(settings),
+    body: JSON.stringify({ username, password, role }),
+  })
+  return data.user
+}
+
+/** Delete an account (admin only). */
+export async function deleteUser(userId: string): Promise<void> {
+  await apiRequest<void>(`/api/users/${encodeURIComponent(userId)}`, {
+    method: "DELETE",
+  })
+}
+
+/** Set a user's password (admin for anyone; users for themselves). */
+export async function resetUserPassword(
+  userId: string,
+  password: string,
+): Promise<void> {
+  await apiRequest<void>(`/api/users/${encodeURIComponent(userId)}/password`, {
+    method: "POST",
+    body: JSON.stringify({ password }),
   })
 }
 
@@ -756,3 +839,626 @@ export function connectProcessEvents(onEvent: OnProcessEvent): AbortController {
 
   return controller
 }
+
+// ---------------------------------------------------------------------------
+// Chat mode API (sessionless conversations)
+// ---------------------------------------------------------------------------
+
+export interface Conversation {
+  conversation_id: string
+  last_preview: string
+  last_role: string
+  last_timestamp: string
+}
+
+export interface ConversationMessage {
+  id: string
+  role: "user" | "assistant" | "system"
+  content: string
+  thinking?: string
+  attachments?: ChatAttachment[]
+  interactions?: ChatInteraction[]
+  blocks?: any[]
+  sources?: Array<{title?: string; url?: string; favicon?: string; snippet?: string}>
+  token_usage?: {input?: number; output?: number; total?: number; cost?: number; input_tokens?: number; output_tokens?: number; total_tokens?: number; estimated_cost_usd?: number; duration_ms?: number}
+  bookmarked?: boolean
+  /** Model name used for this response */
+  model?: string
+  timestamp: string
+}
+
+/** List all conversations for the current user. */
+export async function fetchConversations(): Promise<Conversation[]> {
+  const data = await apiRequest<{ conversations: Conversation[] }>(
+    "/api/chat/conversations",
+  )
+  return data.conversations
+}
+
+/** Get messages for a conversation, with optional pagination support. */
+export async function fetchConversationMessages(
+  conversationId: string,
+  limit?: number,
+  before?: string,
+): Promise<{ messages: ConversationMessage[]; has_more?: boolean }> {
+  let url = `/api/chat/conversations/${encodeURIComponent(conversationId)}`
+  const params: string[] = []
+  if (limit) params.push(`limit=${limit}`)
+  if (before) params.push(`before=${before}`)
+  if (params.length > 0) url += `?${params.join("&")}`
+  const data = await apiRequest<{ messages: ConversationMessage[]; has_more?: boolean }>(url)
+  return data
+}
+
+/** Get or create the main conversation for the current user. */
+export async function fetchMainConversation(): Promise<{ conversation_id: string }> {
+  return apiRequest<{ conversation_id: string }>("/api/chat/conversation/main")
+}
+
+/** Edit a conversation message content. */
+export async function editConversationMessage(
+  conversationId: string,
+  messageId: string,
+  content: string,
+): Promise<void> {
+  await apiRequest<void>(
+    `/api/chat/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ content }),
+    },
+  )
+}
+
+/** Delete a single conversation message. */
+export async function deleteConversationMessage(
+  conversationId: string,
+  messageId: string,
+): Promise<void> {
+  await apiRequest<void>(
+    `/api/chat/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`,
+    { method: "DELETE" },
+  )
+}
+
+/** Search messages within a conversation. */
+export async function searchConversationMessages(
+  conversationId: string,
+  query: string,
+): Promise<{ id: string; role: string; content: string; timestamp: string }[]> {
+  const data = await apiRequest<{ results: { id: string; role: string; content: string; timestamp: string }[] }>(
+    `/api/chat/conversations/${encodeURIComponent(conversationId)}/search?q=${encodeURIComponent(query)}`,
+  )
+  return data.results
+}
+
+/** Toggle bookmark on a conversation message. */
+export async function toggleBookmarkMessage(
+  conversationId: string,
+  messageId: string,
+): Promise<boolean> {
+  const data = await apiRequest<{ bookmarked: boolean }>(
+    `/api/chat/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/bookmark`,
+    { method: "POST" },
+  )
+  return data.bookmarked
+}
+
+/** Get all bookmarked messages across all conversations. */
+export async function fetchBookmarkedMessages(): Promise<ConversationMessage[]> {
+  const data = await apiRequest<{ messages: ConversationMessage[] }>(
+    "/api/chat/conversations/bookmarked",
+  )
+  return data.messages
+}
+
+/** Delete a conversation and all its messages. */
+export async function deleteConversation(
+  conversationId: string,
+): Promise<void> {
+  await apiRequest<void>(
+    `/api/chat/conversations/${encodeURIComponent(conversationId)}`,
+    { method: "DELETE" },
+  )
+}
+
+/**
+ * Send a message in Chat mode and stream the response back.
+ *
+ * Chat mode uses the gateway's normal session lifecycle (with timeout)
+ * instead of pinned sessions. Messages are stored permanently server-side
+ * in the conversation_messages table.
+ *
+ * @param conversationId - Existing conversation to continue, or omit for new
+ * @param message - The user's message text
+ * @param onEvent - Callback for each streaming SSE event
+ * @param files - Optional file attachments
+ * @returns The conversation_id for this conversation
+ */
+export async function sendChatMessage(
+  conversationId: string | undefined,
+  message: string,
+  onEvent?: (event: StreamEvent) => void,
+  files: File[] = [],
+): Promise<string> {
+  const token = getToken()
+  if (!token) {
+    throw new ChatError("Not authenticated", 401)
+  }
+
+  const t0 = performance.now()
+  console.log(
+    `[CHAT] Sending (conv=${
+      conversationId || "new"
+    }, text="${message.slice(0, 50)}")`,
+  )
+
+  const channel = isMobileApp() ? "mobile" : "web"
+
+  let response: Response
+  if (files.length > 0) {
+    const form = new FormData()
+    form.append("message", message)
+    if (conversationId) form.append("conversation_id", conversationId)
+    files.forEach((file) => form.append("files", file, file.name))
+    const params = new URLSearchParams()
+    if (conversationId) params.set("conversation_id", conversationId)
+    params.set("client", channel)
+    response = await fetch(`${API_BASE}/api/chat/send?${params.toString()}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      body: form,
+    })
+  } else {
+    response = await fetch(`${API_BASE}/api/chat/send`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        message,
+        conversation_id: conversationId,
+        client: channel,
+      }),
+    })
+  }
+
+  if (!response.ok) {
+    if (response.status === 401) {
+      clearToken()
+      throw new ChatError("Session expired. Please log in again.", 401)
+    }
+    if (response.status === 409) {
+      throw new ChatError(
+        "A response is already running for this conversation",
+        409,
+      )
+    }
+    throw new ChatError(
+      `Chat send failed with status ${response.status}`,
+      response.status,
+    )
+  }
+
+  // Parse SSE stream
+  const reader = response.body?.getReader()
+  if (!reader) {
+    throw new ChatError("Response body is not readable")
+  }
+
+  let buffer = ""
+  let resolvedConversationId = conversationId || ""
+  const decoder = new TextDecoder()
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+
+      buffer += decoder.decode(value, { stream: true })
+      const parts = buffer.split("\n\n")
+      buffer = parts.pop() || ""
+
+      for (const part of parts) {
+        const dataLine = part.trim()
+        if (!dataLine || dataLine.startsWith(":")) continue
+
+        const jsonStr = dataLine.startsWith("data: ")
+          ? dataLine.slice(6)
+          : dataLine
+
+        try {
+          const event: StreamEvent = JSON.parse(jsonStr)
+          if (event.session_id) {
+            // chat-sess-xxx -> strip prefix to get conversation_id
+            if (event.session_id.startsWith("chat-")) {
+              resolvedConversationId = event.session_id.slice(5)
+            }
+          }
+          onEvent?.(event)
+        } catch {
+          console.warn("[CHAT] Failed to parse SSE event:", jsonStr)
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock()
+  }
+
+  return resolvedConversationId
+}
+
+/** Export a Chat conversation to a Workspace session. Returns the session_id. */
+export async function exportConversationToWorkspace(
+  conversationId: string,
+): Promise<string> {
+  const data = await apiRequest<{ status: string; session_id: string }>(
+    `/api/chat/export/${encodeURIComponent(conversationId)}`,
+    { method: "POST" },
+  )
+  return data.session_id
+}
+
+// ── Workspace session message operations ─────────────────────────────────
+
+/** Edit a workspace session message. */
+export async function editSessionMessage(
+  sessionId: string,
+  messageId: string,
+  content: string,
+): Promise<void> {
+  await apiRequest<void>(
+    `/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ content }),
+    },
+  )
+}
+
+/** Delete a workspace session message. */
+export async function deleteSessionMessage(
+  sessionId: string,
+  messageId: string,
+): Promise<void> {
+  await apiRequest<void>(
+    `/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}`,
+    { method: "DELETE" },
+  )
+}
+
+/** Toggle bookmark on a workspace session message. */
+export async function toggleSessionMessageBookmark(
+  sessionId: string,
+  messageId: string,
+): Promise<boolean> {
+  const data = await apiRequest<{ bookmarked: boolean }>(
+    `/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/bookmark`,
+    { method: "POST" },
+  )
+  return data.bookmarked
+}
+
+/** Get all bookmarked messages across all workspace sessions. */
+export async function fetchSessionBookmarkedMessages(): Promise<ConversationMessage[]> {
+  const data = await apiRequest<{ messages: ConversationMessage[] }>(
+    "/api/sessions/bookmarked",
+  )
+  return data.messages
+}
+
+// ---------------------------------------------------------------------------
+// Usage/TTFT analytics
+// ---------------------------------------------------------------------------
+
+/** Per-model token usage breakdown */
+export interface ModelUsage {
+  model: string
+  input_tokens: number
+  output_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
+  reasoning_tokens: number
+  total_tokens: number
+  cost: number
+  sessions: number
+  avg_ttft_ms: number
+  p50_ttft_ms?: number
+  avg_tps: number
+}
+
+/** Daily usage aggregate */
+export interface DailyUsage {
+  date: string
+  input_tokens: number
+  output_tokens: number
+  cache_read_tokens: number
+  cost: number
+  sessions: number
+}
+
+/** Single TTFT/TPS performance record */
+export interface PerfRecord {
+  ts: number
+  session_id: string
+  model: string
+  ttft_ms: number
+  tps: number
+  output_tokens: number
+}
+
+/** Aggregated usage statistics from /api/usage */
+export interface UsageStats {
+  status: string
+  totals: {
+    input_tokens: number
+    output_tokens: number
+    cache_read_tokens: number
+    cache_write_tokens: number
+    reasoning_tokens: number
+    total_tokens: number
+    cost: number
+    sessions: number
+  }
+  by_model: ModelUsage[]
+  daily: DailyUsage[]
+  history: Array<{
+    session_id: string
+    model: string
+    timestamp: number
+    input_tokens: number
+    output_tokens: number
+    cache_read_tokens: number
+    total_tokens: number
+    cost: number
+  }>
+  perf: PerfRecord[]
+  session_totals: {
+    input_tokens: number
+    output_tokens: number
+    total_tokens: number
+    cost: number
+  }
+}
+
+/** Tracks per-send TTFT timing data, accessible by the UI */
+export interface TtftTiming {
+  ttft_headers_ms: number
+  ttft_first_event_ms: number
+  ttft_first_response_ms: number
+  ttft_done_ms: number
+  total_duration_ms: number
+}
+
+let _lastTtftTiming: TtftTiming | null = null
+
+/** Store the last TTFT timing for the UI to display */
+export function setLastTtftTiming(t: TtftTiming) {
+  _lastTtftTiming = t
+}
+
+/** Read the last TTFT timing */
+export function getLastTtftTiming(): TtftTiming | null {
+  return _lastTtftTiming
+}
+
+/** Fetch aggregated usage statistics from the backend */
+export async function fetchUsageStats(): Promise<UsageStats> {
+  return apiRequest<UsageStats>("/api/usage")
+}
+
+/** Crof account usage — remaining credits/requests */
+export interface CrofModelUsage {
+  input_tokens: number
+  output_tokens: number
+  cached_tokens: number
+  total_tokens: number
+}
+
+export interface CrofUsage {
+  status: string
+  usable_requests: number | null
+  credits: number
+  requests_plan?: number
+  usage?: Record<string, CrofModelUsage>
+  error?: string
+}
+
+export async function fetchCrofUsage(): Promise<CrofUsage> {
+  return apiRequest<CrofUsage>("/api/usage/crof")
+}
+
+// ---------------------------------------------------------------------------
+// Agent session API
+// ---------------------------------------------------------------------------
+
+/** Result from the agent session info endpoint */
+export interface AgentSessionInfo {
+  session_id: string
+  last_timestamp: number | null
+  message_count: number
+}
+
+/** Get agent:main session metadata (for polling setup). */
+export async function fetchAgentSessionInfo(): Promise<AgentSessionInfo> {
+  return apiRequest<AgentSessionInfo>("/api/agent/session-info")
+}
+
+/** Trigger a proactive agent check-in (page load, after idle). */
+export async function triggerAgentCheckin(idleHours?: number): Promise<{ status: string; message: string; session_id: string }> {
+  const qs = idleHours !== undefined ? `?idle_hours=${idleHours}` : ""
+  return apiRequest(`/api/agent/check-in${qs}`, { method: "POST" })
+}
+
+/** Send feedback on a proactive message (for ML training). */
+export async function sendAgentFeedback(
+  messageId: string,
+  feedback: "thumbs_up" | "thumbs_down",
+  context?: Record<string, unknown>,
+): Promise<{ status: string }> {
+  return apiRequest("/api/agent/feedback", {
+    method: "POST",
+    body: JSON.stringify({
+      message_id: messageId,
+      feedback,
+      context: context || {},
+    }),
+  })
+}
+
+// ---------------------------------------------------------------------------
+// User Settings
+// ---------------------------------------------------------------------------
+
+export interface UserSettings {
+  accent_color: string
+  bg_color: string
+  theme: "dark" | "light"
+}
+
+/**
+ * Fetch the current user's settings.
+ */
+export async function fetchUserSettings(): Promise<UserSettings> {
+  return apiRequest<UserSettings>("/api/settings")
+}
+
+/**
+ * Save user settings. Pass only the fields you want to update.
+ */
+export async function saveUserSettings(
+  settings: Partial<UserSettings>,
+): Promise<UserSettings> {
+  return apiRequest<UserSettings>("/api/settings", {
+    method: "POST",
+    body: JSON.stringify(settings),
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Connections (user-scoped OAuth service connections)
+// ---------------------------------------------------------------------------
+
+/** A single service within a provider (e.g. Outlook, Calendar, Drive) */
+export interface ServiceDef {
+  id: string
+  name: string
+  type: string
+  icon: string
+}
+
+/** A provider definition (Microsoft, Google, etc.) with its available services */
+export interface ProviderDef {
+  id: string
+  name: string
+  color: string
+  services: ServiceDef[]
+}
+
+/** A user's connection to a specific service */
+export interface UserConnection {
+  id: string
+  user_id: string
+  provider_id: string
+  service_id: string
+  service_name: string
+  service_type: string
+  account_email: string
+  status: "available" | "connecting" | "connected" | "error"
+  token_expiry: number
+  error_message: string
+  created_at: number
+  updated_at: number
+}
+
+/** Response from POST /api/connections/{service_id}/connect */
+export interface ConnectResponse {
+  auth_url: string
+  state: string
+  connection: UserConnection
+}
+
+/**
+ * Fetch all connections for the current user.
+ */
+export async function fetchConnections(): Promise<UserConnection[]> {
+  return apiRequest<UserConnection[]>("/api/connections")
+}
+
+/**
+ * Fetch the static provider/service definitions.
+ */
+export async function fetchProviders(): Promise<ProviderDef[]> {
+  return apiRequest<ProviderDef[]>("/api/connections/providers")
+}
+
+/**
+ * Initiate an OAuth connection for a service.
+ * Returns the auth URL to open in a new browser tab.
+ */
+export async function connectService(
+  serviceId: string,
+): Promise<ConnectResponse> {
+  return apiRequest<ConnectResponse>(
+    `/api/connections/${encodeURIComponent(serviceId)}/connect`,
+    { method: "POST" },
+  )
+}
+
+/**
+ * Disconnect a service by connection ID.
+ */
+export async function disconnectConnection(
+  connectionId: string,
+): Promise<void> {
+  await apiRequest(
+    `/api/connections/${encodeURIComponent(connectionId)}/disconnect`,
+    { method: "POST" },
+  )
+}
+
+/**
+ * Refresh an expiring token for a connection.
+ */
+export async function refreshConnection(
+  connectionId: string,
+): Promise<UserConnection> {
+  return apiRequest<UserConnection>(
+    `/api/connections/${encodeURIComponent(connectionId)}/refresh`,
+    { method: "POST" },
+  )
+}
+
+/** Get stored provider credentials (returns client_id + whether configured) */
+export async function getProviderCredentials(
+  providerId: string,
+): Promise<{ client_id: string; configured: boolean }> {
+  return apiRequest(`/api/connections/providers/${encodeURIComponent(providerId)}/credentials`)
+}
+
+/** Save provider OAuth credentials */
+export async function setProviderCredentials(
+  providerId: string,
+  clientId: string,
+  clientSecret: string,
+  siteUrl?: string,
+): Promise<{ status: string; client_id: string; configured: boolean; has_site_url?: boolean }> {
+  return apiRequest(
+    `/api/connections/providers/${encodeURIComponent(providerId)}/credentials`,
+    { method: "POST", body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, site_url: siteUrl || "" }) },
+  )
+}
+
+/** Connect ALL services for a provider at once */
+export async function linkAllServices(
+  providerId: string,
+): Promise<ConnectResponse & { provider_id?: string; services?: string[] }> {
+  return apiRequest(
+    `/api/connections/${encodeURIComponent(providerId)}/link-all`,
+    { method: "POST" },
+  )
+}
+
