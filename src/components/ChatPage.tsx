@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { motion, AnimatePresence } from "framer-motion"
-import { ArrowDownCircle, Bot, LogOut, Moon, Menu, PanelLeftClose, PanelRightClose, Plus, Search, Star, Sun, X, Pencil } from "lucide-react"
+import { ArrowDownCircle, Bot, LogOut, Moon, Menu, PanelLeftClose, PanelRightClose, Plus, Search, Settings, Star, Sun, X, Pencil } from "lucide-react"
 import { cn } from "@/lib/utils"
 import SessionSidebar from "./SessionSidebar"
 import MessageList from "./MessageList"
@@ -133,10 +133,12 @@ export default function ChatPage({
   pendingSessionId = null,
   onSessionOpened,
   defaultSessionId = null,
+  onToggleSettings,
 }: {
   pendingSessionId?: string | null
   onSessionOpened?: () => void
   defaultSessionId?: string | null
+  onToggleSettings?: () => void
 }) {
   const [sessions, setSessions] = useState<Session[]>([])
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
@@ -1350,6 +1352,16 @@ export default function ChatPage({
             >
               <Activity className="size-4" />
             </Button>
+            {onToggleSettings && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                onClick={onToggleSettings}
+                title="Settings"
+              >
+                <Settings className="size-4" />
+              </Button>
+            )}
             <Button
               variant="ghost"
               size="icon-sm"

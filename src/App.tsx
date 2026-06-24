@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import { motion, AnimatePresence } from "framer-motion"
-import { Palette } from "lucide-react"
+import { AnimatePresence, motion } from "framer-motion"
 import LoginPage from "./components/LoginPage"
 import ChatPage from "./components/ChatPage"
 import SettingsPage from "./components/SettingsPage"
@@ -76,17 +75,6 @@ export default function App() {
 
   return (
     <div className="flex h-dvh flex-col bg-background text-foreground">
-      {/* ── Header bar ──────────────────────────────────────────────── */}
-      <div className="flex items-center justify-end border-b border-border/40 bg-card/30 px-4 py-0 h-10">
-        <button
-          onClick={() => setShowSettings(!showSettings)}
-          className="flex items-center justify-center size-8 rounded-lg text-muted-foreground/50 hover:text-muted-foreground hover:bg-card/50 transition-colors"
-          title="Settings"
-        >
-          <Palette className="size-4" />
-        </button>
-      </div>
-
       {/* ── Content ─────────────────────────────────────────────────── */}
       <div className="flex-1 overflow-hidden">
         <AnimatePresence mode="wait">
@@ -101,6 +89,7 @@ export default function App() {
             <ChatPage
               pendingSessionId={pendingSessionId}
               onSessionOpened={handleSessionOpened}
+              onToggleSettings={() => setShowSettings((v) => !v)}
             />
           </motion.div>
         </AnimatePresence>
