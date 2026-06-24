@@ -22,7 +22,7 @@ import {
 } from "lucide-react"
 import MarkdownRenderer from "./MarkdownRenderer"
 import type { ChatAttachment, ChatInteraction, ChatMessage } from "../api/client"
-import { authedFileUrl, localMediaUrl, mediaFileUrl, sendAgentFeedback } from "../api/client"
+import { authedFileUrl, localMediaUrl, mediaFileUrl } from "../api/client"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Dialog, DialogContent, DialogTrigger, DialogTitle, DialogClose } from "@/components/ui/dialog"
@@ -1350,71 +1350,10 @@ function MessageRow({
             ))}
           <div className="mt-2 flex items-center gap-2">
             <MessageActions message={{ ...message, content: textOnlyContent }} onEdit={onEdit} onDelete={onDelete} onBookmark={onBookmark} isBookmarked={message.bookmarked} />
-            {sessionId === "agent:main" && !isUser && !isStreaming && (
-              <AgentFeedback messageId={message.id} />
-            )}
           </div>
         </div>
       </div>
     </motion.article>
-  )
-}
-
-// ---------------------------------------------------------------------------
-// AgentFeedback — thumbs up/down for proactive messages
-// ---------------------------------------------------------------------------
-
-function AgentFeedback({ messageId }: { messageId: string }) {
-  const [feedback, setFeedback] = useState<"thumbs_up" | "thumbs_down" | null>(null)
-  const [sending, setSending] = useState(false)
-
-  const handleFeedback = async (type: "thumbs_up" | "thumbs_down") => {
-    if (sending || feedback === type) return
-    setSending(true)
-    try {
-      await sendAgentFeedback(messageId, type, {
-        source: "agent:main",
-        user_agent: navigator.userAgent,
-      })
-      setFeedback(type)
-    } catch {
-      // silently fail — feedback is best-effort
-    } finally {
-      setSending(false)
-    }
-  }
-
-  return (
-    <div className="ml-auto flex items-center gap-0.5">
-      <button
-        type="button"
-        onClick={() => handleFeedback("thumbs_up")}
-        disabled={sending}
-        className={cn(
-          "flex size-6 items-center justify-center rounded-md transition-colors",
-          feedback === "thumbs_up"
-            ? "bg-primary/20 text-primary"
-            : "text-muted-foreground/40 opacity-0 hover:opacity-100 group-hover:opacity-100 hover:text-muted-foreground/70",
-        )}
-        title="This was useful / well-timed"
-      >
-        <ThumbsUp className="size-3" />
-      </button>
-      <button
-        type="button"
-        onClick={() => handleFeedback("thumbs_down")}
-        disabled={sending}
-        className={cn(
-          "flex size-6 items-center justify-center rounded-md transition-colors",
-          feedback === "thumbs_down"
-            ? "bg-destructive/20 text-destructive"
-            : "text-muted-foreground/40 opacity-0 hover:opacity-100 group-hover:opacity-100 hover:text-muted-foreground/70",
-        )}
-        title="This was not useful / poorly timed"
-      >
-        <ThumbsDown className="size-3" />
-      </button>
-    </div>
   )
 }
 

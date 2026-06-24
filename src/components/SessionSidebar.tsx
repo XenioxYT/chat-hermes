@@ -210,7 +210,6 @@ export default function SessionSidebar({
 
   // Filter sessions
   const cronSessions = sessions.filter((s) => s.type === "cron")
-  const agentSessions = sessions.filter((s) => s.type === "agent")
   const normalSessions = sessions.filter((s) => !s.type || s.type === "normal")
 
   const pinned = normalSessions.filter((s) => s.pinned && (showArchived || !s.archived))

@@ -1272,44 +1272,6 @@ export async function fetchCrofUsage(): Promise<CrofUsage> {
 }
 
 // ---------------------------------------------------------------------------
-// Agent session API
-// ---------------------------------------------------------------------------
-
-/** Result from the agent session info endpoint */
-export interface AgentSessionInfo {
-  session_id: string
-  last_timestamp: number | null
-  message_count: number
-}
-
-/** Get agent:main session metadata (for polling setup). */
-export async function fetchAgentSessionInfo(): Promise<AgentSessionInfo> {
-  return apiRequest<AgentSessionInfo>("/api/agent/session-info")
-}
-
-/** Trigger a proactive agent check-in (page load, after idle). */
-export async function triggerAgentCheckin(idleHours?: number): Promise<{ status: string; message: string; session_id: string }> {
-  const qs = idleHours !== undefined ? `?idle_hours=${idleHours}` : ""
-  return apiRequest(`/api/agent/check-in${qs}`, { method: "POST" })
-}
-
-/** Send feedback on a proactive message (for ML training). */
-export async function sendAgentFeedback(
-  messageId: string,
-  feedback: "thumbs_up" | "thumbs_down",
-  context?: Record<string, unknown>,
-): Promise<{ status: string }> {
-  return apiRequest("/api/agent/feedback", {
-    method: "POST",
-    body: JSON.stringify({
-      message_id: messageId,
-      feedback,
-      context: context || {},
-    }),
-  })
-}
-
-// ---------------------------------------------------------------------------
 // User Settings
 // ---------------------------------------------------------------------------
 
