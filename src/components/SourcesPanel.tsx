@@ -26,10 +26,15 @@ function extractDomain(url?: string): string | null {
   }
 }
 
+/**
+ * Favicon URL that returns PNG with transparency.
+ * DuckDuckGo's favicon service handles this well.
+ */
 function getFaviconUrl(url?: string): string | undefined {
   const domain = extractDomain(url)
   if (!domain) return undefined
-  return `https://www.google.com/s2/favicons?domain=${domain}&sz=64`
+  // DuckDuckGo returns transparent PNG favicons — better than Google's s2
+  return `https://icons.duckduckgo.com/ip3/${domain}.ico`
 }
 
 const cardVariants = {
@@ -51,6 +56,35 @@ const cardVariants = {
 const chevronVariants = {
   collapsed: { rotate: 0 },
   expanded: { rotate: 180 },
+}
+
+function FaviconThumb({ source, size = "sm" }: { source: Source; size?: "sm" | "xs" }) {
+  const domain = extractDomain(source.url)
+  const faviconSrc = source.favicon ?? getFaviconUrl(source.url)
+  const dim = size === "xs" ? "h-4 w-4" : "h-5 w-5"
+
+  return (
+    <div
+      className={cn(
+        "flex shrink-0 items-center justify-center overflow-hidden rounded-[3px]",
+        dim,
+      )}
+      title={domain ?? source.title ?? ""}
+    >
+      {faviconSrc ? (
+        <img
+          src={faviconSrc}
+          alt=""
+          className="h-full w-full object-contain"
+          onError={(e) => {
+            (e.currentTarget as HTMLImageElement).style.display = "none"
+          }}
+        />
+      ) : (
+        <Globe className="h-3 w-3 text-muted-foreground" />
+      )}
+    </div>
+  )
 }
 
 export default function SourcesPanel({
@@ -85,6 +119,14 @@ export default function SourcesPanel({
         <span className="text-xs font-medium text-foreground/80">
           Sources
         </span>
+
+        {/* Favicon strip (visible always — even collapsed) */}
+        <div className="flex items-center gap-1">
+          {validSources.slice(0, 5).map((source, i) => (
+            <FaviconThumb key={source.url ?? i} source={source} size="xs" />
+          ))}
+        </div>
+
         <Badge
           variant="secondary"
           className="ml-0.5 h-5 min-w-5 rounded-full px-1.5 text-[10px] font-semibold tabular-nums"
@@ -114,7 +156,7 @@ export default function SourcesPanel({
             transition={{ duration: 0.2, ease: "easeInOut" }}
             className="overflow-hidden"
           >
-            <div className="flex flex-col gap-1.5 px-3 pb-3">
+            <div className="flex flex-col gap-1.5 px-3 pb-3 max-h-[33vh] overflow-y-auto overscroll-contain">
               {validSources.map((source, i) => (
                 <SourceCard key={source.url ?? i} source={source} index={i} />
               ))}
@@ -134,7 +176,6 @@ function SourceCard({
   index: number
 }) {
   const domain = extractDomain(source.url)
-  const faviconSrc = source.favicon ?? getFaviconUrl(source.url)
   const isExternal = !!source.url
 
   const card = (
@@ -150,20 +191,9 @@ function SourceCard({
         isExternal && "cursor-pointer",
       )}
     >
-      {/* Favicon */}
-      <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-md bg-white/5">
-        {faviconSrc ? (
-          <img
-            src={faviconSrc}
-            alt=""
-            className="h-4 w-4 object-contain"
-            onError={(e) => {
-              (e.currentTarget as HTMLImageElement).style.display = "none"
-            }}
-          />
-        ) : (
-          <Globe className="h-3.5 w-3.5 text-muted-foreground" />
-        )}
+      {/* Favicon — no white background */}
+      <div className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-[3px]">
+        <FaviconThumb source={source} />
       </div>
 
       {/* Content */}

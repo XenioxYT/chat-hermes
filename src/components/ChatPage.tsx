@@ -1,21 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { motion, AnimatePresence } from "framer-motion"
-import { ArrowDownCircle, Bot, LogOut, Moon, Menu, PanelLeftClose, PanelRightClose, Plus, Search, Settings, Star, Sun, X, Pencil } from "lucide-react"
+import { ArrowDownCircle, Bot, LogOut, Moon, Menu, PanelLeftClose, PanelRightClose, Plus, Search, Settings, Star, Sun, X, Pencil, AlertCircle, Check, Info } from "lucide-react"
 import { cn } from "@/lib/utils"
 import SessionSidebar from "./SessionSidebar"
 import MessageList from "./MessageList"
 import MessageInput from "./MessageInput"
-import SourcesPanel from "./SourcesPanel"
 import SlashCommandMenu from "./SlashCommandMenu"
 import { useAutoScroll } from "../hooks/useAutoScroll"
-import type { ChatInteraction, ChatMessage, ConversationMessage, Session, StreamEvent } from "../api/client"
+import type { ChatInteraction, ChatMessage, ConversationMessage, MessageCursor, ResponseVariant, Session, StreamEvent, SubagentRun, SubagentTimelineEntry } from "../api/client"
 import {
   sendMessage,
   streamSession,
   sendCommand,
-  fetchMessages,
+  fetchMessagePage,
   checkSession,
-  fetchSessions,
+  fetchSessionPage,
   deleteSession as apiDeleteSession,
   performAction,
   logout,
@@ -33,14 +32,21 @@ import {
   getLastTtftTiming,
 } from "../api/client"
 import type { ModelInfo, ModelProvider } from "../api/client"
+import { fetchUserSettings } from "../api/client"
+import {
+  applyAccent,
+  getTimeOfDayColour,
+  getRandomPresetColour,
+  applyBlurStrength,
+} from "../lib/theme"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Alert, AlertDescription } from "@/components/ui/alert"
-import ArtifactRenderer from "./ArtifactRenderer"
 import UserManagementDialog from "./UserManagementDialog"
-import WatchdogPage from "./WatchdogPage"
 import UsagePanel from "./UsagePanel"
-import { Activity, BarChart3, Users } from "lucide-react"
+import { BarChart3, Users } from "lucide-react"
+
+const ArtifactRenderer = lazy(() => import("./ArtifactRenderer"))
 
 // ── Command panel configurations ──────────────────────────────────────────
 
@@ -140,11 +146,16 @@ export default function ChatPage({
   defaultSessionId?: string | null
   onToggleSettings?: () => void
 }) {
+  const SESSION_PAGE_SIZE = 40
   const [sessions, setSessions] = useState<Session[]>([])
+  const [sessionTotal, setSessionTotal] = useState(0)
+  const [sessionsHasMore, setSessionsHasMore] = useState(false)
+  const [sessionsLoading, setSessionsLoading] = useState(false)
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
   const [input, setInput] = useState("")
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [toast, setToast] = useState<{ text: string; variant: string } | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem("webchat_theme") === "dark")
 
@@ -159,6 +170,13 @@ export default function ChatPage({
   const [messagesBySession] = useState<Map<string, ChatMessage[]>>(
     () => new Map(),
   )
+  const messagePageBySessionRef = useRef(new Map<string, {
+    hasMoreBefore: boolean
+    oldest: MessageCursor | null
+    newest: MessageCursor | null
+    loadingOlder: boolean
+  }>())
+  const [loadingOlderMessages, setLoadingOlderMessages] = useState(false)
   const [, setRenderKey] = useState(0)
 
   const activeMessages = activeSessionId
@@ -169,17 +187,34 @@ export default function ChatPage({
   const streamingThinkingRef = useRef("")
   const streamingInteractionsRef = useRef<ChatInteraction[]>([])
   const streamingMessageIdRef = useRef("")
+  // Server timestamp of the persisted final assistant message. This must be
+  // used for the pagination cursor rather than the browser clock.
+  const streamingCursorCreatedAtRef = useRef(0)
   const [streamingDisplay, setStreamingDisplay] = useState("")
   const [streamingThinking, setStreamingThinking] = useState("")
+  const [streamingReasoningTruncated, setStreamingReasoningTruncated] = useState(false)
   const [streamingInteractions, setStreamingInteractions] = useState<ChatInteraction[]>([])
   const streamingToolCallsRef = useRef<ChatInteraction[]>([])
+  const streamingSourcesRef = useRef<any[]>([])
+  const streamingTokenUsageRef = useRef<any>({})
   const [streamingToolCalls, setStreamingToolCalls] = useState<ChatInteraction[]>([])
+  // ── Subagent streaming state ──
+  const streamingSubagentsRef = useRef<Map<string, SubagentRun>>(new Map())
+  const [streamingSubagents, setStreamingSubagents] = useState<SubagentRun[]>([])
 
   // Cross-tab/device live-update polling
   const lastCheckedTsRef = useRef<number>(0)
   const sessionPollRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  // Timestamp (ms) of when streaming last ended. The poll skips loadMessages
+  // for a few seconds after this to avoid replacing the locally-committed
+  // message with a DB fetch (which causes a visible jump/pop).
+  const streamingEndedAtRef = useRef<number>(0)
   // Streaming blocks: chronologically ordered segments of reasoning text + tool calls
   const streamingBlocksRef = useRef<any[]>([])
+  // Streaming variants: track content at each response-boundary.
+  // When a new response event arrives with a different message_id, the
+  // current content is saved as a variant and the display starts fresh.
+  const streamingVariantsRef = useRef<ResponseVariant[]>([])
   const [streamingBlocks, setStreamingBlocks] = useState<any[]>([])
   const [isStreaming, setIsStreaming] = useState(false)
   const isStreamingRef = useRef(false)
@@ -189,6 +224,9 @@ export default function ChatPage({
   const updateStreamingState = useCallback((val: boolean) => {
     isStreamingRef.current = val
     setIsStreaming(val)
+    if (!val) {
+      streamingEndedAtRef.current = performance.now()
+    }
   }, [])
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const [sidebarArtifact, setSidebarArtifact] = useState<{ code: string; language: string } | null>(null)
@@ -196,7 +234,12 @@ export default function ChatPage({
 
   const [user, setUser] = useState(getStoredUser)
   const isAdmin = user?.role === "admin"
-  const [showWatchdog, setShowWatchdog] = useState(false)
+
+  // ── Dynamic colour / message count ──
+  const prevSessionIdRef = useRef<string | null>(null)
+  const [messageCount, setMessageCount] = useState(0)
+  const [colorMode, setColorMode] = useState<"static" | "time" | "message_count">("static")
+  const [customPalette, setCustomPalette] = useState<string[]>([])
   const [showUsagePanel, setShowUsagePanel] = useState(false)
   const [usagePanelDefaultTab, setUsagePanelDefaultTab] = useState<string>("overview")
 
@@ -206,6 +249,17 @@ export default function ChatPage({
   const [searchResults, setSearchResults] = useState<{ id: string; role: string; content: string; timestamp: string }[]>([])
   const [searching, setSearching] = useState(false)
   const searchInputRef = useRef<HTMLInputElement>(null)
+
+  // Session pages are loaded by the sidebar as its scroll position reaches
+  // the end of the currently loaded window. Refs keep the pagination cursor
+  // stable without making the scroll callback depend on every render.
+  const sessionOffsetRef = useRef(0)
+  const sessionsHasMoreRef = useRef(false)
+  const sessionsLoadingRef = useRef(false)
+  const sessionSearchRef = useRef("")
+  const sessionSearchDispatchRef = useRef<string | null>(null)
+  const defaultSessionLookupRef = useRef<string | null>(null)
+  const sessionRequestIdRef = useRef(0)
 
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null)
   const [editingContent, setEditingContent] = useState("")
@@ -235,7 +289,7 @@ export default function ChatPage({
   // Single auto-scroll hook — manages the scroll container ref, sticky tracking,
   // banner state, onContent() for streaming follow, scrollToBottom() for hard
   // jumps on send, and jumpDown() for the banner's smooth glide.
-  const { scrollRef: scrollContainerRef, showBanner, onContent, clearBanner, jumpDown, scrollToBottom } = useAutoScroll()
+  const { scrollRef: scrollContainerRef, showBanner, onContent, clearBanner, jumpDown, scrollToBottom, pauseSticky } = useAutoScroll()
 
   const forceUpdate = useCallback(() => {
     setRenderKey((k) => k + 1)
@@ -244,10 +298,17 @@ export default function ChatPage({
   const resetStreamingBuffers = useCallback(() => {
     streamingContentRef.current = ""
     streamingThinkingRef.current = ""
+    setStreamingReasoningTruncated(false)
     streamingInteractionsRef.current = []
     streamingToolCallsRef.current = []
     streamingBlocksRef.current = []
+    streamingVariantsRef.current = []
     streamingMessageIdRef.current = ""
+    streamingCursorCreatedAtRef.current = 0
+    streamingSourcesRef.current = []
+    streamingTokenUsageRef.current = {}
+    streamingSubagentsRef.current = new Map()
+    setStreamingSubagents([])
     setStreamingDisplay("")
     setStreamingThinking("")
     setStreamingInteractions([])
@@ -257,14 +318,14 @@ export default function ChatPage({
 
   useEffect(() => {
     // Load sessions immediately — don't block on model info
-    loadSessions()
+    void loadSessions({ reset: true })
   }, [])
 
   // When a session is opened from Chat export, select it
   useEffect(() => {
     if (pendingSessionId) {
       setActiveSessionId(pendingSessionId)
-      loadMessages(pendingSessionId)
+      loadMessages(pendingSessionId, "select-pending")
       // Update URL hash
       window.history.replaceState(
         null,
@@ -277,26 +338,59 @@ export default function ChatPage({
 
   // Auto-select default session when sessions have loaded
   useEffect(() => {
-    if (defaultSessionId && sessions.length > 0 && !activeSessionId) {
-      const found = sessions.find((s) => s.session_id === defaultSessionId)
-      if (found && !pendingSessionId) {
-        setActiveSessionId(found.session_id)
-        loadMessages(found.session_id)
-        window.history.replaceState(
-          null,
-          "",
-          `#session=${defaultSessionId.slice(0, 12)}`,
-        )
-      }
+    if (!defaultSessionId || activeSessionId || pendingSessionId || sessions.length === 0) return
+    const found = sessions.find((s) => s.session_id === defaultSessionId)
+    if (found) {
+      setActiveSessionId(found.session_id)
+      loadMessages(found.session_id, "select-default")
+      window.history.replaceState(
+        null,
+        "",
+        `#session=${defaultSessionId.slice(0, 12)}`,
+      )
+      return
     }
+
+    // The default may be older than the first page. Resolve it directly,
+    // then insert just that session into the loaded virtual list.
+    if (defaultSessionLookupRef.current === defaultSessionId) return
+    defaultSessionLookupRef.current = defaultSessionId
+    let cancelled = false
+    fetchSessionPage({ limit: 1, search: defaultSessionId.slice(0, 12) }).then((page) => {
+      if (cancelled) return
+      const resolved = page.sessions.find((s) => s.session_id === defaultSessionId)
+      if (!resolved) return
+      setSessions((current) => [resolved, ...current.filter((session) => session.session_id !== resolved.session_id)])
+      setActiveSessionId(resolved.session_id)
+      loadMessages(resolved.session_id, "select-default")
+      window.history.replaceState(null, "", `#session=${defaultSessionId.slice(0, 12)}`)
+    }).catch(() => {
+      // The normal first-page load remains usable if the direct lookup fails.
+    })
+    return () => { cancelled = true }
   }, [defaultSessionId, sessions, activeSessionId, pendingSessionId])
 
   // Poll for session title updates (Hermes renames sessions after AI generates a title)
   useEffect(() => {
     const interval = setInterval(async () => {
       try {
-        const updated = await fetchSessions()
-        setSessions(updated)
+        // Refresh only the first page. Preserve pages the user has already
+        // loaded instead of turning a background title poll into a full-list
+        // request or collapsing the scroll position.
+        const page = await fetchSessionPage({
+          limit: SESSION_PAGE_SIZE,
+          search: sessionSearchRef.current,
+        })
+        setSessions((current) => {
+          const incoming = new Map(page.sessions.map((session) => [session.session_id, session]))
+          const merged = current.map((session) => incoming.get(session.session_id) || session)
+          const loadedIds = new Set(current.map((session) => session.session_id))
+          const newSessions = page.sessions.filter((session) => !loadedIds.has(session.session_id))
+          return [...newSessions, ...merged]
+        })
+        setSessionTotal(page.total)
+        setSessionsHasMore(page.has_more)
+        sessionsHasMoreRef.current = page.has_more
       } catch {
         // silently ignore poll errors
       }
@@ -313,11 +407,15 @@ export default function ChatPage({
       const sessionMatch = hash.match(/^session=(.+)$/)
       if (sessionMatch) {
         const frag = sessionMatch[1]
-        // Try to find a matching session by the fragment prefix
-        fetchSessions().then((sessions) => {
-          const found = sessions.find((s) => s.session_id.startsWith(frag))
+        // Look up the fragment server-side rather than downloading every
+        // conversation merely because a push notification opened an old one.
+        fetchSessionPage({ limit: SESSION_PAGE_SIZE, search: frag }).then((page) => {
+          const found = page.sessions.find((s) => s.session_id.startsWith(frag))
           if (found) {
-            setSessions(sessions)
+            setSessions((current) => {
+              const loadedIds = new Set(current.map((session) => session.session_id))
+              return [...page.sessions, ...current.filter((session) => !loadedIds.has(session.session_id) || !page.sessions.some((loaded) => loaded.session_id === session.session_id))]
+            })
             handleSelectSession(found.session_id)
           }
         })
@@ -329,32 +427,232 @@ export default function ChatPage({
     return () => window.removeEventListener("hashchange", handleHash)
   }, [])
 
+  // ── Dark mode effect ──────────────────────────────────────────────────────────
   useEffect(() => {
     document.documentElement.classList.toggle("dark", darkMode)
     localStorage.setItem("webchat_theme", darkMode ? "dark" : "light")
   }, [darkMode])
 
-  const loadSessions = async () => {
-    try {
-      const s = await fetchSessions()
-      setSessions(s)
-    } catch (err) {
-      console.error("Failed to load sessions:", err)
-    }
-  }
+  // ── Dynamic colour: load settings on mount ─────────────────────────────────────
+  useEffect(() => {
+    fetchUserSettings().then((s) => {
+      const ext = s.extra || {}
+      const mode = ext.color_mode || "static"
+      setColorMode(mode)
+      setCustomPalette(ext.custom_colors || [])
+      if (ext.blur_strength !== undefined) applyBlurStrength(ext.blur_strength)
+    }).catch(() => {})
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const loadMessages = async (sessionId: string) => {
+  // ── Dynamic colour: listen for settings changes from AppearanceTab ──────────────
+  useEffect(() => {
+    const handler = () => {
+      fetchUserSettings().then((s) => {
+        const ext = s.extra || {}
+        const mode = ext.color_mode || "static"
+        setColorMode(mode)
+        setCustomPalette(ext.custom_colors || [])
+        if (ext.blur_strength !== undefined) applyBlurStrength(ext.blur_strength)
+
+        if (mode === "time") {
+          applyAccent(getTimeOfDayColour(new Date().getHours()))
+        } else if (mode === "message_count") {
+          applyAccent(getRandomPresetColour())
+        }
+      }).catch(() => {})
+    }
+    window.addEventListener("user-settings-changed", handler)
+    return () => window.removeEventListener("user-settings-changed", handler)
+  }, [])
+
+  // ── Dynamic colour: time-of-day cycling (every 15 minutes) ──────────────────────
+  useEffect(() => {
+    if (colorMode !== "time") return
+    const tick = () => {
+      applyAccent(getTimeOfDayColour(new Date().getHours()))
+    }
+    tick()
+    const interval = setInterval(tick, 15 * 60 * 1000)
+    return () => clearInterval(interval)
+  }, [colorMode])
+
+  // ── Dynamic colour: session change resets count (message_count mode) ──────────
+  useEffect(() => {
+    if (colorMode !== "message_count") return
+    const prev = prevSessionIdRef.current
+    if (activeSessionId !== prev) {
+      prevSessionIdRef.current = activeSessionId
+      setMessageCount(0)
+    }
+  }, [activeSessionId, colorMode])
+
+  // ── Dynamic colour: message count cycles through preset colours ────────────────
+  useEffect(() => {
+    if (colorMode !== "message_count") return
+    if (messageCount === 0) return
+    const idx = (messageCount - 1) % 8
+    const colours = [
+      "0.65 0.22 147",
+      "0.60 0.20 240",
+      "0.60 0.20 280",
+      "0.65 0.22 330",
+      "0.55 0.24 25",
+      "0.65 0.22 50",
+      "0.70 0.22 80",
+      "0.65 0.18 180",
+    ]
+    applyAccent(colours[idx])
+  }, [messageCount, colorMode])
+
+  const loadSessions = useCallback(async (options: {
+    reset?: boolean
+    search?: string
+  } = {}) => {
+    const reset = options.reset ?? true
+    const search = options.search ?? sessionSearchRef.current
+    if (!reset && (sessionsLoadingRef.current || !sessionsHasMoreRef.current)) return
+
+    const offset = reset ? 0 : sessionOffsetRef.current
+    const requestId = ++sessionRequestIdRef.current
+    sessionsLoadingRef.current = true
+    sessionSearchRef.current = search
+    setSessionsLoading(true)
+
     try {
-      const messages = await fetchMessages(sessionId)
-      messagesBySession.set(sessionId, messages)
+      const page = await fetchSessionPage({
+        limit: SESSION_PAGE_SIZE,
+        offset,
+        search,
+      })
+      // A newer search/reset supersedes this response.
+      if (requestId !== sessionRequestIdRef.current) return
+
+      setSessions((current) => {
+        if (reset) return page.sessions
+        const existingIds = new Set(current.map((session) => session.session_id))
+        return [...current, ...page.sessions.filter((session) => !existingIds.has(session.session_id))]
+      })
+      sessionOffsetRef.current = page.next_offset ?? offset + page.sessions.length
+      sessionsHasMoreRef.current = page.has_more
+      setSessionsHasMore(page.has_more)
+      setSessionTotal(page.total)
+    } catch (err) {
+      if (requestId === sessionRequestIdRef.current) {
+        console.error("Failed to load sessions:", err)
+      }
+    } finally {
+      if (requestId === sessionRequestIdRef.current) {
+        sessionsLoadingRef.current = false
+        setSessionsLoading(false)
+      }
+    }
+  }, [])
+
+  const loadMoreSessions = useCallback(() => {
+    void loadSessions({ reset: false })
+  }, [loadSessions])
+
+  const handleSessionSearch = useCallback((search: string) => {
+    // Desktop and mobile sidebars are both mounted for responsive layout.
+    // Deduplicate the same debounced query emitted by both instances.
+    if (sessionSearchDispatchRef.current === search) return
+    sessionSearchDispatchRef.current = search
+    sessionSearchRef.current = search
+    void loadSessions({ reset: true, search })
+  }, [loadSessions])
+
+  const loadMessages = async (sessionId: string, source: string = "unknown") => {
+    try {
+      console.log(`[LOADMSG] loading latest page from="${source}" session=${sessionId.slice(-12)}`)
+      const page = await fetchMessagePage(sessionId, { limit: 10 })
+      messagesBySession.set(sessionId, page.messages)
+      messagePageBySessionRef.current.set(sessionId, {
+        hasMoreBefore: page.has_more_before,
+        oldest: page.next_before,
+        newest: page.next_after,
+        loadingOlder: false,
+      })
       forceUpdate()
-      requestAnimationFrame(() => onContent())
+      // A selected conversation must open at its newest message, even if the
+      // first ten messages do not fill the viewport.
+      requestAnimationFrame(() => scrollToBottom())
       void resumeLiveStream(sessionId)
     } catch (err) {
       console.error("[SCROLL] Failed to load messages:", err)
       setError("Failed to load conversation messages")
     }
   }
+
+  const loadOlderMessages = useCallback(async () => {
+    const sessionId = activeSessionId
+    if (!sessionId) return
+    const pageState = messagePageBySessionRef.current.get(sessionId)
+    if (!pageState?.hasMoreBefore || !pageState.oldest || pageState.loadingOlder) return
+
+    // Temporarily disable auto-scroll so the ResizeObserver doesn't fight
+    // the height compensation we apply after prepending messages.
+    pauseSticky()
+    pageState.loadingOlder = true
+    setLoadingOlderMessages(true)
+    const container = scrollContainerRef.current
+    const previousHeight = container?.scrollHeight ?? 0
+    const previousTop = container?.scrollTop ?? 0
+    try {
+      const page = await fetchMessagePage(sessionId, { limit: 10, before: pageState.oldest })
+      const existing = messagesBySession.get(sessionId) || []
+      const existingIds = new Set(existing.map((message) => message.id))
+      const older = page.messages.filter((message) => !existingIds.has(message.id))
+      if (older.length === 0) {
+        pageState.hasMoreBefore = false
+        return
+      }
+      messagesBySession.set(sessionId, [...older, ...existing])
+      pageState.hasMoreBefore = page.has_more_before
+      pageState.oldest = page.next_before
+      forceUpdate()
+      // Compensate scroll position synchronously after React flushes the DOM
+      // update but before the browser paints, so the user sees no jump.
+      requestAnimationFrame(() => {
+        if (container) {
+          container.scrollTop = previousTop + container.scrollHeight - previousHeight
+        }
+      })
+    } catch (err) {
+      console.error("[SCROLL] Failed to load older messages:", err)
+    } finally {
+      pageState.loadingOlder = false
+      setLoadingOlderMessages(false)
+    }
+  }, [activeSessionId, forceUpdate, messagesBySession, scrollContainerRef, pauseSticky])
+
+  const loadNewerMessages = useCallback(async (sessionId: string) => {
+    const pageState = messagePageBySessionRef.current.get(sessionId)
+    if (!pageState?.newest) {
+      await loadMessages(sessionId, "poll-initial")
+      return
+    }
+    const page = await fetchMessagePage(sessionId, { limit: 10, after: pageState.newest })
+    if (page.messages.length === 0) return
+    const existing = messagesBySession.get(sessionId) || []
+    const existingIds = new Set(existing.map((message) => message.id))
+    const newer = page.messages.filter((message) => !existingIds.has(message.id))
+    if (newer.length) {
+      messagesBySession.set(sessionId, [...existing, ...newer])
+      forceUpdate()
+      requestAnimationFrame(() => onContent())
+    }
+    pageState.newest = page.next_after || pageState.newest
+  }, [forceUpdate, messagesBySession, onContent])
+
+  useEffect(() => {
+    const container = scrollContainerRef.current
+    if (!container) return
+    const onScroll = () => {
+      if (container.scrollTop < 160) void loadOlderMessages()
+    }
+    container.addEventListener("scroll", onScroll, { passive: true })
+    return () => container.removeEventListener("scroll", onScroll)
+  }, [loadOlderMessages, scrollContainerRef])
 
   const loadModelInfo = async (sessionId?: string) => {
     try {
@@ -376,6 +674,13 @@ export default function ChatPage({
     loadModelInfo()
   }, [])
 
+  // ── Toast auto-dismiss ──────────────────────────────────────────────
+  useEffect(() => {
+    if (!toast) return
+    const timer = setTimeout(() => setToast(null), 4000)
+    return () => clearTimeout(timer)
+  }, [toast])
+
   // ── Cross-tab/device session poll ──────────────────────────────────────
   // While a session is open and not actively streaming, poll the backend
   // every 3 seconds for new messages (cron job outputs, replies from other
@@ -392,13 +697,28 @@ export default function ChatPage({
     lastCheckedTsRef.current = Date.now() / 1000
 
     sessionPollRef.current = setInterval(async () => {
-      if (isStreamingRef.current) return  // SSE handles real-time for active streams
+      if (isStreamingRef.current) {
+        console.log(`[POLL] skip — still streaming at t=${performance.now().toFixed(0)}ms`)
+        return
+      }
+      // Grace period after streaming ends: skip loadMessages for 5s to avoid
+      // replacing the locally-committed message with a DB fetch, which causes
+      // a visible jump/pop. The local commit already has the authoritative
+      // content from the SSE stream; the poll's purpose is cross-tab sync,
+      // not post-stream reconciliation.
+      const sinceStreamEnd = performance.now() - streamingEndedAtRef.current
+      if (streamingEndedAtRef.current > 0 && sinceStreamEnd < 5000) {
+        console.log(`[POLL] skip — grace period (${(5 - sinceStreamEnd / 1000).toFixed(1)}s remaining)`)
+        return
+      }
       const since = lastCheckedTsRef.current
       try {
         const result = await checkSession(sessionId, since)
+        console.log(`[POLL] tick t=${performance.now().toFixed(0)}ms isStreaming=${isStreamingRef.current} has_new=${result.has_new} since=${since} last_timestamp=${result.last_timestamp} has_new_type=${typeof result.has_new}`)
         if (result.has_new && result.last_timestamp) {
+          console.log(`[POLL] has_new=true at t=${performance.now().toFixed(0)}ms — fetching newer page`)
           lastCheckedTsRef.current = result.last_timestamp
-          await loadMessages(sessionId)
+          await loadNewerMessages(sessionId)
         } else if (result.last_timestamp) {
           lastCheckedTsRef.current = result.last_timestamp
         }
@@ -413,14 +733,14 @@ export default function ChatPage({
         sessionPollRef.current = null
       }
     }
-  }, [activeSessionId])
+  }, [activeSessionId, loadNewerMessages])
 
   const handleSelectSession = (sessionId: string) => {
     if (isStreamingRef.current) return
     setActiveSessionId(sessionId)
     setError(null)
     if (!messagesBySession.has(sessionId)) {
-      loadMessages(sessionId)
+      loadMessages(sessionId, "select-session")
     } else {
       requestAnimationFrame(() => onContent())
     }
@@ -478,6 +798,37 @@ export default function ChatPage({
     }
   }, [])
 
+  // ── Helpers ─────────────────────────────────────────────────────────────
+
+  /** Split concatenated content at tool-call boundaries into response variants. */
+  const buildVariants = useCallback((
+    fullContent: string,
+    thinking: string,
+    interactions: ChatInteraction[],
+    blocks: any[],
+    boundaries: number[],
+  ): ResponseVariant[] => {
+    const variants: ResponseVariant[] = []
+    let prev = 0
+    for (const b of boundaries) {
+      variants.push({
+        content: fullContent.slice(prev, b),
+        thinking: "",
+        interactions: [],
+        blocks: [],
+      })
+      prev = b
+    }
+    // Final segment after all tool calls
+    variants.push({
+      content: fullContent.slice(prev),
+      thinking,
+      interactions: interactions.filter((i: ChatInteraction) => i.kind === "tool_call"),
+      blocks,
+    })
+    return variants
+  }, [])
+
   const handleStreamEvent = (event: StreamEvent) => {
     const content = event.content || ""
     const evtT0 = performance.now()
@@ -489,7 +840,10 @@ export default function ChatPage({
     }
     // Issue 3 debug: track done event
     if (event.type === "done") {
-      console.log("[FINALIZE] done event received, session:", event.session_id, "msgId:", event.message_id)
+      if (event.message_created_at) {
+        streamingCursorCreatedAtRef.current = event.message_created_at
+      }
+      console.log("[FINALIZE] done event received, session:", event.session_id, "msgId:", event.message_id, "createdAt:", event.message_created_at)
     }
     // Set message_id from the first event that has one, then never
     // change it. Stable ID means the streaming placeholder and finalized
@@ -500,20 +854,65 @@ export default function ChatPage({
 
     switch (event.type) {
       case "response":
-        streamingContentRef.current += content
+        {
+          // Detect new response segment: when message_id changes, the agent
+          // started a new text output.  Save current content as a variant
+          // and start fresh rather than appending.
+          const isNewSegment =
+            streamingMessageIdRef.current &&
+            event.message_id &&
+            streamingMessageIdRef.current !== event.message_id
+          if (isNewSegment) {
+            const prevContent = streamingContentRef.current
+            if (prevContent.trim()) {
+              streamingVariantsRef.current.push({
+                content: prevContent,
+                thinking: streamingThinkingRef.current,
+                interactions: [...streamingToolCallsRef.current],
+                blocks: [...streamingBlocksRef.current],
+              })
+              console.log(
+                `[SSE RESP] SAVED variant #${streamingVariantsRef.current.length} len=${prevContent.length} think_len=${streamingThinkingRef.current.length}`,
+              )
+            }
+            // Start a fresh *response-text* segment only. Reasoning, ordered
+            // reasoning/tool blocks, and tool-call history describe the whole
+            // assistant turn, so they must survive continuation boundaries.
+            // Clearing them here made the live disclosure briefly show only
+            // later tool calls, then discard prior reasoning altogether.
+            streamingContentRef.current = content
+          } else {
+            streamingContentRef.current += content
+          }
+          // NOTE: streamingMessageIdRef.current is NOT updated here — it was
+          // set once from the first event at line 692 and must stay stable so
+          // the streaming placeholder's React key never changes. Changing it
+          // would cause AnimatePresence to animate the old key out and the
+          // new key in, making both visible simultaneously (= message split).
+          console.log(
+            `[SSE RESP] ${isNewSegment ? "NEW" : "APPEND"} prev=${streamingContentRef.current.length - content.length} added=${content.length} new=${streamingContentRef.current.length} msg_id=${(event.message_id || "-").slice(-12)}`,
+          )
+        }
         setStreamingDisplay(streamingContentRef.current)
         onContent()
         break
       case "replace":
-        streamingContentRef.current = content
+        {
+          const prevLen = streamingContentRef.current.length
+          streamingContentRef.current = content
+          console.log(
+            `[SSE REPL] SET    prev=${prevLen} new=${content.length} final=${event.final} msg_id=${(event.message_id || "-").slice(-12)}`,
+          )
+        }
         setStreamingDisplay(streamingContentRef.current)
         onContent()
         break
       case "thinking":
       case "reasoning":
         streamingThinkingRef.current += content
-        setStreamingThinking(streamingThinkingRef.current)
-        // Append reasoning text to the last text block, or create one
+        // Accumulate the full reasoning trace in the ref for final persistence.
+        // The live display uses only the last (active) text block so frozen
+        // chunks (text blocks before a tool_call) are never re-rendered.
         {
           const blocks = streamingBlocksRef.current
           if (blocks.length > 0 && blocks[blocks.length - 1].type === "text") {
@@ -521,7 +920,20 @@ export default function ChatPage({
           } else {
             blocks.push({ type: "text", content })
           }
-          setStreamingBlocks([...blocks])
+          // Bound the live chunk only if it gets very large (no tool calls
+          // for a long time). Frozen chunks are always rendered in full.
+          const lastBlock = blocks[blocks.length - 1]
+          let liveContent = lastBlock.content
+          let truncated = false
+          if (liveContent.length > 8192) {
+            const cut = liveContent.length - 8192
+            const nextNl = liveContent.indexOf("\n", cut)
+            const start = nextNl === -1 ? cut : nextNl + 1
+            liveContent = liveContent.slice(start)
+            truncated = true
+          }
+          setStreamingThinking(liveContent)
+          setStreamingReasoningTruncated(truncated)
         }
         onContent()
         break
@@ -533,18 +945,24 @@ export default function ChatPage({
           if (event.interaction.kind === "tool_call") {
             streamingToolCallsRef.current = upsertInteraction(streamingToolCallsRef.current, event.interaction)
             setStreamingToolCalls([...streamingToolCallsRef.current])
-          }
-          // Insert tool call as a block in chronological order
-          if (event.interaction.kind === "tool_call") {
             streamingBlocksRef.current.push({ type: "tool_call", interaction: event.interaction })
             setStreamingBlocks([...streamingBlocksRef.current])
+            // Reset the live thinking chunk — the next reasoning delta will
+            // create a new text block. The previous text block is now frozen
+            // (immutable) and rendered from the blocks array.
+            setStreamingThinking("")
+            setStreamingReasoningTruncated(false)
             onContent()
           }
         }
         break
       case "status":
-        if (event.status === "processing" && !streamingThinkingRef.current) {
-          setStreamingThinking(content || "Hermes is processing...")
+        // Legacy status event — no longer injected into thinking.
+        // Processing/thinking indicators are now handled via system_toast.
+        break
+      case "system_toast":
+        if (content) {
+          setToast({ text: content, variant: event.variant || "info" })
         }
         break
       case "typing":
@@ -568,23 +986,117 @@ export default function ChatPage({
       case "error":
         if (content) setError(content)
         break
+      case "subagent": {
+        const saId = event.subagent_id || "unknown"
+        const saEvent = event.subagent_event || "progress"
+        const now = Date.now() / 1000
+        const map = streamingSubagentsRef.current
+        let run = map.get(saId)
+        if (!run) {
+          run = {
+            id: `${event.parent_message_id || ""}:${saId}`,
+            parent_message_id: event.parent_message_id || "",
+            parent_session_id: event.session_id || "",
+            subagent_id: saId,
+            task_index: event.task_index ?? 0,
+            task_count: event.task_count ?? 1,
+            goal: event.goal || "",
+            model: event.model || "",
+            child_session_id: event.child_session_id || "",
+            status: "running",
+            started_at: now,
+            completed_at: null,
+            duration_seconds: null,
+            token_usage: {},
+            summary: "",
+            output: "",
+            thinking: "",
+            timeline: [],
+          }
+          map.set(saId, run)
+        }
+        if (event.goal) run.goal = event.goal
+        if (event.model) run.model = event.model
+        if (event.child_session_id) run.child_session_id = event.child_session_id
+        if (event.task_index != null) run.task_index = event.task_index
+        if (event.task_count != null) run.task_count = event.task_count
+
+        const saText = event.content || event.preview || ""
+        if (saEvent === "start") {
+          run.status = "running"
+        } else if (saEvent === "thinking") {
+          run.thinking += saText
+          run.timeline = [...run.timeline, { kind: "thinking", text: saText.slice(0, 1200), at: now }]
+        } else if (saEvent === "tool") {
+          const entry: SubagentTimelineEntry = {
+            kind: "tool",
+            text: saText.slice(0, 1200),
+            at: now,
+          }
+          if (event.tool_name) entry.tool = event.tool_name.slice(0, 200)
+          if (event.args) entry.args = JSON.stringify(event.args).slice(0, 1000)
+          run.timeline = [...run.timeline, entry]
+        } else if (saEvent === "progress") {
+          run.timeline = [...run.timeline, { kind: "progress", text: saText.slice(0, 1200), at: now }]
+        } else if (saEvent === "text") {
+          run.output += saText
+        } else if (saEvent === "complete") {
+          run.status = (event as any).status || "completed"
+          run.completed_at = now
+          run.duration_seconds = event.duration_seconds ?? null
+          run.summary = event.summary || saText
+          run.token_usage = {
+            input_tokens: (event as any).input_tokens ?? 0,
+            output_tokens: (event as any).output_tokens ?? 0,
+            reasoning_tokens: (event as any).reasoning_tokens ?? 0,
+            api_calls: (event as any).api_calls ?? 0,
+            cost_usd: (event as any).cost_usd ?? 0,
+          }
+          run.timeline = [...run.timeline, { kind: "complete", text: run.summary.slice(0, 1200), at: now }]
+        }
+        if (run.timeline.length > 100) run.timeline = run.timeline.slice(-100)
+        setStreamingSubagents([...map.values()].sort((a, b) => a.task_index - b.task_index))
+        break
+      }
+      case "sources_update":
+        if (event.sources) {
+          streamingSourcesRef.current = event.sources
+        }
+        break
       case "done":
+        // Capture final sources and token usage from the done event
+        if (event.sources) {
+          streamingSourcesRef.current = event.sources
+        }
+        if (event.token_usage) {
+          streamingTokenUsageRef.current = event.token_usage
+        }
         clearBanner()
         break
     }
   }
 
   async function resumeLiveStream(sessionId: string) {
-    if (isStreamingRef.current || resumingStreamsRef.current.has(sessionId)) return
+    if (isStreamingRef.current || resumingStreamsRef.current.has(sessionId)) {
+      console.log(`[RESUME] skip — isStreaming=${isStreamingRef.current} alreadyResuming=${resumingStreamsRef.current.has(sessionId)} session=${sessionId.slice(-12)}`)
+      return
+    }
 
     resumingStreamsRef.current.add(sessionId)
+    const resumeT0 = performance.now()
+    console.log(`[RESUME] entered for session=${sessionId.slice(-12)} at t=${resumeT0.toFixed(0)}ms`)
     resetStreamingBuffers()
     setLoading(true)
     updateStreamingState(true)
 
     try {
+      console.log(`[RESUME] calling streamSession at t=${performance.now().toFixed(0)}ms`)
       const attached = await streamSession(sessionId, handleStreamEvent)
-      if (!attached) return
+      console.log(`[RESUME] streamSession returned attached=${attached} at t=${performance.now().toFixed(0)}ms delta=${(performance.now() - resumeT0).toFixed(0)}ms`)
+      if (!attached) {
+        console.log(`[RESUME] no live stream to attach to — exiting at t=${performance.now().toFixed(0)}ms`)
+        return
+      }
 
       const finalContent = streamingContentRef.current
       const finalThinking = streamingThinkingRef.current
@@ -596,6 +1108,11 @@ export default function ChatPage({
         const assistantId = streamingMessageIdRef.current || generateMessageId()
         const alreadyPresent = sessionMessages.some((message) => message.id === assistantId)
         if (!alreadyPresent) {
+          const savedVariants = streamingVariantsRef.current
+          const rv: ResponseVariant[] | undefined =
+            savedVariants.length > 0
+              ? [...savedVariants, { content: finalContent, thinking: finalThinking, interactions: [...streamingToolCallsRef.current], blocks: [...finalBlocks] }]
+              : undefined
           messagesBySession.set(sessionId, [
             ...sessionMessages,
             {
@@ -606,8 +1123,34 @@ export default function ChatPage({
               blocks: finalBlocks,
               id: assistantId,
               timestamp: new Date().toISOString(),
+              sources: streamingSourcesRef.current.length > 0 ? streamingSourcesRef.current : undefined,
+              token_usage: (streamingTokenUsageRef.current?.input_tokens || streamingTokenUsageRef.current?.output_tokens)
+                ? streamingTokenUsageRef.current
+                : undefined,
+              responseVariants: rv,
+              subagents: streamingSubagentsRef.current.size > 0
+                ? [...streamingSubagentsRef.current.values()].sort((a, b) => a.task_index - b.task_index)
+                : undefined,
+              justStreamed: true,
             },
           ])
+          // Populate the page cursor so the cross-tab poll doesn't replace
+          // the locally-committed message with a DB fetch (causes a flash).
+          const resumeCursor: MessageCursor = {
+            created_at: streamingCursorCreatedAtRef.current || Date.now() / 1000,
+            id: assistantId,
+          }
+          const existingPageState = messagePageBySessionRef.current.get(sessionId)
+          if (existingPageState) {
+            existingPageState.newest = resumeCursor
+          } else {
+            messagePageBySessionRef.current.set(sessionId, {
+              hasMoreBefore: false,
+              oldest: null,
+              newest: resumeCursor,
+              loadingOlder: false,
+            })
+          }
           updateStreamingState(false)
           forceUpdate()
         }
@@ -719,18 +1262,7 @@ export default function ChatPage({
     setLoading(true)
     setError(null)
     updateStreamingState(true)
-
-    streamingContentRef.current = ""
-    streamingThinkingRef.current = ""
-    streamingInteractionsRef.current = []
-    streamingToolCallsRef.current = []
-    streamingBlocksRef.current = []
-    streamingMessageIdRef.current = ""
-    setStreamingDisplay("")
-    setStreamingThinking("")
-    setStreamingInteractions([])
-    setStreamingToolCalls([])
-    setStreamingBlocks([])
+    resetStreamingBuffers()
 
     const userMessage: ChatMessage = {
       role: "user",
@@ -774,16 +1306,67 @@ export default function ChatPage({
         files,
       )
       const t_post_stream = performance.now()
-      console.log(`[TTFT-handleSend] sendMessage() returned in ${(t_post_stream - sendT0).toFixed(0)}ms`)
+      console.log(`[TTFT-handleSend] sendMessage() returned at t=${t_post_stream.toFixed(0)}ms (took ${(t_post_stream - sendT0).toFixed(0)}ms total)`)
+      console.log(`[STREAM-FINAL] SSE stream finished at t=${t_post_stream.toFixed(0)}ms, msg_id=${(streamingMessageIdRef.current || '-').slice(-12)}, starting post-stream commit`)
 
       const finalSessionId = returnedSessionId || currentSessionId || ""
+
+      // If the server assigned a different session ID, migrate all messages
+      // (user + any partial state) from the temp key to the real one. Without
+      // this, the user message is stranded under the temp key and the poll's
+      // loadMessages fetches from the DB without it, causing the user message
+      // to appear out of order (below the assistant response).
+      if (finalSessionId && currentSessionId && finalSessionId !== currentSessionId) {
+        const tempMessages = messagesBySession.get(currentSessionId) || []
+        const realMessages = messagesBySession.get(finalSessionId) || []
+        // Merge: keep real messages that aren't duplicates of temp messages
+        const tempIds = new Set(tempMessages.map((m) => m.id))
+        const unique = realMessages.filter((m) => !tempIds.has(m.id))
+        messagesBySession.set(finalSessionId, [...tempMessages, ...unique])
+        messagesBySession.delete(currentSessionId)
+        // Migrate cursor state too
+        const tempPageState = messagePageBySessionRef.current.get(currentSessionId)
+        if (tempPageState) {
+          messagePageBySessionRef.current.set(finalSessionId, tempPageState)
+          messagePageBySessionRef.current.delete(currentSessionId)
+        }
+      }
 
       const finalContent = streamingContentRef.current
       const finalThinking = streamingThinkingRef.current
 
+      console.log(
+        `[SSE FINAL] content_len=${finalContent.length} thinking_len=${finalThinking.length} interactions=${streamingInteractionsRef.current.length} saved_variants=${streamingVariantsRef.current.length} preview=«${finalContent.slice(0, 120).replace(/\n/g, "\\n")}»`,
+      )
+
       if (finalContent || finalThinking || streamingInteractionsRef.current.length > 0) {
         const sessionMessages = messagesBySession.get(finalSessionId) || []
         const ttftTiming = getLastTtftTiming()
+
+        // Build response variants from saved segments + current content as last.
+        // Use the last saved variant's thinking as fallback for the final variant
+        // in case streamingThinkingRef was cleared between save and finalization.
+        const savedVariants = streamingVariantsRef.current
+        let responseVariants: ResponseVariant[] | undefined
+        if (savedVariants.length > 0) {
+          const lastSavedThinking = savedVariants[savedVariants.length - 1].thinking
+          const effectiveThinking = finalThinking || lastSavedThinking
+          responseVariants = [
+            ...savedVariants,
+            {
+              content: finalContent,
+              thinking: effectiveThinking,
+              interactions: [...streamingToolCallsRef.current],
+              blocks: [...streamingBlocksRef.current],
+            },
+          ]
+        }
+        if (responseVariants) {
+          console.log(
+            `[SSE VARS] ${responseVariants.length} variants: sizes=${responseVariants.map(v => v.content.length).join(",")}`,
+          )
+        }
+
         const assistantMessage: ChatMessage = {
           role: "assistant",
           content: finalContent,
@@ -792,17 +1375,45 @@ export default function ChatPage({
           blocks: streamingBlocksRef.current,
           id: streamingMessageIdRef.current || generateMessageId(),
           timestamp: new Date().toISOString(),
-          token_usage: ttftTiming ? {
-            total: 0,
-            input: 0,
-            output: 0,
-            duration_ms: ttftTiming.total_duration_ms,
-          } : undefined,
+          sources: streamingSourcesRef.current.length > 0 ? streamingSourcesRef.current : undefined,
+          token_usage: (streamingTokenUsageRef.current?.input_tokens || streamingTokenUsageRef.current?.output_tokens)
+            ? streamingTokenUsageRef.current
+            : ttftTiming ? {
+                total: 0,
+                input: 0,
+                output: 0,
+                duration_ms: ttftTiming.total_duration_ms,
+              } : undefined,
+          responseVariants,
+          subagents: streamingSubagentsRef.current.size > 0
+            ? [...streamingSubagentsRef.current.values()].sort((a, b) => a.task_index - b.task_index)
+            : undefined,
+          justStreamed: true,
         }
         messagesBySession.set(finalSessionId, [
           ...sessionMessages,
           assistantMessage,
         ])
+        // Populate the page cursor so the cross-tab poll's loadNewerMessages
+        // doesn't fall through to loadMessages (which would replace the
+        // locally-committed message with a DB fetch and cause a visible flash).
+        const committedCursor: MessageCursor = {
+          created_at: streamingCursorCreatedAtRef.current || Date.now() / 1000,
+          id: assistantMessage.id,
+        }
+        const existingPageState = messagePageBySessionRef.current.get(finalSessionId)
+        if (existingPageState) {
+          existingPageState.newest = committedCursor
+        } else {
+          messagePageBySessionRef.current.set(finalSessionId, {
+            hasMoreBefore: false,
+            oldest: null,
+            newest: committedCursor,
+            loadingOlder: false,
+          })
+        }
+        const localCommitT = performance.now()
+        console.log(`[STREAM-FINAL] Local message committed at t=${localCommitT.toFixed(0)}ms msg_id=${(assistantMessage.id || '-').slice(-12)} content_len=${finalContent.length} think_len=${finalThinking.length} interactions=${streamingInteractionsRef.current.length} variants=${responseVariants?.length || 0}`)
 
         // CRITICAL: Clear streaming state BEFORE forceUpdate. If we don't,
         // the streaming placeholder (id: "streaming") is still appended to
@@ -815,6 +1426,7 @@ export default function ChatPage({
         streamingContentRef.current = ""
         streamingThinkingRef.current = ""
         streamingInteractionsRef.current = []
+        streamingVariantsRef.current = []
         streamingMessageIdRef.current = ""
         setStreamingInteractions([])
 
@@ -827,6 +1439,7 @@ export default function ChatPage({
         streamingContentRef.current = ""
         streamingThinkingRef.current = ""
         streamingInteractionsRef.current = []
+        streamingVariantsRef.current = []
         streamingMessageIdRef.current = ""
         setStreamingInteractions([])
       }
@@ -835,19 +1448,19 @@ export default function ChatPage({
         setActiveSessionId(finalSessionId)
       }
 
+      // ── Increment message count for dynamic colour mode ──
+      setMessageCount((c) => c + 1)
+
       const t_loadSessions = performance.now()
-      await loadSessions()
+      await loadSessions({ reset: true })
       console.log(`[TTFT-handleSend] loadSessions() took ${(performance.now() - t_loadSessions).toFixed(0)}ms`)
 
       // Update URL hash with the session ID fragment
-      const t_fetchSessions = performance.now()
-      const updatedSessions = await fetchSessions()
-      console.log(`[TTFT-handleSend] fetchSessions() took ${(performance.now() - t_fetchSessions).toFixed(0)}ms`)
-      setSessions(updatedSessions)
       const sid = finalSessionId || currentSessionId
       if (sid) {
         window.history.replaceState(null, "", `#session=${sid.slice(0, 12)}`)
       }
+      console.log(`[STREAM-FINAL] handleSend complete at t=${performance.now().toFixed(0)}ms — poll will fire in ~3s or sooner`)
     } catch (err: any) {
       const errorMsg =
         err instanceof Error ? err.message : "Failed to send message"
@@ -872,6 +1485,7 @@ export default function ChatPage({
   // ── Features ported from Chat mode: edit, delete, search, slash, shortcuts ──
   const [bookmarkedMessages, setBookmarkedMessages] = useState<ConversationMessage[]>([])
   const [showBookmarks, setShowBookmarks] = useState(false)
+  const [scrollToMessageId, setScrollToMessageId] = useState<string | null>(null)
 
   const handleEditMessage = useCallback((messageId: string) => {
     const msg = activeMessages.find((m) => m.id === messageId)
@@ -972,6 +1586,25 @@ export default function ChatPage({
       console.error("[Workspace] Failed to fetch bookmarks:", err)
     }
   }, [showBookmarks])
+
+  const handleBookmarkClick = useCallback((bm: ConversationMessage) => {
+    const targetSessionId = (bm as any).session_id as string | undefined
+    if (!targetSessionId) return
+    setShowBookmarks(false)
+    setScrollToMessageId(null)
+    if (activeSessionId !== targetSessionId) {
+      setActiveSessionId(targetSessionId)
+      if (!messagesBySession.has(targetSessionId)) {
+        loadMessages(targetSessionId, "bookmark-jump")
+      }
+    }
+    // Defer the scroll target until after the session switch + render
+    setTimeout(() => {
+      setScrollToMessageId(bm.id)
+      // Clear after the highlight animation so it can be re-triggered later
+      setTimeout(() => setScrollToMessageId(null), 2500)
+    }, activeSessionId !== targetSessionId ? 600 : 100)
+  }, [showBookmarks, activeSessionId, messagesBySession, loadMessages])
 
   const handleSlashInput = useCallback((value: string) => {
     setInput(value)
@@ -1114,6 +1747,7 @@ export default function ChatPage({
       const finalContent = streamingContentRef.current
       if (finalContent || streamingThinkingRef.current || streamingInteractionsRef.current.length > 0) {
         const sessionMessages = messagesBySession.get(activeSessionId) || []
+        const savedVariants = streamingVariantsRef.current
         const assistantMsg: ChatMessage = {
           role: "assistant",
           content: finalContent,
@@ -1122,6 +1756,9 @@ export default function ChatPage({
           blocks: streamingBlocksRef.current,
           id: streamingMessageIdRef.current || generateMessageId(),
           timestamp: new Date().toISOString(),
+          responseVariants: savedVariants.length > 0
+            ? [...savedVariants, { content: finalContent, thinking: streamingThinkingRef.current, interactions: [...streamingToolCallsRef.current], blocks: [...streamingBlocksRef.current] }]
+            : undefined,
           token_usage: getLastTtftTiming() ? {
             total: 0, input: 0, output: 0,
             duration_ms: getLastTtftTiming()!.total_duration_ms,
@@ -1215,26 +1852,28 @@ export default function ChatPage({
     }
   }, [activeSessionId])
 
-  const allDisplayMessages = [...activeMessages]
-  if (isStreamingRef.current || loading) {
-    allDisplayMessages.push({
-      role: "assistant" as const,
-      content: streamingDisplay,
-      thinking: streamingThinking,
-      streaming: true,
-      interactions: streamingInteractions,
-      blocks: streamingBlocks,
-      id: streamingMessageIdRef.current || "streaming",
-      timestamp: new Date().toISOString(),
-    })
-  }
+  // Keep the committed conversation array referentially stable during a live
+  // response. Only this one standalone row changes as SSE events arrive.
+  const streamingMessage: ChatMessage | null = (isStreamingRef.current || loading)
+    ? {
+        role: "assistant" as const,
+        content: streamingDisplay,
+        thinking: streamingThinking,
+        streaming: true,
+        interactions: streamingInteractions,
+        blocks: streamingBlocks,
+        subagents: streamingSubagents.length > 0 ? streamingSubagents : undefined,
+        reasoningTruncated: streamingReasoningTruncated,
+        // Stable key for the streaming placeholder. MUST NOT follow
+        // streamingMessageIdRef: changing identity mid-stream causes the
+        // duplicate/split-message AnimatePresence bug.
+        id: "streaming",
+        timestamp: new Date().toISOString(),
+      }
+    : null
 
   return (
     <div className="flex h-full bg-background text-foreground">
-      {showWatchdog ? (
-        <WatchdogPage onClose={() => setShowWatchdog(false)} />
-      ) : (
-        <>
       {/* Mobile drawer backdrop */}
       {sidebarOpen && (
         <div
@@ -1254,6 +1893,11 @@ export default function ChatPage({
           onRename={handleRenameSession}
           onTogglePin={handleTogglePin}
           onToggleArchive={handleToggleArchive}
+          onLoadMore={loadMoreSessions}
+          onSearch={handleSessionSearch}
+          hasMore={sessionsHasMore}
+          isLoadingMore={sessionsLoading}
+          totalSessionCount={sessionTotal}
           open={sidebarOpen}
         />
       </div>
@@ -1274,6 +1918,11 @@ export default function ChatPage({
           onRename={handleRenameSession}
           onTogglePin={handleTogglePin}
           onToggleArchive={handleToggleArchive}
+          onLoadMore={loadMoreSessions}
+          onSearch={handleSessionSearch}
+          hasMore={sessionsHasMore}
+          isLoadingMore={sessionsLoading}
+          totalSessionCount={sessionTotal}
           open={true}
         />
       </div>
@@ -1329,11 +1978,7 @@ export default function ChatPage({
             </Button>
             {modelLoading ? (
               <div className="h-6 w-24 animate-pulse rounded-full bg-muted/50" />
-            ) : (
-              <Badge variant="outline" className="desktop-badge hidden border-border/70 bg-card text-xs text-muted-foreground sm:inline-flex">
-                {activeSessionId ? "Web Chat" : "No conversation"}
-              </Badge>
-            )}
+            ) : null}
             {isAdmin && (
               <Button
                 variant="ghost"
@@ -1344,14 +1989,6 @@ export default function ChatPage({
                 <Users className="size-4" />
               </Button>
             )}
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              onClick={() => setShowWatchdog(true)}
-              title="Watchdog status"
-            >
-              <Activity className="size-4" />
-            </Button>
             {onToggleSettings && (
               <Button
                 variant="ghost"
@@ -1453,7 +2090,11 @@ export default function ChatPage({
                 ) : (
                   <div className="space-y-1 max-h-48 overflow-y-auto">
                     {bookmarkedMessages.map((bm) => (
-                      <div key={bm.id} className="flex items-start gap-2 rounded-lg bg-card/50 px-3 py-2 text-xs">
+                      <div
+                        key={bm.id}
+                        className="flex items-start gap-2 rounded-lg bg-card/50 px-3 py-2 text-xs cursor-pointer transition-colors hover:bg-accent/40"
+                        onClick={() => handleBookmarkClick(bm)}
+                      >
                         <Star className="size-3 shrink-0 fill-yellow-500/50 text-yellow-500/50 mt-0.5" />
                         <Badge variant="outline" className="shrink-0 text-[9px] uppercase">{bm.role}</Badge>
                         <span className="line-clamp-2 text-muted-foreground">{bm.content}</span>
@@ -1493,23 +2134,32 @@ export default function ChatPage({
 
             {activeSessionId && (
               <>
+                {loadingOlderMessages && (
+                  <div className="mx-auto max-w-3xl px-4 py-3 text-center text-xs text-muted-foreground">
+                    Loading earlier messages…
+                  </div>
+                )}
                 <MessageList
-                  messages={allDisplayMessages}
+                  messages={activeMessages}
                   sessionId={activeSessionId || undefined}
                   onAction={handleAction}
                   onArtifactSidebar={handleArtifactSidebar}
                   onEdit={handleEditMessage}
                   onDelete={handleDeleteMessage}
                   onBookmark={handleBookmarkMessage}
+                  scrollToMessageId={scrollToMessageId}
                 />
-                {/* ── Sources panel (latest assistant message) ── */}
-                {!isStreaming && activeMessages.length > 0 && (() => {
-                  const lastAssistant = [...activeMessages].reverse().find(m => m.role === "assistant")
-                  if (lastAssistant?.sources && lastAssistant.sources.length > 0) {
-                    return <SourcesPanel sources={lastAssistant.sources} />
-                  }
-                  return null
-                })()}
+                {streamingMessage && (
+                  <MessageList
+                    messages={[streamingMessage]}
+                    sessionId={activeSessionId || undefined}
+                    onAction={handleAction}
+                    onArtifactSidebar={handleArtifactSidebar}
+                    onEdit={handleEditMessage}
+                    onDelete={handleDeleteMessage}
+                    onBookmark={handleBookmarkMessage}
+                  />
+                )}
                 {/* ── Inline editing UI ── */}
                 {editingMessageId && (
                   <div className="mx-auto max-w-3xl px-4 py-3">
@@ -1577,6 +2227,35 @@ export default function ChatPage({
 
         {/* Floating message input — sits directly over scroll content so backdrop-filter sees messages */}
         <div ref={inputContainerRef} className="message-input-container pointer-events-none absolute bottom-0 left-0 right-0 z-10">
+          {/* ── System toast (transient status notifications) ── */}
+          <AnimatePresence>
+            {toast && (
+              <motion.div
+                initial={{ opacity: 0, y: 12, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 8, scale: 0.96 }}
+                transition={{ duration: 0.2 }}
+                className="pointer-events-auto px-4 pb-2"
+              >
+                <div className={cn(
+                  "mx-auto max-w-3xl glass-heavy rounded-lg px-3.5 py-2.5 shadow-lg border backdrop-blur-xl flex items-center gap-2.5",
+                  toast.variant === "error" ? "border-destructive/30" :
+                  toast.variant === "warning" ? "border-amber-500/30" :
+                  "border-primary/30"
+                )}>
+                  {toast.variant === "error" ? (
+                    <AlertCircle className="size-4 shrink-0 text-destructive" />
+                  ) : toast.variant === "warning" ? (
+                    <AlertCircle className="size-4 shrink-0 text-amber-500" />
+                  ) : (
+                    <Info className="size-4 shrink-0 text-primary" />
+                  )}
+                  <p className="text-sm text-foreground/90">{toast.text}</p>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
           {error && (
             <div className="pointer-events-auto px-4 pb-2">
               <div className="mx-auto max-w-3xl">
@@ -1627,10 +2306,12 @@ export default function ChatPage({
             </Button>
           </div>
           <div className="flex-1 overflow-y-auto">
-            <ArtifactRenderer
-              code={sidebarArtifact.code}
-              language={sidebarArtifact.language}
-            />
+            <Suspense fallback={<div className="p-4 text-sm text-muted-foreground">Loading artifact…</div>}>
+              <ArtifactRenderer
+                code={sidebarArtifact.code}
+                language={sidebarArtifact.language}
+              />
+            </Suspense>
           </div>
         </div>
 
@@ -1646,11 +2327,13 @@ export default function ChatPage({
 
       <AnimatePresence>
         {showUsagePanel && (
-          <UsagePanel key={usagePanelDefaultTab} onClose={() => setShowUsagePanel(false)} />
+          <UsagePanel
+            key={usagePanelDefaultTab}
+            defaultTab={usagePanelDefaultTab}
+            onClose={() => setShowUsagePanel(false)}
+          />
         )}
       </AnimatePresence>
-    </>
-    )}
     </div>
   )
 }

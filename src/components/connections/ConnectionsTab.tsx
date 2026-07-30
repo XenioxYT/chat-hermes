@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react"
 import { AnimatePresence, motion } from "framer-motion"
-import { Bot, Check, Cable, Unplug, Globe, Mail, Calendar, Cloud, CheckSquare, Github, Music, Image, FileText, Youtube, Sparkles, AlertCircle, Link, Settings2, Eye, EyeOff, ExternalLink, ChevronDown, Database, Users } from "lucide-react"
+import { Bot, Check, Cable, Unplug, Globe, Mail, Calendar, Cloud, CheckSquare, Github, Music, Image, FileText, Youtube, Sparkles, AlertCircle, Link, Settings2, Eye, EyeOff, ExternalLink, ChevronDown, Database, Users, Gamepad2 } from "lucide-react"
 import { Card } from "../ui/card"
 import { Button } from "../ui/button"
 import { Badge } from "../ui/badge"
@@ -37,6 +37,7 @@ const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   "file-text": FileText,
   database: Database,
   users: Users,
+  gamepad: Gamepad2,
 }
 
 /** Provider favicon URLs */
@@ -47,10 +48,12 @@ const PROVIDER_FAVICONS: Record<string, string> = {
   spotify: "https://open.spotifycdn.com/cdn/images/favicon32.b64ecc03.png",
   notion: "https://www.notion.so/favicon.ico",
   nextcloud: "https://nextcloud.com/favicon.ico",
+  steam: "https://store.steampowered.com/favicon.ico",
+  discord: "https://discord.com/favicon.ico",
 }
 
 /** Providers where the user supplies their own API keys */
-const SELF_HOSTED_PROVIDERS = new Set(["github", "spotify", "notion", "nextcloud"])
+const SELF_HOSTED_PROVIDERS = new Set(["github", "spotify", "notion", "nextcloud", "steam", "discord"])
 
 /** Providers that need an extra Site URL field */
 const NEEDS_SITE_URL = new Set(["nextcloud"])
@@ -154,12 +157,34 @@ const INSTRUCTIONS: Record<string, { title: string; steps: string[]; links: Reco
     title: "Nextcloud OAuth Client",
     steps: [
       "Log in to your Nextcloud instance as admin",
-      "Go to Settings \u2192 Security \u2192 OAuth 2.0 clients \u2192 \"Add client\"",
+      "Go to Settings → Security → OAuth 2.0 clients → \"Add client\"",
       'Name: "Hermes Agent"',
       "Redirect URI: {origin}/api/connections/callback",
       'Copy the "Client ID" and "Client Secret" and enter your Nextcloud Site URL below.',
     ],
     links: {},
+  },
+  steam: {
+    title: "Steam Web API Key",
+    steps: [
+      "Go to the Steam Community dev portal",
+      "Enter any domain name (e.g. localhost) and agree to the terms",
+      'Copy the API key and paste it into the "Client Secret" field below',
+      '"Client ID" can be left as "steam"',
+    ],
+    links: { "Open Steam Dev Portal": "https://steamcommunity.com/dev/apikey" },
+  },
+  discord: {
+    title: "Discord User Token",
+    steps: [
+      "Open Discord in your browser (not the desktop app)",
+      "Press Ctrl+Shift+I to open DevTools, go to the Network tab",
+      "Send a message or refresh the page, then click any request to discord.com",
+      'Find the "Authorization" header under Request Headers and copy the value',
+      'Paste the token into the "Client Secret" field below',
+      'IMPORTANT: Do NOT log out of Discord after copying — that invalidates the token. Just close the browser tab.',
+    ],
+    links: { "Open Discord Web": "https://discord.com/app" },
   },
 }
 

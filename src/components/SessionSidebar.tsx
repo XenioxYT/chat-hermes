@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react"
+import type { ReactNode } from "react"
 import {
   MessageSquare,
   Plus,
@@ -64,6 +65,11 @@ interface SessionSidebarProps {
   onRename?: (sessionId: string, title: string) => void
   onTogglePin?: (sessionId: string) => void
   onToggleArchive?: (sessionId: string) => void
+  onLoadMore?: () => void
+  onSearch?: (query: string) => void
+  hasMore?: boolean
+  isLoadingMore?: boolean
+  totalSessionCount?: number
   open: boolean
 }
 
@@ -98,6 +104,11 @@ export default function SessionSidebar({
   onRename,
   onTogglePin,
   onToggleArchive,
+  onLoadMore,
+  onSearch,
+  hasMore = false,
+  isLoadingMore = false,
+  totalSessionCount,
   open,
 }: SessionSidebarProps) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
@@ -107,10 +118,15 @@ export default function SessionSidebar({
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState("")
   const [showArchived, setShowArchived] = useState(false)
-  const [visibleCount, setVisibleCount] = useState(20)
   const contextMenuRef = useRef<HTMLDivElement>(null)
   const renameInputRef = useRef<HTMLInputElement>(null)
-  const sentinelRef = useRef<HTMLDivElement>(null)
+  const sidebarScrollRef = useRef<HTMLDivElement>(null)
+  const rowHeightsRef = useRef<Map<string, number>>(new Map())
+  const rowObserversRef = useRef<Map<string, ResizeObserver>>(new Map())
+  const [, setLayoutVersion] = useState(0)
+  const [scrollTop, setScrollTop] = useState(0)
+  const [viewportHeight, setViewportHeight] = useState(0)
+  const initialSearchRef = useRef(false)
 
   // Debounce search
   useEffect(() => {
@@ -118,24 +134,45 @@ export default function SessionSidebar({
     return () => clearTimeout(timer)
   }, [searchQuery])
 
-  // Reset visible count when search changes
+  // Ask the parent to replace the current page when the user changes search.
+  // The initial empty query is already loaded by ChatPage, so do not issue a
+  // duplicate request on mount.
   useEffect(() => {
-    setVisibleCount(20)
-  }, [debouncedSearch])
+    if (!initialSearchRef.current) {
+      initialSearchRef.current = true
+      return
+    }
+    onSearch?.(debouncedSearch.trim())
+  }, [debouncedSearch, onSearch])
 
-  // IntersectionObserver sentinel for lazy loading
+  // Keep the virtual viewport height in sync with the drawer.
   useEffect(() => {
-    const el = sentinelRef.current
+    const el = sidebarScrollRef.current
     if (!el) return
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) setVisibleCount((c) => c + 15)
-      },
-      { threshold: 0 },
-    )
+    const update = () => setViewportHeight(el.clientHeight)
+    update()
+    const observer = new ResizeObserver(update)
     observer.observe(el)
     return () => observer.disconnect()
-  })
+  }, [open])
+
+  // Loading is scroll-triggered rather than mounted up front. The threshold
+  // gives the request time to complete before the user reaches the end.
+  const handleSidebarScroll = useCallback(() => {
+    const el = sidebarScrollRef.current
+    if (!el) return
+    setScrollTop(el.scrollTop)
+    if (onLoadMore && hasMore && !isLoadingMore && el.scrollTop + el.clientHeight >= el.scrollHeight - 320) {
+      onLoadMore()
+    }
+  }, [hasMore, isLoadingMore, onLoadMore])
+
+  useEffect(() => {
+    return () => {
+      for (const observer of rowObserversRef.current.values()) observer.disconnect()
+      rowObserversRef.current.clear()
+    }
+  }, [])
 
   // Close context menu on outside click
   useEffect(() => {
@@ -223,11 +260,6 @@ export default function SessionSidebar({
   const displayPinned = filterBySearch(pinned)
   const displayUnpinned = filterBySearch(unpinned)
   const displayArchived = filterBySearch(archived)
-
-  // Apply lazy-loading limit to unpinned sessions, then group by date
-  const visibleUnpinned = displayUnpinned.slice(0, visibleCount)
-  const hasMore = displayUnpinned.length > visibleCount
-  const groupedUnpinned = groupSessionsByDate(visibleUnpinned)
 
   const hasAnySessions =
     displayPinned.length + displayUnpinned.length + displayArchived.length + cronSessions.length > 0
@@ -460,6 +492,136 @@ export default function SessionSidebar({
       </motion.li>
     )
   }
+  type SidebarRow = {
+    key: string
+    kind: "heading" | "separator" | "session" | "load-more"
+    height: number
+    label?: string
+    session?: Session
+    headingIcon?: "cron" | "pinned" | "archived"
+  }
+
+  const groupedUnpinned = groupSessionsByDate(displayUnpinned)
+  const rows: SidebarRow[] = []
+  const addHeading = (key: string, label: string, headingIcon?: SidebarRow["headingIcon"], height = 28) =>
+    rows.push({ key, kind: "heading", label, headingIcon, height })
+  const addSeparator = (key: string) => rows.push({ key, kind: "separator", height: 10 })
+  const addSession = (session: Session) =>
+    rows.push({
+      key: `session:${session.session_id}`,
+      kind: "session",
+      session,
+      height: session.type === "cron" ? 42 : 37,
+    })
+
+  if (cronSessions.length > 0) {
+    addHeading("heading:cron", "Cron Jobs", "cron", 30)
+    cronSessions.forEach(addSession)
+    if (displayPinned.length + displayUnpinned.length > 0) addSeparator("separator:cron")
+  }
+  if (displayPinned.length > 0) {
+    addHeading("heading:pinned", "Pinned", "pinned")
+    displayPinned.forEach(addSession)
+    if (displayUnpinned.length > 0) addSeparator("separator:pinned")
+  }
+  for (const group of groupedUnpinned) {
+    addHeading(`heading:date:${group.label}`, group.label, undefined, 25)
+    group.sessions.forEach(addSession)
+  }
+  if (hasMore) rows.push({ key: "load-more", kind: "load-more", height: 32 })
+  if (displayArchived.length > 0 && showArchived) {
+    if (displayPinned.length + displayUnpinned.length > 0) addSeparator("separator:archived")
+    addHeading("heading:archived", "Archived", "archived", 25)
+    displayArchived.forEach(addSession)
+  }
+
+  const attachRow = useCallback((key: string, node: HTMLDivElement | null) => {
+    const previous = rowObserversRef.current.get(key)
+    previous?.disconnect()
+    rowObserversRef.current.delete(key)
+    if (!node) return
+
+    const updateHeight = () => {
+      const height = node.getBoundingClientRect().height
+      const previousHeight = rowHeightsRef.current.get(key)
+      if (height > 0 && previousHeight !== height) {
+        rowHeightsRef.current.set(key, height)
+        setLayoutVersion((version) => version + 1)
+      }
+    }
+    updateHeight()
+    const observer = new ResizeObserver(updateHeight)
+    observer.observe(node)
+    rowObserversRef.current.set(key, observer)
+  }, [])
+
+  const rowOffsets: number[] = []
+  let totalRowsHeight = 0
+  for (const row of rows) {
+    rowOffsets.push(totalRowsHeight)
+    totalRowsHeight += rowHeightsRef.current.get(row.key) ?? row.height
+  }
+  const visibleHeight = viewportHeight || 600
+  const overscan = 240
+  const visibleTop = Math.max(0, scrollTop - overscan)
+  const visibleBottom = scrollTop + visibleHeight + overscan
+  let firstVisibleRow = 0
+  while (
+    firstVisibleRow < rows.length &&
+    rowOffsets[firstVisibleRow] + (rowHeightsRef.current.get(rows[firstVisibleRow].key) ?? rows[firstVisibleRow].height) < visibleTop
+  ) {
+    firstVisibleRow += 1
+  }
+  let lastVisibleRow = firstVisibleRow
+  while (lastVisibleRow < rows.length && rowOffsets[lastVisibleRow] < visibleBottom) {
+    lastVisibleRow += 1
+  }
+
+  const renderVirtualRow = (row: SidebarRow, index: number) => {
+    const style = {
+      position: "absolute" as const,
+      top: rowOffsets[index],
+      left: 0,
+      width: "100%",
+    }
+    let content: ReactNode
+    if (row.kind === "session" && row.session) {
+      content = row.session.type === "cron"
+        ? renderCronSessionItem(row.session)
+        : renderSessionItem(row.session, index)
+    } else if (row.kind === "separator") {
+      content = <div className="px-3 py-1"><Separator className="sidebar-border-semi" /></div>
+    } else if (row.kind === "load-more") {
+      content = (
+        <div className="flex items-center justify-center py-2">
+          <span className="text-[10px] text-muted-foreground/30">
+            {isLoadingMore ? "Loading…" : "Scroll for more"}
+          </span>
+        </div>
+      )
+    } else if (row.headingIcon === "cron") {
+      content = (
+        <div className="flex items-center gap-2 px-3 pb-1 pt-3">
+          <Clock className="size-2.5 text-muted-foreground/40" />
+          <span className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground/40">{row.label}</span>
+        </div>
+      )
+    } else if (row.headingIcon === "pinned") {
+      content = (
+        <div className="flex items-center gap-2 px-3 pb-1 pt-2">
+          <Pin className="size-2.5 fill-primary/50 text-primary/50" />
+          <span className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground/50">{row.label}</span>
+        </div>
+      )
+    } else {
+      content = (
+        <div className="px-3 pb-0.5 pt-2">
+          <span className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground/40">{row.label}</span>
+        </div>
+      )
+    }
+    return <div key={row.key} ref={(node) => attachRow(row.key, node)} style={style}>{content}</div>
+  }
 
   return (
     <aside
@@ -478,7 +640,7 @@ export default function SessionSidebar({
             variant="outline"
             className="border-sidebar-border bg-sidebar-accent px-1.5 py-0 text-[10px] text-sidebar-accent-foreground"
           >
-            {normalSessions.length}
+            {totalSessionCount ?? normalSessions.length}
           </Badge>
         </div>
         <Button onClick={onNew} className="w-full justify-start rounded-[6px]" size="sm">
@@ -505,7 +667,7 @@ export default function SessionSidebar({
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className="h-8 rounded-[6px] border-sidebar-border pl-7 text-xs text-sidebar-foreground placeholder:text-muted-foreground/50"
-                  style={{ background: "color-mix(in oklch, var(--sidebar-accent) 50%, transparent)" }}
+                  style={{ background: "color-mix(in srgb, var(--sidebar-accent) 50%, transparent)" }}
                 />
               </div>
             </div>
@@ -513,8 +675,16 @@ export default function SessionSidebar({
         )}
       </AnimatePresence>
 
-      <div className="flex-1 overflow-y-auto overscroll-contain px-1.5 py-1.5">
-        {!hasAnySessions ? (
+      <div
+        ref={sidebarScrollRef}
+        onScroll={handleSidebarScroll}
+        className="flex-1 overflow-y-auto overscroll-contain px-1.5 py-1.5"
+      >
+        {!hasAnySessions && isLoadingMore ? (
+          <div className="mx-2 rounded-[6px] border border-dashed border-sidebar-border/60 p-4 text-center">
+            <p className="text-xs text-muted-foreground/60">Loading conversations…</p>
+          </div>
+        ) : !hasAnySessions ? (
           <motion.div
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
@@ -526,111 +696,11 @@ export default function SessionSidebar({
             </p>
           </motion.div>
         ) : (
-          <motion.ul
-            className="space-y-0.5"
-            variants={sectionVariants}
-            initial="hidden"
-            animate="visible"
-          >
-            {/* Cron Jobs section */}
-            {cronSessions.length > 0 && (
-              <>
-                <motion.li variants={itemVariants} custom={0}>
-                  <div className="flex items-center gap-2 px-3 pb-1 pt-3">
-                    <Clock className="size-2.5 text-muted-foreground/40" />
-                    <span className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground/40">
-                      Cron Jobs
-                    </span>
-                  </div>
-                </motion.li>
-                {cronSessions.map((s) => renderCronSessionItem(s))}
-                {displayPinned.length + displayUnpinned.length > 0 && (
-                  <motion.li
-                    variants={itemVariants}
-                    custom={cronSessions.length}
-                    className="px-3 py-1"
-                  >
-                    <Separator className="sidebar-border-semi" />
-                  </motion.li>
-                )}
-              </>
+          <div className="relative" style={{ height: Math.max(totalRowsHeight, 1) }}>
+            {rows.slice(firstVisibleRow, lastVisibleRow).map((row, offset) =>
+              renderVirtualRow(row, firstVisibleRow + offset),
             )}
-
-            {/* Pinned section */}
-            {displayPinned.length > 0 && (
-              <>
-                <motion.li variants={itemVariants} custom={0}>
-                  <div className="flex items-center gap-2 px-3 pb-1 pt-2">
-                    <Pin className="size-2.5 fill-primary/50 text-primary/50" />
-                    <span className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground/50">
-                      Pinned
-                    </span>
-                  </div>
-                </motion.li>
-                {displayPinned.map((s, i) => renderSessionItem(s, i))}
-                {displayUnpinned.length > 0 && (
-                  <motion.li
-                    variants={itemVariants}
-                    custom={displayPinned.length}
-                    className="px-3 py-1"
-                  >
-                    <Separator className="sidebar-border-semi" />
-                  </motion.li>
-                )}
-              </>
-            )}
-
-            {/* Unpinned — grouped by date */}
-            {groupedUnpinned.map(({ label, sessions: groupSessions }) => (
-              <motion.li key={label} variants={itemVariants} custom={0}>
-                <div className="px-3 pb-0.5 pt-2">
-                  <span className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground/40">
-                    {label}
-                  </span>
-                </div>
-                <ul className="space-y-0.5">
-                  {groupSessions.map((s, i) => renderSessionItem(s, i))}
-                </ul>
-              </motion.li>
-            ))}
-
-            {/* Lazy-load sentinel */}
-            {hasMore && (
-              <motion.li variants={itemVariants} custom={0}>
-                <div ref={sentinelRef} className="flex items-center justify-center py-2">
-                  <span className="text-[10px] text-muted-foreground/30">Loading…</span>
-                </div>
-              </motion.li>
-            )}
-
-            {/* Archived section */}
-            {displayArchived.length > 0 && showArchived && (
-              <>
-                {displayPinned.length + displayUnpinned.length > 0 && (
-                  <motion.li
-                    variants={itemVariants}
-                    custom={displayPinned.length + displayUnpinned.length + 1}
-                    className="px-3 py-1"
-                  >
-                    <Separator className="sidebar-border-semi" />
-                  </motion.li>
-                )}
-                <motion.li
-                  variants={itemVariants}
-                  custom={displayPinned.length + displayUnpinned.length + 2}
-                >
-                  <div className="px-3 pb-1 pt-1">
-                    <span className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground/40">
-                      Archived
-                    </span>
-                  </div>
-                </motion.li>
-                {displayArchived.map((s, i) =>
-                  renderSessionItem(s, i + displayPinned.length + displayUnpinned.length + 3),
-                )}
-              </>
-            )}
-          </motion.ul>
+          </div>
         )}
       </div>
 

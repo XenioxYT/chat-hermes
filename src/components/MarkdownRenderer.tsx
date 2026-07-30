@@ -14,18 +14,18 @@
  * create a new custom component and add it to the components map below.
  */
 
-import React, { useState, useRef, useCallback } from "react"
+import React, { lazy, Suspense, useState, useRef, useCallback } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 import remarkMath from "remark-math"
 import rehypeKatex from "rehype-katex"
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter"
 import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism"
-import { Copy, Check, ChevronDown, ChevronUp } from "lucide-react"
+import { Copy, Check, ChevronDown, ChevronUp, PanelRightOpen } from "lucide-react"
 import { motion } from "framer-motion"
-import ArtifactRenderer from "./ArtifactRenderer"
-import MermaidRenderer from "./MermaidRenderer"
 import { cn } from "@/lib/utils"
+
+const MermaidRenderer = lazy(() => import("./MermaidRenderer"))
 
 // Import KaTeX CSS for math rendering
 import "katex/dist/katex.min.css"
@@ -381,6 +381,38 @@ function TaskListItem({
 }
 
 // ---------------------------------------------------------------------------
+// Explicit artifact launcher
+// ---------------------------------------------------------------------------
+
+function ArtifactCard({
+  code,
+  language,
+  onOpen,
+}: {
+  code: string
+  language: string
+  onOpen?: (code: string, language: string) => void
+}) {
+  return (
+    <div className="my-3 flex items-center justify-between gap-3 rounded-xl border border-border/70 bg-card px-4 py-3 shadow-sm">
+      <div className="min-w-0">
+        <p className="text-sm font-medium text-foreground">Interactive artifact</p>
+        <p className="truncate text-xs text-muted-foreground">Open in the artifact sidebar</p>
+      </div>
+      <button
+        type="button"
+        onClick={() => onOpen?.(code, language)}
+        disabled={!onOpen}
+        className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border/60 bg-background/50 px-2.5 py-1.5 text-xs text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        <PanelRightOpen className="size-3.5" />
+        Open
+      </button>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
 // Main renderer
 // ---------------------------------------------------------------------------
 
@@ -424,11 +456,15 @@ export default function MarkdownRenderer({ content, onArtifactSidebar }: Markdow
             const language = normalizeFenceLanguage(className)
             const code = String(children).replace(/\n$/, "")
             if (["mermaid", "flowchart", "diagram"].includes(language)) {
-              return <MermaidRenderer code={code} />
+              return (
+                <Suspense fallback={<pre className="my-3 overflow-x-auto rounded-xl border border-border/70 bg-card p-4 text-xs">{code}</pre>}>
+                  <MermaidRenderer code={code} />
+                </Suspense>
+              )
             }
             const artifactLanguage = normalizeArtifactLanguage(language)
             if (artifactLanguage) {
-              return <ArtifactRenderer code={code} language={artifactLanguage} onSidebar={onArtifactSidebar} />
+              return <ArtifactCard code={code} language={artifactLanguage} onOpen={onArtifactSidebar} />
             }
             // Fenced code blocks have a className; inline code doesn't
             return language ? (

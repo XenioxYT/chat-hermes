@@ -30,7 +30,7 @@ export function useAutoScroll() {
   // Ignore scroll events for a short window after a programmatic scroll so the
   // browser settling the scroll position doesn't flip sticky off.
   const ignoreScrollUntil = useRef(0)
-  const rafIds = useRef<number[]>([])
+  const queuedFrame = useRef<number | null>(null)
   const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const isNearBottom = useCallback(() => {
@@ -40,8 +40,10 @@ export function useAutoScroll() {
   }, [])
 
   const cancelFrames = useCallback(() => {
-    rafIds.current.forEach((id) => cancelAnimationFrame(id))
-    rafIds.current = []
+    if (queuedFrame.current !== null) {
+      cancelAnimationFrame(queuedFrame.current)
+      queuedFrame.current = null
+    }
   }, [])
 
   const snap = useCallback((smooth: boolean) => {
@@ -49,6 +51,16 @@ export function useAutoScroll() {
     if (!el) return
     el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" })
   }, [])
+
+  // All stream updates and resize notifications converge here. At most one
+  // layout read/write runs per painted frame.
+  const scheduleSnap = useCallback((smooth = false) => {
+    if (queuedFrame.current !== null) return
+    queuedFrame.current = requestAnimationFrame(() => {
+      queuedFrame.current = null
+      snap(smooth)
+    })
+  }, [snap])
 
   // Track whether the user is near the bottom on every scroll event.
   useEffect(() => {
@@ -65,6 +77,11 @@ export function useAutoScroll() {
     return () => el.removeEventListener("scroll", handler)
   }, [isNearBottom])
 
+  const pauseSticky = useCallback(() => {
+    sticky.current = false
+    ignoreScrollUntil.current = Date.now() + 600
+  }, [])
+
   // ResizeObserver: whenever the content grows/shrinks while we're sticky,
   // snap straight to the bottom. This is what keeps streaming pinned smoothly.
   useEffect(() => {
@@ -73,15 +90,16 @@ export function useAutoScroll() {
 
     const target = el.firstElementChild ?? el
     const ro = new ResizeObserver(() => {
+      if (Date.now() < ignoreScrollUntil.current) return
       if (sticky.current) {
-        snap(false)
+        scheduleSnap()
       } else if (!isNearBottom()) {
         setShowBanner(true)
       }
     })
     ro.observe(target)
     return () => ro.disconnect()
-  }, [snap, isNearBottom])
+  }, [scheduleSnap, isNearBottom])
 
   // Called on every streaming chunk. With the ResizeObserver above this is
   // mostly a fast path, but it also covers the (rare) case where content
@@ -91,14 +109,8 @@ export function useAutoScroll() {
       if (!isNearBottom()) setShowBanner(true)
       return
     }
-    cancelFrames()
-    const id1 = requestAnimationFrame(() => {
-      snap(false)
-      const id2 = requestAnimationFrame(() => snap(false))
-      rafIds.current.push(id2)
-    })
-    rafIds.current.push(id1)
-  }, [cancelFrames, snap, isNearBottom])
+    scheduleSnap()
+  }, [scheduleSnap, isNearBottom])
 
   const clearBanner = useCallback(() => {
     setShowBanner(false)
@@ -119,17 +131,12 @@ export function useAutoScroll() {
     if (settleTimer.current) clearTimeout(settleTimer.current)
 
     snap(false)
-    const id1 = requestAnimationFrame(() => {
-      snap(false)
-      const id2 = requestAnimationFrame(() => snap(false))
-      rafIds.current.push(id2)
-    })
-    rafIds.current.push(id1)
+    scheduleSnap()
     // Late pass for images/code/math that change height after first paint.
     settleTimer.current = setTimeout(() => {
-      if (sticky.current) snap(false)
+      if (sticky.current) scheduleSnap()
     }, 140)
-  }, [cancelFrames, snap])
+  }, [cancelFrames, scheduleSnap, snap])
 
   /** Banner click — smooth glide to the bottom and re-enable sticky. */
   const jumpDown = useCallback(() => {
@@ -146,5 +153,5 @@ export function useAutoScroll() {
     }
   }, [cancelFrames])
 
-  return { scrollRef, showBanner, onContent, clearBanner, jumpDown, scrollToBottom }
+  return { scrollRef, showBanner, onContent, clearBanner, jumpDown, scrollToBottom, pauseSticky }
 }

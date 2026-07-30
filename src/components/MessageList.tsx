@@ -1,16 +1,26 @@
-import React, { useCallback, useMemo, useState, useEffect, useRef } from "react"
+import React, { useCallback, useMemo, useState, useEffect, useRef, useTransition, useLayoutEffect } from "react"
 import { motion, AnimatePresence } from "framer-motion"
 import {
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Download,
   File,
   FileText,
   FileCode,
   FileImage,
+  Globe,
+  Image as ImageIcon,
+  Layers,
+  MousePointerClick,
+  Pencil,
+  Search,
   Sparkles,
+  Terminal,
   User,
+  Wrench,
   X,
   Eye,
   Star,
@@ -19,14 +29,19 @@ import {
   Trash2,
   ThumbsUp,
   ThumbsDown,
+  Loader2,
 } from "lucide-react"
 import MarkdownRenderer from "./MarkdownRenderer"
-import type { ChatAttachment, ChatInteraction, ChatMessage } from "../api/client"
+import ReasoningMarkdown from "./ReasoningMarkdown"
+import type { ChatAttachment, ChatInteraction, ChatMessage, ResponseVariant, SubagentRun } from "../api/client"
 import { authedFileUrl, localMediaUrl, mediaFileUrl } from "../api/client"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Dialog, DialogContent, DialogTrigger, DialogTitle, DialogClose } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
+import SourcesPanel from "./SourcesPanel"
+import SubagentPanel from "./SubagentPanel"
+
 
 // ---------------------------------------------------------------------------
 // Types
@@ -40,6 +55,7 @@ interface MessageListProps {
   onEdit?: (id: string) => void
   onDelete?: (id: string) => void
   onBookmark?: (id: string) => void
+  scrollToMessageId?: string | null
 }
 
 interface MediaSegment {
@@ -65,23 +81,47 @@ function extractThinking(content: string, explicitThinking?: string) {
 
   if (explicitThinking?.trim()) {
     thinkingParts.push(explicitThinking.trim())
+  } else {
+    // Legacy fallback: no explicit thinking field — extract reasoning from
+    // content instead.  This path exists for old messages persisted before
+    // the gateway started streaming reasoning via send_reasoning().
+    // Modern messages (with response variants) always have a thinking field
+    // that is the complete accumulated reasoning for the entire turn.
+    // Extracting from content would produce inconsistent reasoning across
+    // variant tabs because each variant has different content.
+    const reasoningBlocks = cleaned.match(
+      /💭\s*\*\*Reasoning:\*\*\s*```(?:\w+)?\s*([\s\S]*?)```\s*/gi,
+    )
+    if (reasoningBlocks) {
+      for (const block of reasoningBlocks) {
+        const innerMatch = block.match(/```(?:\w+)?\s*([\s\S]*?)```/)
+        if (innerMatch && innerMatch[1].trim()) thinkingParts.push(innerMatch[1].trim())
+      }
+      cleaned = cleaned.replace(
+        /💭\s*\*\*Reasoning:\*\*\s*```(?:\w+)?\s*[\s\S]*?```\s*/gi,
+        "",
+      )
+    }
+
+    // Also extract inline <think>/<thinking>/<reasoning>/<thought> tags
+    // from content — only when there's no explicit thinking field.
+    for (const tag of ["think", "thinking", "reasoning", "thought", "REASONING_SCRATCHPAD"]) {
+      const pattern = new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`, "gi")
+      cleaned = cleaned.replace(pattern, (_match, inner) => {
+        if (String(inner).trim()) thinkingParts.push(String(inner).trim())
+        return ""
+      })
+    }
   }
 
-  const reasoningPrefix = cleaned.match(
-    /^\s*💭\s*\*\*Reasoning:\*\*\s*```(?:\w+)?\s*([\s\S]*?)```\s*/i,
+  // Strip text-based tool call invocations: **tool_name**\n{...}
+  // These are the opencode-go text tool calling format where the model
+  // outputs tool calls as inline text rather than structured tool_calls.
+  // The pattern is: **tool_name** on one line, followed by JSON args on the next.
+  cleaned = cleaned.replace(
+    /\*\*[\w-]+\*\*\s*\n\{[^\n]*\}/g,
+    "",
   )
-  if (reasoningPrefix) {
-    thinkingParts.push(reasoningPrefix[1].trim())
-    cleaned = cleaned.slice(reasoningPrefix[0].length)
-  }
-
-  for (const tag of ["think", "thinking", "reasoning", "thought", "REASONING_SCRATCHPAD"]) {
-    const pattern = new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`, "gi")
-    cleaned = cleaned.replace(pattern, (_match, inner) => {
-      if (String(inner).trim()) thinkingParts.push(String(inner).trim())
-      return ""
-    })
-  }
 
   // Strip tool-call log lines that leak into the message body (webchat only).
   // These look like: 💻 terminal: "cd ~/..." (×2)
@@ -149,16 +189,27 @@ function stripReasoning(content: string): { cleaned: string; strippedCount: numb
   let c = content
   const strippedLengths: number[] = []
 
-  // Strip 💭 Reasoning: ```...``` prefix
-  const reasoningMatch = c.match(
-    /^\s*💭\s*\*\*Reasoning:\*\*\s*```(?:\w+)?\s*([\s\S]*?)```\s*/i,
+  // Strip 💭 Reasoning: ```...``` anywhere in content (not just prefix)
+  const reasoningMatches = c.match(
+    /💭\s*\*\*Reasoning:\*\*\s*```(?:\w+)?\s*([\s\S]*?)```\s*/gi,
   )
-  if (reasoningMatch) {
-    strippedLengths.push(reasoningMatch[1].trim().length)
-    c = c.slice(reasoningMatch[0].length)
+  if (reasoningMatches) {
+    for (const block of reasoningMatches) {
+      const inner = block.match(/```(?:\w+)?\s*([\s\S]*?)```/)
+      if (inner && inner[1].trim()) strippedLengths.push(inner[1].trim().length)
+    }
+    c = c.replace(
+      /💭\s*\*\*Reasoning:\*\*\s*```(?:\w+)?\s*[\s\S]*?```\s*/gi,
+      "",
+    )
   }
 
-  // Strip <think>, <thinking>, <reasoning>, <thought>, <REASONING_SCRATCHPAD> tags
+  // Strip text-based tool calls: **tool_name**\n{...}
+  c = c.replace(/\*\*[\w-]+\*\*\s*\n\{[^\n]*\}/g, "")
+
+  // Strip 
+
+// Strip <think>, <thinking>, <reasoning>, <thought>, <REASONING_SCRATCHPAD> tags
   for (const tag of ["think", "thinking", "reasoning", "thought", "REASONING_SCRATCHPAD"]) {
     const regex = new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`, "gi")
     c = c.replace(regex, (_match: string, inner: string) => {
@@ -540,6 +591,36 @@ function ToolCallBubble({ interaction }: { interaction: ChatInteraction }) {
 }
 
 // ---------------------------------------------------------------------------
+// ReasoningTextBlock — memoized rendering of a reasoning text chunk.
+//
+// Once a tool_call block is pushed, the preceding text block is immutable.
+// React.memo ensures it is never re-rendered after the first render.
+//
+// During streaming, the lightweight ReasoningMarkdown is used (remarkGfm only,
+// no math/syntax highlighting) because the active chunk re-renders on every
+// SSE delta. When not streaming (frozen chunks or final state), the full
+// MarkdownRenderer is used for complete formatting.
+// ---------------------------------------------------------------------------
+
+const ReasoningTextBlock = React.memo(function ReasoningTextBlock({
+  content,
+  streaming = false,
+}: {
+  content: string
+  streaming?: boolean
+}) {
+  return (
+    <div className="reasoning-markdown">
+      {streaming ? (
+        <ReasoningMarkdown content={content} />
+      ) : (
+        <MarkdownRenderer content={content} />
+      )}
+    </div>
+  )
+})
+
+// ---------------------------------------------------------------------------
 // ThinkingDisclosure — collapsible panel with auto-scroll + tool call bubbles
 // ---------------------------------------------------------------------------
 
@@ -580,6 +661,25 @@ function normalizeLabelText(text: string): string {
   return text.replace(/\s+/g, " ").trim()
 }
 
+/**
+ * Extract the latest Codex action heading from reasoning text.
+ *
+ * Codex emits its short progress updates as standalone bold headings, sometimes
+ * adjacent with no whitespace: **A****B****C**. The repeated capture group
+ * deliberately retains the final complete heading in each adjacent sequence.
+ */
+function extractLatestCodexHeading(text: string): string | null {
+  const headingPattern = /(?:^|\n)\s*(?:\*\*([^*\r\n]+)\*\*)+(?=\s*(?:\n|$))/g
+  let latest = ""
+
+  for (const match of text.matchAll(headingPattern)) {
+    const heading = normalizeLabelText(match[1] || "")
+    if (heading) latest = heading
+  }
+
+  return latest || null
+}
+
 function initialThinkingLabel(candidate: ThinkingLabelCandidate, streaming: boolean): string {
   if (!streaming) return THINKING_DONE_LABEL
   if (!candidate.immediate && candidate.text.length < THINKING_LABEL_MIN_CHARS) {
@@ -602,10 +702,6 @@ function initialThinkingLabel(candidate: ThinkingLabelCandidate, streaming: bool
  * on to the most recent *complete* paragraph until the new one is substantial.
  */
 function extractThinkingLabel(thinking: string, blocks?: any[], streaming = true): ThinkingLabelCandidate {
-  if (!streaming) {
-    return { text: THINKING_DONE_LABEL, immediate: true }
-  }
-
   // Concatenate every text block (in order) so paragraph history survives the
   // tool-call boundaries that split the reasoning into fresh blocks.
   let combined = ""
@@ -618,6 +714,18 @@ function extractThinkingLabel(thinking: string, blocks?: any[], streaming = true
     }
   }
   if (!combined) combined = thinking || ""
+
+  // Codex emits concise action names as standalone **bold** headings. They are
+  // semantically useful even when below the normal prose-preview threshold.
+  const codexHeading = extractLatestCodexHeading(combined)
+  if (codexHeading) {
+    return { text: truncateHead(codexHeading, 75), immediate: true }
+  }
+
+  // Keep the established generic final-state label for other providers.
+  if (!streaming) {
+    return { text: THINKING_DONE_LABEL, immediate: true }
+  }
 
   const paragraphs = combined
     .split(/\n\n+/)
@@ -646,20 +754,496 @@ function extractThinkingLabel(thinking: string, blocks?: any[], streaming = true
   return { text: truncateHead(latest, 75), immediate: false }
 }
 
-const ThinkingDisclosure = React.memo(function ThinkingDisclosure({
+interface ToolActivityDescription {
+  kind: string
+  icon: React.ElementType
+  label: string
+  aggregateLabel: string
+  noun: string
+  target?: string
+}
+
+interface ToolActivity {
+  icon: React.ElementType
+  label: string
+  /** Stable while an aggregate group remains the same, so count updates do not flicker. */
+  key: string
+}
+
+function parseToolArguments(content: string | undefined): Record<string, any> {
+  const raw = (content || "").trim()
+  if (!raw) return {}
+
+  const candidates = [raw]
+  const objectStart = raw.indexOf("{")
+  if (objectStart > 0) candidates.push(raw.slice(objectStart))
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate)
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, any>
+      }
+    } catch {
+      // Older persisted interactions may contain a human-readable preview.
+    }
+  }
+  return {}
+}
+
+function toolNameFromInteraction(interaction: ChatInteraction): string {
+  const title = (interaction.title || "").replace(/^Tool:\s*/i, "").trim()
+  return (title || interaction.kind || "tool").split(".").pop() || "tool"
+}
+
+function stringToolArgument(args: Record<string, any>, ...keys: string[]): string {
+  for (const key of keys) {
+    if (typeof args[key] === "string" && args[key].trim()) return args[key].trim()
+  }
+  return ""
+}
+
+function compactActivityText(value: string, maxLen = 56): string {
+  const text = normalizeLabelText(value)
+  return text.length > maxLen ? truncateHead(text, maxLen) : text
+}
+
+function toolFilename(value: string): string {
+  const withoutQuery = value.split(/[?#]/, 1)[0]
+  const parts = withoutQuery.replace(/\\/g, "/").split("/").filter(Boolean)
+  return parts[parts.length - 1] || "file"
+}
+
+function navigationTarget(value: string): string {
+  try {
+    const url = new URL(value)
+    // Do not expose query strings or fragments, which may contain tokens.
+    return compactActivityText(`${url.host}${url.pathname === "/" ? "" : url.pathname}`)
+  } catch {
+    return compactActivityText(value.replace(/^https?:\/\//i, ""))
+  }
+}
+
+function humanizeToolName(name: string): string {
+  return name
+    .replace(/^mcp_/, "")
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase())
+}
+
+function describeToolCall(interaction: ChatInteraction): ToolActivityDescription {
+  const tool = toolNameFromInteraction(interaction)
+  const lower = tool.toLowerCase()
+  const args = parseToolArguments(interaction.content)
+  const path = stringToolArgument(args, "path", "file_path", "filename")
+
+  if (/^(read_file|get_file|read|cat|open_file)$/.test(lower)) {
+    const filename = path ? toolFilename(path) : "file"
+    return {
+      kind: "read",
+      icon: FileText,
+      label: `Reading ${filename}`,
+      aggregateLabel: "Reading files",
+      noun: "files",
+    }
+  }
+
+  if (/^(delete_file|remove_file|unlink)$/.test(lower)) {
+    const filename = path ? toolFilename(path) : "file"
+    return {
+      kind: "delete",
+      icon: File,
+      label: `Deleting ${filename}`,
+      aggregateLabel: "Deleting files",
+      noun: "files",
+    }
+  }
+
+  if (/^(write_file|create_file)$/.test(lower)) {
+    const filename = path ? toolFilename(path) : "file"
+    return {
+      kind: "write",
+      icon: Pencil,
+      label: `Writing ${filename}`,
+      aggregateLabel: "Writing files",
+      noun: "files",
+    }
+  }
+
+  if (/^(patch|apply_patch|edit_file|update_file)$/.test(lower)) {
+    const filename = path ? toolFilename(path) : "file"
+    return {
+      kind: "update",
+      icon: Pencil,
+      label: `Updating ${filename}`,
+      aggregateLabel: "Updating files",
+      noun: "files",
+    }
+  }
+
+  if (
+    lower === "search_files" ||
+    lower === "find" ||
+    lower === "search"
+  ) {
+    const pattern = stringToolArgument(args, "pattern", "query", "q")
+    const target = pattern ? compactActivityText(pattern) : undefined
+    return {
+      kind: "file-search",
+      icon: Search,
+      label: target ? `Searching files “${target}”` : "Searching files",
+      aggregateLabel: "Searching files",
+      noun: "searches",
+      target,
+    }
+  }
+
+  if (
+    lower.includes("image_search") ||
+    lower === "vision_analyze" ||
+    lower === "browser_vision" ||
+    lower === "browser_get_images"
+  ) {
+    const image = stringToolArgument(args, "path", "image_url", "url")
+    const target = image ? toolFilename(image) : undefined
+    return {
+      kind: "vision",
+      icon: ImageIcon,
+      label: target ? `Analysing ${target}` : "Analysing an image",
+      aggregateLabel: "Analysing images",
+      noun: "images",
+      target,
+    }
+  }
+
+  if (
+    lower.includes("web_search") ||
+    lower.includes("news_search") ||
+    lower.includes("video_search") ||
+    lower.includes("local_search") ||
+    lower.includes("llm_context") ||
+    lower.includes("brave_search")
+  ) {
+    const query = stringToolArgument(args, "query", "q", "search")
+    const target = query ? compactActivityText(query) : undefined
+    return {
+      kind: "web-search",
+      icon: Search,
+      label: target ? `Searching “${target}”` : "Searching the web",
+      aggregateLabel: "Searching the web",
+      noun: "searches",
+      target,
+    }
+  }
+
+  if (lower === "browser_navigate" || lower === "web_extract") {
+    const url = stringToolArgument(args, "url", "href")
+    const target = url ? navigationTarget(url) : undefined
+    return {
+      kind: "navigate",
+      icon: Globe,
+      label: target ? `Navigating to ${target}` : "Browsing the web",
+      aggregateLabel: "Navigating",
+      noun: "pages",
+      target,
+    }
+  }
+
+  if (lower.startsWith("browser_")) {
+    return {
+      kind: "browser",
+      icon: MousePointerClick,
+      label: "Using the browser",
+      aggregateLabel: "Using the browser",
+      noun: "actions",
+    }
+  }
+
+  if (
+    lower === "terminal" ||
+    lower === "execute_code" ||
+    lower === "process" ||
+    lower === "browser_console"
+  ) {
+    return {
+      kind: "terminal",
+      icon: Terminal,
+      label: "Running command",
+      aggregateLabel: "Running commands",
+      noun: "commands",
+    }
+  }
+
+  return {
+    kind: "other",
+    icon: Wrench,
+    label: `Using ${humanizeToolName(tool)}`,
+    aggregateLabel: "Using tools",
+    noun: "tools",
+  }
+}
+
+/**
+ * Tool results do not currently have a separate block in the webchat stream.
+ * A trailing contiguous run of tool_call blocks therefore represents the
+ * pending tool group: a reasoning text block closes the previous group.
+ */
+function getTrailingToolCalls(
+  blocks: any[] | undefined,
+  streaming: boolean,
+): ChatInteraction[] {
+  if (!streaming || !Array.isArray(blocks) || blocks.length === 0) return []
+
+  const pending: ChatInteraction[] = []
+  for (let index = blocks.length - 1; index >= 0; index -= 1) {
+    const block = blocks[index]
+    if (block?.type !== "tool_call" || !block.interaction) break
+    pending.unshift(block.interaction as ChatInteraction)
+  }
+
+  // Keep one entry per call id if an older stream duplicated an interaction.
+  const seen = new Set<string>()
+  return pending.filter((interaction) => {
+    const id = interaction.id || `${interaction.title}:${interaction.content}`
+    if (seen.has(id)) return false
+    seen.add(id)
+    return true
+  })
+}
+
+function deriveToolActivity(blocks: any[] | undefined, streaming: boolean): ToolActivity | null {
+  const activeCalls = getTrailingToolCalls(blocks, streaming)
+  if (activeCalls.length === 0) return null
+
+  const descriptions = activeCalls.map(describeToolCall)
+  if (descriptions.length === 1) {
+    const description = descriptions[0]
+    return {
+      icon: description.icon,
+      label: description.label,
+      key: `single:${description.kind}:${activeCalls[0].id}`,
+    }
+  }
+
+  const kinds = [...new Set(descriptions.map((description) => description.kind))]
+  if (kinds.length === 1) {
+    const first = descriptions[0]
+    const targets = descriptions.map((description) => description.target).filter(Boolean)
+    const sameTarget = targets.length === descriptions.length && targets.every((target) => target === targets[0])
+    const targetSuffix = sameTarget ? ` “${targets[0]}”` : ""
+    return {
+      icon: first.icon,
+      label: `${first.aggregateLabel}${targetSuffix} · ${descriptions.length} ${first.noun}`,
+      key: `group:${first.kind}`,
+    }
+  }
+
+  return {
+    icon: Layers,
+    label: `Using ${descriptions.length} tools`,
+    key: `multiple:${kinds.sort().join(",")}`,
+  }
+}
+
+const ThinkingBody = React.memo(function ThinkingBody({
   thinking,
   streaming,
   interactions,
   blocks,
+  truncated,
+  open,
 }: {
   thinking: string
   streaming: boolean
   interactions?: ChatInteraction[]
   blocks?: any[]
+  truncated?: boolean
+  open: boolean
+}) {
+  const toolCalls = interactions?.filter((interaction) => interaction.kind === "tool_call") || []
+  const [isPending, startTransition] = useTransition()
+
+  // Keep rendered content alive during the close animation (300ms) so the grid
+  // has something to collapse. When closed (and the close-animation timer has
+  // elapsed), content is cleared, removing the Markdown render cost entirely.
+  // During streaming, content only renders when the user has the disclosure
+  // open — the closed streaming state shows just the header label.
+  //
+  // Opening: use startTransition so the heavy Markdown render is deferred to
+  // a lower priority. The CSS grid animation starts immediately (it's just
+  // a CSS transition on grid-template-rows), and the content renders
+  // concurrently without blocking the main thread. A spinner shows while
+  // the transition is pending.
+  const [renderContent, setRenderContent] = useState(open)
+  useEffect(() => {
+    if (open) {
+      startTransition(() => setRenderContent(true))
+      return
+    }
+    // Closing: keep content alive for the 300ms grid animation, then clear.
+    const timer = setTimeout(() => setRenderContent(false), 300)
+    return () => clearTimeout(timer)
+  }, [open])
+
+  const segments = useMemo(() => {
+    if (!renderContent) return []
+    if (streaming) {
+      // During streaming, blocks contains frozen text chunks (immutable after
+      // a tool call boundary) and tool_call entries. The `thinking` prop holds
+      // only the last (active) text block. Frozen chunks are rendered via
+      // ReasoningTextBlock (React.memo) so they are never re-rendered.
+      const result: any[] = []
+      if (blocks && blocks.length > 0) {
+        for (const block of blocks) {
+          result.push(block)
+        }
+      }
+      if (thinking.trim()) {
+        result.push({ type: "text", content: thinking })
+      }
+      return result
+    }
+    if (blocks && blocks.length > 0) return blocks
+    return parseThinkingSegments(thinking, toolCalls)
+  }, [blocks, streaming, thinking, toolCalls, renderContent])
+
+  // --- Scroll management ---
+  // The goal: keep the view pinned to the bottom when the user is at the
+  // bottom, and keep the view exactly where the user scrolled to when they're
+  // not. Two challenges:
+  //   1. useEffect runs after paint, so the scroll position is visibly wrong
+  //      for one frame. Using useLayoutEffect fixes this — it runs before
+  //      paint, so the user never sees the jump.
+  //   2. When new content is added (a tool call bubble animates in, or a new
+  //      text chunk is pushed), the content height grows. The browser doesn't
+  //      auto-scroll, so the view drifts up from the bottom. A ResizeObserver
+  //      watches the content height and re-pins to the bottom if the user was
+  //      at the bottom.
+  //
+  // The `isUserScrolledUpRef` is set to false whenever we programmatically
+  // scroll to the bottom, so the subsequent scroll event (fired by our own
+  // scrollTop assignment) doesn't mark the user as "scrolled up".
+
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const isUserScrolledUpRef = useRef(false)
+  const isProgrammaticScrollRef = useRef(false)
+  const prevContentHeightRef = useRef(0)
+
+  // Determine if the view is at the bottom (within a small tolerance).
+  const isAtBottom = useCallback((el: HTMLDivElement) => {
+    return el.scrollHeight - el.scrollTop - el.clientHeight < 12
+  }, [])
+
+  // Scroll event handler: only update the "user scrolled up" flag for
+  // user-initiated scrolls, not for programmatic ones.
+  const onScroll = useCallback(() => {
+    if (isProgrammaticScrollRef.current) {
+      isProgrammaticScrollRef.current = false
+      return
+    }
+    const el = scrollRef.current
+    if (!el) return
+    isUserScrolledUpRef.current = !isAtBottom(el)
+  }, [isAtBottom])
+
+  // Scroll to the bottom synchronously (before paint) when content changes
+  // while streaming and the user hasn't scrolled up.
+  useLayoutEffect(() => {
+    if (!streaming || !renderContent) return
+    const el = scrollRef.current
+    if (!el || isUserScrolledUpRef.current) return
+    isProgrammaticScrollRef.current = true
+    el.scrollTop = el.scrollHeight
+  }, [thinking, streaming, renderContent, blocks])
+
+  // ResizeObserver: when content height grows (new chunk, tool call bubble),
+  // re-pin to the bottom if the user was at the bottom.
+  useEffect(() => {
+    if (!streaming || !renderContent) return
+    const el = scrollRef.current
+    if (!el) return
+
+    const ro = new ResizeObserver(() => {
+      if (isUserScrolledUpRef.current) return
+      const newHeight = el.scrollHeight
+      if (newHeight > prevContentHeightRef.current) {
+        isProgrammaticScrollRef.current = true
+        el.scrollTop = el.scrollHeight
+      }
+      prevContentHeightRef.current = newHeight
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [streaming, renderContent])
+
+  return (
+    <div
+      ref={scrollRef}
+      onScroll={onScroll}
+      className={cn(
+        "max-h-[33vh] overscroll-contain border-t border-border/50 px-3 py-3 text-xs leading-5 text-muted-foreground",
+        "overflow-y-auto",
+        streaming && "reasoning-live-window",
+        streaming && truncated && "reasoning-live-window-truncated",
+      )}
+    >
+      {isPending && (
+        <div className="flex items-center justify-center py-6 text-muted-foreground">
+          <Loader2 className="size-4 animate-spin" />
+        </div>
+      )}
+      {!isPending && renderContent && (() => {
+        // During streaming, the active (last) text segment is the one that
+        // re-renders on every SSE delta. All other text segments are frozen.
+        // Find the index of the last text segment to determine which one is
+        // active.
+        let lastTextIdx = -1
+        for (let i = segments.length - 1; i >= 0; i--) {
+          if (segments[i].type === "text") {
+            lastTextIdx = i
+            break
+          }
+        }
+        return segments.map((segment, index) => {
+          if (segment.type === "text") {
+            const isActive = streaming && index === lastTextIdx
+            return (
+              <ReasoningTextBlock
+                key={`text-${index}`}
+                content={segment.content}
+                streaming={isActive}
+              />
+            )
+          }
+          return (
+            <div key={`tc-${index}`} className="mx-0">
+              <ToolCallBubble interaction={segment.interaction} />
+            </div>
+          )
+        })
+      })()}
+    </div>
+ )
+})
+
+const ThinkingDisclosure = React.memo(function ThinkingDisclosure({
+  thinking,
+  streaming,
+  interactions,
+  blocks,
+  truncated = false,
+}: {
+  thinking: string
+  streaming: boolean
+  interactions?: ChatInteraction[]
+  blocks?: any[]
+  truncated?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const labelCandidate = useMemo(
-    () => extractThinkingLabel(thinking, blocks, streaming),
+    // During a stream, `thinking` is deliberately bounded. Avoid rebuilding a
+    // label from every historical block on each SSE event.
+    () => extractThinkingLabel(thinking, streaming ? undefined : blocks, streaming),
     [thinking, blocks, streaming],
   )
   const [displayedLabel, setDisplayedLabel] = useState(() =>
@@ -669,10 +1253,12 @@ const ThinkingDisclosure = React.memo(function ThinkingDisclosure({
   const pendingLabelRef = useRef(labelCandidate)
   const labelTimerRef = useRef<number | null>(null)
   const lastLabelUpdateRef = useRef(0)
-
-  // Auto-scroll for the thinking container — same pattern as main chat
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const isNearBottomRef = useRef(true)
+  const toolActivity = useMemo(
+    () => deriveToolActivity(blocks, streaming),
+    [blocks, streaming],
+  )
+  const ActivityIcon = toolActivity?.icon || Sparkles
+  const activityKey = toolActivity?.key || `reasoning:${displayedLabel}`
 
   useEffect(() => {
     displayedLabelRef.current = displayedLabel
@@ -680,9 +1266,7 @@ const ThinkingDisclosure = React.memo(function ThinkingDisclosure({
 
   useEffect(() => {
     return () => {
-      if (labelTimerRef.current !== null) {
-        window.clearTimeout(labelTimerRef.current)
-      }
+      if (labelTimerRef.current !== null) window.clearTimeout(labelTimerRef.current)
     }
   }, [])
 
@@ -734,37 +1318,15 @@ const ThinkingDisclosure = React.memo(function ThinkingDisclosure({
     }
   }, [labelCandidate, streaming])
 
-  // Scroll listener: track if user is near the bottom of the thinking container
-  useEffect(() => {
-    const el = scrollRef.current
-    if (!el) return
-    const handler = () => {
-      isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8
-    }
-    el.addEventListener("scroll", handler, { passive: true })
-    return () => el.removeEventListener("scroll", handler)
-  }, [])
+  const hasContent = Boolean(
+    thinking.trim() ||
+    interactions?.some((interaction) => interaction.kind === "tool_call") ||
+    blocks?.some((block) => block?.type === "text" && block?.content?.trim()),
+  )
 
-  // Auto-scroll when new thinking content or tool-call blocks arrive during streaming.
-  useEffect(() => {
-    if (streaming && open && scrollRef.current && isNearBottomRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight
-    }
-  }, [thinking, blocks, streaming, open])
-
-  // Filter for tool_call interactions
-  const toolCalls = interactions?.filter((i) => i.kind === "tool_call") || []
-
-  // Use streaming blocks if available (chronologically ordered), otherwise parse
-  const segments = useMemo(() => {
-    if (blocks && blocks.length > 0) {
-      return blocks
-    }
-    return parseThinkingSegments(thinking, toolCalls)
-  }, [blocks, thinking, toolCalls])
-
-  // No content at all — hide the component
-  if (!segments.some((s) => s.type === "text" && s.content.trim()) && toolCalls.length === 0) {
+  // No content at all — hide the component. The expensive body is mounted
+  // only once the user opens the disclosure.
+  if (!hasContent) {
     return null
   }
 
@@ -776,55 +1338,58 @@ const ThinkingDisclosure = React.memo(function ThinkingDisclosure({
         className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-muted-foreground transition-colors duration-200 hover:text-foreground"
         aria-expanded={open}
       >
-        <Sparkles className={cn("size-4 shrink-0 transition-colors duration-300", streaming && "text-primary")} />
-        {streaming && (
-          <span className="relative flex size-2 shrink-0">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-75" />
-            <span className="relative inline-flex size-2 rounded-full bg-primary" />
-          </span>
-        )}
-        <span className="relative min-w-0 flex-1 overflow-hidden">
+        <span
+          className="relative min-w-0 flex-1 overflow-hidden"
+          aria-live="polite"
+          aria-atomic="true"
+        >
           <AnimatePresence initial={false} mode="wait">
             <motion.span
-              key={displayedLabel}
-              className={cn("block truncate", streaming && "thinking-gradient")}
+              key={activityKey}
+              className="flex min-w-0 items-center gap-2"
               initial={{ opacity: 0, y: 5, filter: "blur(3px)" }}
               animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
               exit={{ opacity: 0, y: -5, filter: "blur(3px)" }}
               transition={{ duration: 0.22, ease: [0.4, 0, 0.2, 1] }}
-              dangerouslySetInnerHTML={{
-                __html: renderInlineMarkdown(displayedLabel),
-              }}
-            />
+            >
+              <ActivityIcon
+                aria-hidden="true"
+                className={cn(
+                  "size-4 shrink-0 transition-colors duration-300",
+                  streaming && "text-primary",
+                )}
+              />
+              {toolActivity ? (
+                <span className={cn("min-w-0 truncate", streaming && "thinking-gradient")}>
+                  {toolActivity.label}
+                </span>
+              ) : (
+                <span
+                  className={cn("min-w-0 truncate", streaming && "thinking-gradient")}
+                  dangerouslySetInnerHTML={{
+                    __html: renderInlineMarkdown(displayedLabel),
+                  }}
+                />
+              )}
+            </motion.span>
           </AnimatePresence>
         </span>
         <ChevronDown className={cn("size-4 shrink-0 transition-transform duration-250", open ? "rotate-180" : "-rotate-90")} />
       </button>
-      <div className={cn("grid transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]", open ? "grid-rows-[1fr]" : "grid-rows-[0fr]")}>
-          <div className="min-h-0 overflow-hidden">
-            <div
-              ref={scrollRef}
-              className="max-h-[33vh] overflow-y-auto overscroll-contain border-t border-border/50 px-3 py-3 font-mono text-xs leading-5 text-muted-foreground"
-            >
-          {segments.map((seg, i) => {
-            if (seg.type === "text") {
-              return (
-                <pre key={i} className="inline m-0 p-0 bg-transparent border-0 text-inherit whitespace-pre-wrap font-mono text-xs leading-5">
-                  {seg.content}
-                </pre>
-              )
-            }
-            return (
-              <div key={`tc-${i}`} className="mx-0">
-                <ToolCallBubble interaction={seg.interaction} />
-              </div>
-            )
-          })}
+      <div className={cn("grid transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]", open ? "grid-rows-[1fr]" : "grid-rows-[0fr]")} >
+        <div className="min-h-0 overflow-hidden">
+          <ThinkingBody
+            thinking={thinking}
+            streaming={streaming}
+            interactions={interactions}
+            blocks={blocks}
+            truncated={truncated}
+            open={open}
+          />
         </div>
       </div>
     </div>
-  </div>
-)
+  )
 })
 
 // ---------------------------------------------------------------------------
@@ -892,7 +1457,6 @@ function MessageActions({
   isBookmarked?: boolean
 }) {
   const [copied, setCopied] = useState(false)
-  const [copiedMd, setCopiedMd] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
 
@@ -912,12 +1476,6 @@ function MessageActions({
     await navigator.clipboard.writeText(message.content)
     setCopied(true)
     setTimeout(() => setCopied(false), 1500)
-  }
-
-  const handleCopyMarkdown = async () => {
-    await navigator.clipboard.writeText(message.content)
-    setCopiedMd(true)
-    setTimeout(() => setCopiedMd(false), 1500)
   }
 
   return (
@@ -966,9 +1524,6 @@ function MessageActions({
       )}
       <Button variant="ghost" size="icon-xs" onClick={handleCopy} title="Copy message">
         {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-      </Button>
-      <Button variant="ghost" size="icon-xs" onClick={handleCopyMarkdown} title="Copy as markdown">
-        {copiedMd ? <Check className="size-3" /> : <span className="text-[9px] font-mono font-bold">MD</span>}
       </Button>
       {onBookmark && (
         <Button variant="ghost" size="icon-xs" onClick={() => onBookmark(message.id)} title={isBookmarked ? "Remove bookmark" : "Bookmark message"}>
@@ -1238,6 +1793,48 @@ function AttachmentList({ attachments }: { attachments?: ChatAttachment[] }) {
 }
 
 // ---------------------------------------------------------------------------
+// ResponseVariantSelector — cycle through multiple response outputs
+// ---------------------------------------------------------------------------
+
+function ResponseVariantSelector({
+  variants,
+  activeIndex,
+  onChange,
+}: {
+  variants: ResponseVariant[]
+  activeIndex: number
+  onChange: (index: number) => void
+}) {
+  if (variants.length <= 1) return null
+  return (
+    <div className="flex items-center gap-1 text-xs text-muted-foreground mt-1">
+      <button
+        onClick={() => onChange(Math.max(0, activeIndex - 1))}
+        disabled={activeIndex === 0}
+        className="p-0.5 rounded hover:bg-accent/50 disabled:opacity-30 disabled:cursor-default"
+        aria-label="Previous response"
+      >
+        <ChevronLeft className="size-3.5" />
+      </button>
+      <span className="tabular-nums">{activeIndex + 1}/{variants.length}</span>
+      <button
+        onClick={() => onChange(Math.min(variants.length - 1, activeIndex + 1))}
+        disabled={activeIndex === variants.length - 1}
+        className="p-0.5 rounded hover:bg-accent/50 disabled:opacity-30 disabled:cursor-default"
+        aria-label="Next response"
+      >
+        <ChevronRight className="size-3.5" />
+      </button>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// (SubagentToggleButton removed — completed messages now use the inline
+// SubagentPanel directly, mirroring SourcesPanel.)
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
 // MessageRow — renders a single message
 // ---------------------------------------------------------------------------
 
@@ -1250,6 +1847,7 @@ function MessageRow({
   onDelete,
   onBookmark,
   messageIndex,
+  scrollToMessageId,
 }: {
   message: ChatMessage
   sessionId?: string
@@ -1259,22 +1857,61 @@ function MessageRow({
   onDelete?: (id: string) => void
   onBookmark?: (id: string) => void
   messageIndex?: number
+  scrollToMessageId?: string | null
 }) {
   const isUser = message.role === "user"
   const isStreaming = message.streaming === true
+  // When a message transitions from streaming placeholder to committed message,
+  // suppress the enter animation so it appears in place rather than popping in.
+  const justStreamed = (message as any).justStreamed === true
+  const rowRef = useRef<HTMLDivElement>(null)
+
+  // Highlight + scroll into view when this is the target message
+  useEffect(() => {
+    if (scrollToMessageId && message.id === scrollToMessageId && rowRef.current) {
+      rowRef.current.scrollIntoView({ behavior: "smooth", block: "center" })
+      rowRef.current.classList.add("bookmark-highlight")
+      const timer = setTimeout(() => {
+        rowRef.current?.classList.remove("bookmark-highlight")
+      }, 2000)
+      return () => clearTimeout(timer)
+    }
+  }, [scrollToMessageId, message.id])
+  // Response variant state: defaults to last (latest) variant, user can cycle
+  const variants = (message as any).responseVariants as ResponseVariant[] | undefined
+  const [variantIndex, setVariantIndex] = useState(() =>
+    variants ? variants.length - 1 : 0
+  )
+  // When a new message arrives (variants change), snap to the latest
+  useEffect(() => {
+    if (variants && variants.length > 0) {
+      setVariantIndex(variants.length - 1)
+    }
+  }, [variants?.length])
+
+  // Select the active variant's data, falling back to the message itself.
+  // Reasoning/blocks are kept at the message level because variants split
+  // content at tool-call boundaries, but the thinking trace spans the whole
+  // turn and should not be truncated to a single segment.
+  const activeVariant = variants && variants.length > 1 ? variants[variantIndex] : null
+  const displayContent = activeVariant ? activeVariant.content : message.content
+  const displayThinking = message.thinking || ""
+  const displayInteractions = activeVariant ? activeVariant.interactions : message.interactions
+  const displayBlocks = (message as any).blocks
+
   const parsed = useMemo(
-    () => extractThinking(message.content, message.thinking),
-    [message.content, message.thinking],
+    () => extractThinking(displayContent, displayThinking),
+    [displayContent, displayThinking],
   )
 
   // Parse MEDIA: markers out of the message content, excluding reasoning blocks.
   // Reasoning is stripped first so that internal MEDIA references in thinking
   // text don't produce false-positive attachment pills.
   const contentForMedia = useMemo(() => {
-    const raw = message.content || ""
+    const raw = displayContent || ""
     const { cleaned } = stripReasoning(raw)
     return cleaned
-  }, [message.content])
+  }, [displayContent])
   const mediaSegments = useMemo(
     () => parseMediaMarkers(contentForMedia),
     [contentForMedia],
@@ -1288,6 +1925,7 @@ function MessageRow({
   if (isUser) {
     return (
       <motion.article
+      ref={rowRef}
       initial={{ opacity: 0, y: 10, scale: 0.97 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={{ type: "spring", stiffness: 280, damping: 24 }}
@@ -1309,36 +1947,36 @@ function MessageRow({
 
   return (
     <motion.article
-      initial={{ opacity: 0, y: 10 }}
+      ref={rowRef}
+      initial={justStreamed ? false : { opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ type: "spring", stiffness: 260, damping: 22 }}
+      transition={justStreamed ? { duration: 0 } : { type: "spring", stiffness: 260, damping: 22 }}
       className="group px-4 py-4"
     >
       <div className="mx-auto max-w-3xl">
-        <div className="mb-2 flex items-center gap-2">
-          <Badge variant="secondary" className="border border-border/60 bg-card/50 text-foreground backdrop-blur">
-            Hermes
-          </Badge>
-          <span className="text-xs text-muted-foreground">{formatTime(message.timestamp)}</span>
-          {isStreaming && <span className="text-xs text-primary/70">streaming</span>}
-          {!isStreaming && message.model && (
+        {!isStreaming && message.model && (
+          <div className="mb-2">
             <Badge variant="outline" className="text-[10px] font-mono text-muted-foreground/60 border-border/30 px-1.5 py-0">
               {message.model}
             </Badge>
-          )}
-        </div>
+          </div>
+        )}
         <div className="min-w-0">
+          {/* The reasoning disclosure belongs to the complete assistant turn,
+              not an individual response variant. Its inputs are message-scoped,
+              so changing < 1/N > can only change the response text below it. */}
           <ThinkingDisclosure
             thinking={parsed.thinking}
             streaming={isStreaming}
             interactions={message.interactions}
-            blocks={(message as any).blocks}
+            blocks={displayBlocks}
+            truncated={message.reasoningTruncated}
           />
           <AttachmentList attachments={message.attachments} />
           {mediaSegments.length > 0 && mediaSegments.some((s) => s.type === "text" || s.type === "media") ? (
             <InlineMediaRenderer segments={mediaSegments} onArtifactSidebar={onArtifactSidebar} />
           ) : null}
-          {message.interactions
+          {displayInteractions
             ?.filter((i) => i.kind !== "tool_call")
             .map((interaction) => (
               <InteractionPanel
@@ -1348,7 +1986,33 @@ function MessageRow({
                 onArtifactSidebar={onArtifactSidebar}
               />
             ))}
+          {variants && variants.length > 1 && (
+            <ResponseVariantSelector
+              variants={variants}
+              activeIndex={variantIndex}
+              onChange={setVariantIndex}
+            />
+          )}
+          {/* ── Inline sources panel (per-message) ── */}
+          {!isStreaming && (message as any).sources?.length > 0 && (
+            <div className="mt-3">
+              <SourcesPanel sources={(message as any).sources} />
+            </div>
+          )}
+          {/* ── Subagent activity panel ── */}
+          {(() => {
+            const subagents = (message as any).subagents as SubagentRun[] | undefined
+            if (!subagents || subagents.length === 0) return null
+            // Inline collapsible panel for both streaming and completed messages,
+            // mirroring how SourcesPanel renders inline under the message.
+            return (
+              <div className="mt-3">
+                <SubagentPanel subagents={subagents} streaming={isStreaming} />
+              </div>
+            )
+          })()}
           <div className="mt-2 flex items-center gap-2">
+            <span className="text-xs text-muted-foreground/60">{formatTime(message.timestamp)}</span>
             <MessageActions message={{ ...message, content: textOnlyContent }} onEdit={onEdit} onDelete={onDelete} onBookmark={onBookmark} isBookmarked={message.bookmarked} />
           </div>
         </div>
@@ -1361,7 +2025,7 @@ function MessageRow({
 // MessageList — the main exported component
 // ---------------------------------------------------------------------------
 
-export default React.memo(function MessageList({ messages, sessionId, onAction, onArtifactSidebar, onEdit, onDelete, onBookmark }: MessageListProps) {
+export default React.memo(function MessageList({ messages, sessionId, onAction, onArtifactSidebar, onEdit, onDelete, onBookmark, scrollToMessageId }: MessageListProps) {
   if (messages.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-24 text-center">
@@ -1387,6 +2051,7 @@ export default React.memo(function MessageList({ messages, sessionId, onAction, 
             onDelete={onDelete}
             onBookmark={onBookmark}
             messageIndex={idx}
+            scrollToMessageId={scrollToMessageId}
           />
         ))}
       </AnimatePresence>

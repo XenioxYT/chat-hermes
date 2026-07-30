@@ -11,11 +11,12 @@ import {
   Activity,
   SlashIcon,
   Pencil,
+  AlertCircle,
+  Info,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import MessageList from "./MessageList"
 import MessageInput from "./MessageInput"
-import SourcesPanel from "./SourcesPanel"
 import SlashCommandMenu from "./SlashCommandMenu"
 import UsagePanel from "./UsagePanel"
 import { useAutoScroll } from "../hooks/useAutoScroll"
@@ -23,7 +24,10 @@ import type {
   ChatInteraction,
   ChatMessage,
   ConversationMessage,
+  ResponseVariant,
   StreamEvent,
+  SubagentRun,
+  SubagentTimelineEntry,
 } from "../api/client"
 import {
   sendChatMessage,
@@ -157,6 +161,7 @@ export default function ChatConversation() {
   const [input, setInput] = useState("")
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [toast, setToast] = useState<{ text: string; variant: string } | null>(null)
   const [darkMode, setDarkMode] = useState(
     () => localStorage.getItem("webchat_theme") === "dark",
   )
@@ -196,12 +201,19 @@ export default function ChatConversation() {
   const streamingMessageIdRef = useRef("")
   const streamingBlocksRef = useRef<any[]>([])
   const streamingModelRef = useRef("")
+  // ── Subagent streaming state ──
+  const streamingSubagentsRef = useRef<Map<string, SubagentRun>>(new Map())
+  const [streamingSubagents, setStreamingSubagents] = useState<SubagentRun[]>([])
   const [streamingDisplay, setStreamingDisplay] = useState("")
   const [streamingThinking, setStreamingThinking] = useState("")
   const [streamingInteractions, setStreamingInteractions] = useState<
     ChatInteraction[]
   >([])
   const [streamingBlocks, setStreamingBlocks] = useState<any[]>([])
+  // Streaming variants: track content at each response-boundary.
+  // When a new response event arrives with a different message_id, the
+  // current content is saved as a variant and the display starts fresh.
+  const streamingVariantsRef = useRef<ResponseVariant[]>([])
   const streamingToolCallsRef = useRef<ChatInteraction[]>([])
   const [streamingToolCalls, setStreamingToolCalls] = useState<
     ChatInteraction[]
@@ -232,14 +244,24 @@ export default function ChatConversation() {
     streamingInteractionsRef.current = []
     streamingToolCallsRef.current = []
     streamingBlocksRef.current = []
+    streamingVariantsRef.current = []
     streamingMessageIdRef.current = ""
     streamingModelRef.current = ""
+    streamingSubagentsRef.current = new Map()
+    setStreamingSubagents([])
     setStreamingDisplay("")
     setStreamingThinking("")
     setStreamingInteractions([])
     setStreamingToolCalls([])
     setStreamingBlocks([])
   }, [])
+
+  // ── Toast auto-dismiss ──────────────────────────────────────────────
+  useEffect(() => {
+    if (!toast) return
+    const timer = setTimeout(() => setToast(null), 4000)
+    return () => clearTimeout(timer)
+  }, [toast])
 
   // On mount: load model info, then try to restore or create main conversation
   useEffect(() => {
@@ -472,6 +494,36 @@ export default function ChatConversation() {
     }
   }
 
+  // ── Helpers ─────────────────────────────────────────────────────────────
+
+  /** Split concatenated content at tool-call boundaries into response variants. */
+  const buildVariants = useCallback((
+    fullContent: string,
+    thinking: string,
+    interactions: ChatInteraction[],
+    blocks: any[],
+    boundaries: number[],
+  ): ResponseVariant[] => {
+    const variants: ResponseVariant[] = []
+    let prev = 0
+    for (const b of boundaries) {
+      variants.push({
+        content: fullContent.slice(prev, b),
+        thinking: "",
+        interactions: [],
+        blocks: [],
+      })
+      prev = b
+    }
+    variants.push({
+      content: fullContent.slice(prev),
+      thinking,
+      interactions: interactions.filter((i: ChatInteraction) => i.kind === "tool_call"),
+      blocks,
+    })
+    return variants
+  }, [])
+
   const handleStreamEvent = useCallback(
     (event: StreamEvent) => {
       const content = event.content || ""
@@ -482,18 +534,62 @@ export default function ChatConversation() {
 
       switch (event.type) {
         case "response":
-          streamingContentRef.current += content
+          {
+            // Detect new response segment: when message_id changes, the agent
+            // started a new text output.  Save current content as a variant
+            // and start fresh rather than appending.
+            const isNewSegment =
+              streamingMessageIdRef.current &&
+              event.message_id &&
+              streamingMessageIdRef.current !== event.message_id
+            if (isNewSegment) {
+              const prevContent = streamingContentRef.current
+              if (prevContent.trim()) {
+                streamingVariantsRef.current.push({
+                  content: prevContent,
+                  thinking: streamingThinkingRef.current,
+                  interactions: [...streamingToolCallsRef.current],
+                  blocks: [...streamingBlocksRef.current],
+                })
+              }
+              streamingContentRef.current = content
+              // NOTE: Do NOT reset streamingBlocksRef or streamingToolCallsRef
+              // here. Reasoning (thinking text + tool-call bubbles) spans the
+              // entire turn and must not be truncated to the last segment.
+              // Only the content buffer is reset for variant splitting.
+            } else {
+              streamingContentRef.current += content
+            }
+            // NOTE: streamingMessageIdRef.current is NOT updated here — same
+            // fix as ChatPage.tsx. See ChatPage.tsx line 731 for full rationale.
+            // streamingMessageIdRef.current = event.message_id || streamingMessageIdRef.current
+            console.log(
+              `[SSE RESP] ${isNewSegment ? "NEW" : "APPEND"} prev=${streamingContentRef.current.length - content.length} added=${content.length} new=${streamingContentRef.current.length} msg_id=${(event.message_id || "-").slice(-12)}`,
+            )
+          }
           setStreamingDisplay(streamingContentRef.current)
           onContent()
           break
         case "replace":
-          streamingContentRef.current = content
+          {
+            const prevLen = streamingContentRef.current.length
+            streamingContentRef.current = content
+            console.log(
+              `[SSE REPL] SET    prev=${prevLen} new=${content.length} final=${event.final} msg_id=${(event.message_id || "-").slice(-12)}`,
+            )
+          }
           setStreamingDisplay(streamingContentRef.current)
           onContent()
           break
         case "thinking":
         case "reasoning":
-          streamingThinkingRef.current += content
+          {
+            const wasEmpty = !streamingThinkingRef.current
+            streamingThinkingRef.current += content
+            if (wasEmpty && content.trim()) {
+              console.log(`[SSE THNK] FIRST chunk len=${content.length} total=${streamingThinkingRef.current.length}`)
+            }
+          }
           setStreamingThinking(streamingThinkingRef.current)
           {
             const blocks = streamingBlocksRef.current
@@ -533,8 +629,12 @@ export default function ChatConversation() {
           }
           break
         case "status":
-          if (event.status === "processing" && !streamingThinkingRef.current) {
-            setStreamingThinking(content || "Hermes is processing...")
+          // Legacy status event — no longer injected into thinking.
+          // Processing/thinking indicators are now handled via system_toast.
+          break
+        case "system_toast":
+          if (content) {
+            setToast({ text: content, variant: event.variant || "info" })
           }
           break
         case "typing":
@@ -554,6 +654,79 @@ export default function ChatConversation() {
         case "error":
           if (content) setError(content)
           break
+        case "subagent": {
+          const saId = event.subagent_id || "unknown"
+          const saEvent = event.subagent_event || "progress"
+          const now = Date.now() / 1000
+          const map = streamingSubagentsRef.current
+          let run = map.get(saId)
+          if (!run) {
+            run = {
+              id: `${event.parent_message_id || ""}:${saId}`,
+              parent_message_id: event.parent_message_id || "",
+              parent_session_id: event.session_id || "",
+              subagent_id: saId,
+              task_index: event.task_index ?? 0,
+              task_count: event.task_count ?? 1,
+              goal: event.goal || "",
+              model: event.model || "",
+              child_session_id: event.child_session_id || "",
+              status: "running",
+              started_at: now,
+              completed_at: null,
+              duration_seconds: null,
+              token_usage: {},
+              summary: "",
+              output: "",
+              thinking: "",
+              timeline: [],
+            }
+            map.set(saId, run)
+          }
+          // Update identity fields if provided
+          if (event.goal) run.goal = event.goal
+          if (event.model) run.model = event.model
+          if (event.child_session_id) run.child_session_id = event.child_session_id
+          if (event.task_index != null) run.task_index = event.task_index
+          if (event.task_count != null) run.task_count = event.task_count
+
+          const text = event.content || event.preview || ""
+          if (saEvent === "start") {
+            run.status = "running"
+          } else if (saEvent === "thinking") {
+            run.thinking += text
+            run.timeline = [...run.timeline, { kind: "thinking", text: text.slice(0, 1200), at: now }]
+          } else if (saEvent === "tool") {
+            const entry: SubagentTimelineEntry = {
+              kind: "tool",
+              text: text.slice(0, 1200),
+              at: now,
+            }
+            if (event.tool_name) entry.tool = event.tool_name.slice(0, 200)
+            if (event.args) entry.args = JSON.stringify(event.args).slice(0, 1000)
+            run.timeline = [...run.timeline, entry]
+          } else if (saEvent === "progress") {
+            run.timeline = [...run.timeline, { kind: "progress", text: text.slice(0, 1200), at: now }]
+          } else if (saEvent === "text") {
+            run.output += text
+          } else if (saEvent === "complete") {
+            run.status = event.status || "completed"
+            run.completed_at = now
+            run.duration_seconds = event.duration_seconds ?? null
+            run.summary = event.summary || text
+            run.token_usage = {
+              input_tokens: event.input_tokens ?? 0,
+              output_tokens: event.output_tokens ?? 0,
+              reasoning_tokens: event.reasoning_tokens ?? 0,
+              api_calls: event.api_calls ?? 0,
+              cost_usd: event.cost_usd ?? 0,
+            }
+            run.timeline = [...run.timeline, { kind: "complete", text: run.summary.slice(0, 1200), at: now }]
+          }
+          if (run.timeline.length > 100) run.timeline = run.timeline.slice(-100)
+          setStreamingSubagents([...map.values()].sort((a, b) => a.task_index - b.task_index))
+          break
+        }
         case "done":
           if (event.model) streamingModelRef.current = event.model
           clearBanner()
@@ -665,14 +838,45 @@ export default function ChatConversation() {
         const finalInteractions = streamingInteractionsRef.current
         const finalBlocks = streamingBlocksRef.current
 
-        if (finalContent || finalThinking || finalInteractions.length > 0) {
+        console.log(
+          `[SSE FINAL] content_len=${finalContent.length} thinking_len=${finalThinking.length} interactions=${finalInteractions.length} saved_variants=${streamingVariantsRef.current.length} preview=«${finalContent.slice(0, 120).replace(/\n/g, "\\n")}»`,
+        )
+
+        if (finalContent || finalThinking || finalInteractions.length > 0 || streamingSubagentsRef.current.size > 0) {
           const ttftTiming = getLastTtftTiming()
+          // Build response variants from saved segments + current content as last.
+          // Use the last saved variant's thinking as fallback for the final variant
+          // in case streamingThinkingRef was cleared between save and finalization.
+          const savedVariants = streamingVariantsRef.current
+          let responseVariants: ResponseVariant[] | undefined
+          if (savedVariants.length > 0) {
+            const lastSavedThinking = savedVariants[savedVariants.length - 1].thinking
+            const effectiveThinking = finalThinking || lastSavedThinking
+            responseVariants = [
+              ...savedVariants,
+              {
+                content: finalContent,
+                thinking: effectiveThinking,
+                interactions: [...streamingToolCallsRef.current],
+                blocks: [...finalBlocks],
+              },
+            ]
+          }
+          if (responseVariants) {
+            console.log(
+              `[SSE VARS] ${responseVariants.length} variants: sizes=${responseVariants.map(v => v.content.length).join(",")}`,
+            )
+          }
           const assistantMessage: ConversationMessage = {
             role: "assistant",
             content: finalContent,
             thinking: finalThinking,
             interactions: finalInteractions,
             blocks: finalBlocks,
+            responseVariants,
+            subagents: streamingSubagentsRef.current.size > 0
+              ? [...streamingSubagentsRef.current.values()].sort((a, b) => a.task_index - b.task_index)
+              : undefined,
             id: streamingMessageIdRef.current || generateMessageId(),
             timestamp: new Date().toISOString(),
             model: streamingModelRef.current || undefined,
@@ -829,6 +1033,7 @@ export default function ChatConversation() {
       streaming: true,
       interactions: streamingInteractions,
       blocks: streamingBlocks,
+      subagents: streamingSubagents.length > 0 ? streamingSubagents : undefined,
       id: streamingMessageIdRef.current || "streaming",
       timestamp: new Date().toISOString(),
     })
@@ -966,15 +1171,6 @@ export default function ChatConversation() {
               </>
             )}
 
-            {/* ── Sources (extracted from latest assistant message) ──── */}
-            {!isStreaming && messages.length > 0 && (() => {
-              const lastAssistant = [...messages].reverse().find(m => m.role === "assistant")
-              if (lastAssistant?.sources && lastAssistant.sources.length > 0) {
-                return <SourcesPanel sources={lastAssistant.sources} />
-              }
-              return null
-            })()}
-
             {/* ── Inline editing UI ──────────────────────────────────── */}
             {editingMessageId && (
               <div className="mx-auto max-w-3xl px-4 py-3">
@@ -1040,6 +1236,35 @@ export default function ChatConversation() {
 
         {/* ── Input ──────────────────────────────────────────────────── */}
         <div ref={inputContainerRef} className="message-input-container pointer-events-none absolute bottom-0 left-0 right-0 z-10">
+          {/* ── System toast (transient status notifications) ── */}
+          <AnimatePresence>
+            {toast && (
+              <motion.div
+                initial={{ opacity: 0, y: 12, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 8, scale: 0.96 }}
+                transition={{ duration: 0.2 }}
+                className="pointer-events-auto px-4 pb-2"
+              >
+                <div className={cn(
+                  "mx-auto max-w-3xl glass-heavy rounded-lg px-3.5 py-2.5 shadow-lg border backdrop-blur-xl flex items-center gap-2.5",
+                  toast.variant === "error" ? "border-destructive/30" :
+                  toast.variant === "warning" ? "border-amber-500/30" :
+                  "border-primary/30"
+                )}>
+                  {toast.variant === "error" ? (
+                    <AlertCircle className="size-4 shrink-0 text-destructive" />
+                  ) : toast.variant === "warning" ? (
+                    <AlertCircle className="size-4 shrink-0 text-amber-500" />
+                  ) : (
+                    <Info className="size-4 shrink-0 text-primary" />
+                  )}
+                  <p className="text-sm text-foreground/90">{toast.text}</p>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
           {error && (
             <div className="pointer-events-auto px-4 pb-2">
               <div className="mx-auto max-w-3xl">

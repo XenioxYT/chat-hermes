@@ -17,6 +17,77 @@
     <title>Hermes Chat</title>
   </head>
   <body class="min-h-dvh bg-background text-foreground antialiased">
+    <svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+      <defs>
+        <!--
+          The final backdrop stage. The ±6px base split applies everywhere.
+          A neutral-light gate then adds a ±12px extension only where all
+          three source channels are bright. That makes white and pale grey
+          refract further without increasing CA on saturated colours.
+          Foreground panel content is painted after this filter, untouched.
+        -->
+        <filter id="ca-backdrop" primitiveUnits="userSpaceOnUse" x="-30%" y="-20%" width="160%" height="140%" color-interpolation-filters="sRGB">
+          <!-- Base ±6px RGB reconstruction for all sampled backdrop content. -->
+          <feColorMatrix in="SourceGraphic" type="matrix" values="
+            1 0 0 0 0
+            0 0 0 0 0
+            0 0 0 0 0
+            0 0 0 1 0" result="red"/>
+          <feOffset in="red" dx="6" dy="0" result="red-shift"/>
+          <feColorMatrix in="SourceGraphic" type="matrix" values="
+            0 0 0 0 0
+            0 0 0 0 0
+            0 0 1 0 0
+            0 0 0 1 0" result="blue"/>
+          <feOffset in="blue" dx="-6" dy="0" result="blue-shift"/>
+          <feColorMatrix in="SourceGraphic" type="matrix" values="
+            0 0 0 0 0
+            0 1 0 0 0
+            0 0 0 0 0
+            0 0 0 1 0" result="green"/>
+          <feComposite in="red-shift" in2="green" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="red-green"/>
+          <feComposite in="red-green" in2="blue-shift" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="base-ca"/>
+
+          <!-- Multiplying R × G × B makes a high value only for light, neutral pixels. -->
+          <feColorMatrix in="SourceGraphic" type="matrix" values="
+            1 0 0 0 0
+            1 0 0 0 0
+            1 0 0 0 0
+            0 0 0 1 0" result="red-value"/>
+          <feColorMatrix in="SourceGraphic" type="matrix" values="
+            0 1 0 0 0
+            0 1 0 0 0
+            0 1 0 0 0
+            0 0 0 1 0" result="green-value"/>
+          <feColorMatrix in="SourceGraphic" type="matrix" values="
+            0 0 1 0 0
+            0 0 1 0 0
+            0 0 1 0 0
+            0 0 0 1 0" result="blue-value"/>
+          <feBlend in="red-value" in2="green-value" mode="multiply" result="red-green-product"/>
+          <feBlend in="red-green-product" in2="blue-value" mode="multiply" result="neutral-light-product"/>
+          <feColorMatrix in="neutral-light-product" type="matrix" values="
+            0 0 0 0 0
+            0 0 0 0 0
+            0 0 0 0 0
+            1 0 0 0 0" result="neutral-light-alpha"/>
+          <!-- Fade in from roughly #ccc, reaching full intensity at white. -->
+          <feComponentTransfer in="neutral-light-alpha" result="white-mask">
+            <feFuncA type="linear" slope="3" intercept="-1.5"/>
+          </feComponentTransfer>
+
+          <!-- Add only the light-neutral parts at twice the normal displacement. -->
+          <feOffset in="red" dx="12" dy="0" result="red-wide"/>
+          <feOffset in="white-mask" dx="12" dy="0" result="red-wide-mask"/>
+          <feComposite in="red-wide" in2="red-wide-mask" operator="in" result="red-white-wide"/>
+          <feOffset in="blue" dx="-12" dy="0" result="blue-wide"/>
+          <feOffset in="white-mask" dx="-12" dy="0" result="blue-wide-mask"/>
+          <feComposite in="blue-wide" in2="blue-wide-mask" operator="in" result="blue-white-wide"/>
+          <feBlend in="base-ca" in2="red-white-wide" mode="screen" result="white-ca-red"/>
+          <feBlend in="white-ca-red" in2="blue-white-wide" mode="screen"/>
+        </filter>
+      </defs>
+    </svg>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
     <script>

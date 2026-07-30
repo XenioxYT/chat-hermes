@@ -159,10 +159,18 @@
 /* Glass + glow design system                                         */
 /* ------------------------------------------------------------------ */
 
+/* Blur strength defaults (overridable via JS — see applyBlurStrength) */
+:root, .dark {
+  --blur-glass: 32px;
+  --blur-glass-heavy: 48px;
+  --blur-backdrop: 16px;
+  --blur-glass-input: 18px;
+}
+
 .glass {
   background: color-mix(in oklch, var(--card) 40%, transparent);
-  backdrop-filter: blur(32px) saturate(180%);
-  -webkit-backdrop-filter: blur(32px) saturate(180%);
+  backdrop-filter: blur(var(--blur-glass, 32px)) saturate(180%);
+  -webkit-backdrop-filter: blur(var(--blur-glass, 32px)) saturate(180%);
   border: 1px solid color-mix(in oklch, var(--border) 30%, transparent);
   /* Force GPU compositing so backdrop-filter renders correctly on Chrome/macOS */
   transform: translateZ(0);
@@ -171,11 +179,43 @@
 
 .glass-heavy {
   background: color-mix(in oklch, var(--card) 55%, transparent);
-  backdrop-filter: blur(48px) saturate(200%);
-  -webkit-backdrop-filter: blur(48px) saturate(200%);
+  backdrop-filter: blur(var(--blur-glass-heavy, 48px)) saturate(200%);
+  -webkit-backdrop-filter: blur(var(--blur-glass-heavy, 48px)) saturate(200%);
   border: 1px solid color-mix(in oklch, var(--border) 25%, transparent);
   transform: translateZ(0);
   will-change: backdrop-filter;
+}
+
+/*
+  Run CA as the final backdrop stage, after blur and saturation.
+  Using a simpler SVG filter to avoid Chrome render issues with complex
+  filter chains. The CA only affects backdrop-sampled pixels — foreground
+  content stays crisp.
+*/
+@supports (backdrop-filter: blur(1px) url("#ca-backdrop")) {
+  .glass {
+    backdrop-filter: blur(var(--blur-glass, 32px)) saturate(180%) url("#ca-backdrop");
+    -webkit-backdrop-filter: blur(var(--blur-glass, 32px)) saturate(180%) url("#ca-backdrop");
+  }
+
+  .glass-heavy {
+    backdrop-filter: blur(var(--blur-glass-heavy, 48px)) saturate(200%) url("#ca-backdrop");
+    -webkit-backdrop-filter: blur(var(--blur-glass-heavy, 48px)) saturate(200%) url("#ca-backdrop");
+  }
+}
+
+/* For compact popovers and sticky sub-surfaces that do not use .glass. */
+.refractive-backdrop {
+  backdrop-filter: blur(var(--blur-backdrop, 16px)) saturate(180%);
+  -webkit-backdrop-filter: blur(var(--blur-backdrop, 16px)) saturate(180%);
+  will-change: backdrop-filter;
+}
+
+@supports (backdrop-filter: blur(1px) url("#ca-backdrop")) {
+  .refractive-backdrop {
+    backdrop-filter: blur(var(--blur-backdrop, 16px)) saturate(180%) url("#ca-backdrop");
+    -webkit-backdrop-filter: blur(var(--blur-backdrop, 16px)) saturate(180%) url("#ca-backdrop");
+  }
 }
 
 /* Stronger glass panel edges — foreground tint improves contrast on dark UI */
@@ -198,8 +238,214 @@
   animation: glow-pulse 2.5s ease-in-out infinite;
 }
 
-/* Unused — gradient is now handled inline inside MessageInput */
-.input-float-wrapper {}
+/* ------------------------------------------------------------------ */
+/* Reasoning dropdown markdown styling                                 */
+/* ------------------------------------------------------------------ */
+
+.reasoning-markdown {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  line-height: 1.5;
+  color: color-mix(in oklch, var(--foreground) 50%, transparent);
+}
+
+.reasoning-markdown .prose {
+  --tw-prose-body: color-mix(in oklch, var(--foreground) 50%, transparent);
+  --tw-prose-headings: var(--foreground);
+  --tw-prose-links: var(--foreground);
+  --tw-prose-bold: var(--foreground);
+  --tw-prose-code: var(--foreground);
+  --tw-prose-pre-code: var(--foreground);
+  font-family: inherit;
+}
+
+.reasoning-markdown p {
+  margin: 0.25rem 0;
+}
+
+.reasoning-markdown h1,
+.reasoning-markdown h2,
+.reasoning-markdown h3,
+.reasoning-markdown h4 {
+  font-size: 12px;
+  font-weight: 600;
+  margin: 0.5rem 0 0.25rem;
+  color: var(--foreground);
+}
+
+.reasoning-markdown ul,
+.reasoning-markdown ol {
+  margin: 0.25rem 0;
+  padding-left: 1.25rem;
+}
+
+.reasoning-markdown li {
+  margin: 0.1rem 0;
+}
+
+.reasoning-markdown code {
+  font-size: 10px;
+  background: color-mix(in oklch, var(--muted-foreground) 12%, transparent);
+  padding: 0.1rem 0.25rem;
+  border-radius: 3px;
+}
+
+.reasoning-markdown pre {
+  font-size: 10px;
+  margin: 0.5rem 0;
+}
+
+.reasoning-markdown pre code {
+  background: transparent;
+  padding: 0;
+}
+
+.reasoning-markdown blockquote {
+  border-left-color: var(--border);
+  opacity: 0.8;
+}
+
+/* ------------------------------------------------------------------ */
+/* Bookmark highlight — brief flash when jumping to a bookmarked msg   */
+/* ------------------------------------------------------------------ */
+
+@keyframes bookmark-flash {
+  0% {
+    background: color-mix(in oklch, var(--primary) 20%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in oklch, var(--primary) 40%, transparent);
+  }
+  100% {
+    background: transparent;
+    box-shadow: none;
+  }
+}
+
+.bookmark-highlight {
+  animation: bookmark-flash 2s ease-out;
+  border-radius: 12px;
+}
+
+/* Lighter glass variant for panels sitting on top of the snake glow —
+   .glass's 40% --card mix is too opaque in dark mode and blocks the
+   ring behind it; this is the exact transparency/blur from the demo.
+   isolation + overflow: hidden let the ring sit inside this panel,
+   clipped exactly to its shape, instead of bleeding past the edge. */
+.glass-input {
+  position: relative;
+  isolation: isolate;
+  background: rgba(255, 255, 255, 0.04);
+  backdrop-filter: blur(var(--blur-glass-input, 18px)) saturate(150%);
+  -webkit-backdrop-filter: blur(var(--blur-glass-input, 18px)) saturate(150%);
+  border: 1px solid color-mix(in oklch, var(--foreground) 18%, var(--border) 82%);
+  transform: translateZ(0);
+  will-change: backdrop-filter;
+}
+
+@supports (backdrop-filter: blur(1px) url("#ca-backdrop")) {
+  .glass-input {
+    backdrop-filter: blur(var(--blur-glass-input, 18px)) saturate(150%) url("#ca-backdrop");
+    -webkit-backdrop-filter: blur(var(--blur-glass-input, 18px)) saturate(150%) url("#ca-backdrop");
+  }
+}
+
+/* ---- Snake glow on message input ---- */
+@property --snake-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+.snake-glow-wrap {
+  position: relative;
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+/* The blurred conic gradient — controls opacity and animation.
+   padding creates the ring; mask clips the center so only the 7px ring
+   shows (no more .snake-glow-mask blocking the backdrop blur). */
+.snake-glow-wrap::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  padding: 7px;
+  border-radius: 16px;
+  background: conic-gradient(
+    from var(--snake-angle),
+    transparent 0deg,
+    oklch(from var(--primary) l c calc(h - 60)) 25deg,
+    var(--primary) 45deg,
+    var(--primary) 85deg,
+    oklch(from var(--primary) l c calc(h + 60)) 105deg,
+    transparent 130deg,
+    transparent 360deg
+  );
+  filter: blur(10px);
+  /* Mask clips the center content — only the padding ring is visible */
+  -webkit-mask-image:
+    linear-gradient(black, black),
+    linear-gradient(black, black);
+  -webkit-mask-clip:
+    padding-box,
+    content-box;
+  -webkit-mask-composite: xor;
+  mask-image:
+    linear-gradient(black, black),
+    linear-gradient(black, black);
+  mask-clip:
+    padding-box,
+    content-box;
+  mask-composite: exclude;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.4s ease;
+  z-index: 0;
+}
+
+/* Gradient visible AND animating when wrap is loading */
+.snake-glow-wrap.active::before {
+  opacity: 1;
+  animation: snake-rotate 6s linear infinite;
+}
+
+@keyframes snake-rotate {
+  to { --snake-angle: 360deg; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .snake-glow-wrap.active::before { animation: none; }
+}
+
+/* ------------------------------------------------------------------ */
+/* Live reasoning viewport                                             */
+/* ------------------------------------------------------------------ */
+
+.reasoning-live-window {
+  position: relative;
+  scrollbar-width: thin;
+}
+.reasoning-live-window::-webkit-scrollbar {
+  width: 4px;
+}
+.reasoning-live-window::-webkit-scrollbar-thumb {
+  background: color-mix(in oklch, var(--muted-foreground) 30%, transparent);
+  border-radius: 2px;
+}
+.reasoning-live-window-truncated::before {
+  content: "";
+  position: sticky;
+  top: -0.75rem;
+  display: block;
+  height: 2.25rem;
+  margin: -0.75rem -0.75rem -1.5rem;
+  pointer-events: none;
+  z-index: 1;
+  background: linear-gradient(to bottom, color-mix(in oklch, var(--card) 92%, transparent), transparent);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+  mask-image: linear-gradient(to bottom, black, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, black, transparent);
+}
 
 /* ------------------------------------------------------------------ */
 /* Sidebar utility classes — opacity modifiers on oklch CSS vars don't */
@@ -207,20 +453,38 @@
 /* ------------------------------------------------------------------ */
 
 .sidebar-bg {
-  background: color-mix(in oklch, var(--sidebar) 95%, transparent);
+  /* Desktop uses an ordinary opaque-enough surface. The blur is reserved for
+     the mobile drawer, where chat content visibly sits behind the panel. */
+  background: color-mix(in oklch, var(--sidebar) 92%, transparent);
+}
+
+@media (max-width: 767px) {
+  .sidebar-bg {
+    background: color-mix(in oklch, var(--sidebar) 74%, transparent);
+    backdrop-filter: blur(16px) saturate(150%);
+    -webkit-backdrop-filter: blur(16px) saturate(150%);
+    will-change: backdrop-filter;
+  }
+
+  @supports (backdrop-filter: blur(1px) url("#ca-backdrop")) {
+    .sidebar-bg {
+      backdrop-filter: blur(16px) saturate(150%) url("#ca-backdrop");
+      -webkit-backdrop-filter: blur(16px) saturate(150%) url("#ca-backdrop");
+    }
+  }
 }
 
 .sidebar-hover:hover {
-  background: color-mix(in oklch, var(--sidebar-accent) 38%, transparent);
-  border-color: color-mix(in oklch, var(--sidebar-border) 40%, transparent);
+  background: color-mix(in srgb, var(--sidebar-accent) 38%, transparent);
+  border-color: color-mix(in srgb, var(--sidebar-border) 40%, transparent);
 }
 
 .sidebar-border-semi {
-  border-color: color-mix(in oklch, var(--sidebar-border) 40%, transparent);
+  border-color: color-mix(in srgb, var(--sidebar-border) 40%, transparent);
 }
 
 .sidebar-active-border {
-  border-color: color-mix(in oklch, var(--sidebar-border) 80%, transparent);
+  border-color: color-mix(in srgb, var(--sidebar-border) 80%, transparent);
 }
 
 /* ------------------------------------------------------------------ */
@@ -426,5 +690,3 @@ html {
   fill: transparent !important;
   stroke: transparent !important;
 }
-
-

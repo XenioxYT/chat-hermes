@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ClipboardEvent, type DragEvent } from "react"
 import { FileUp, Loader2, SendHorizontal, Sparkles, X, Square } from "lucide-react"
+import { AnimatePresence, motion } from "framer-motion"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { ModelPicker } from "./ModelPicker"
@@ -114,6 +115,12 @@ export default function MessageInput({
     }
   }
 
+  // Auto-focus on mount
+  useEffect(() => {
+    textareaRef.current?.focus()
+  }, [])
+
+  // Auto-focus when loading completes (response finished)
   useEffect(() => {
     if (!loading) {
       textareaRef.current?.focus()
@@ -172,11 +179,12 @@ export default function MessageInput({
           </div>
         </div>
       )}
-      <div className="mx-auto max-w-3xl">
-        <div className={cn(
-          "glass glass-edge-strong rounded-2xl px-3 py-2.5 shadow-2xl shadow-black/20 transition-all duration-300",
-          "focus-within:glow-border",
-        )}>
+      <div className="mx-auto max-w-3xl relative">
+        <div className={cn("snake-glow-wrap", loading && "active")}>
+          <div className={cn(
+            "glass-input rounded-2xl px-3 py-2.5 shadow-2xl shadow-black/20 transition-all duration-300",
+            "focus-within:glow-border",
+          )}>
           {files.length > 0 && (
             <div className="mb-2 flex flex-wrap gap-2 px-1">
               {files.map((file, index) => (
@@ -254,61 +262,80 @@ export default function MessageInput({
                 onModelChange={(provider, model) => onModelChange?.(provider, model)}
               />
 
-              {isStreaming && hasTextOrFiles ? (
-                <>
-                  {/* Steer button — send message as steer command */}
-                  <Button
-                    onClick={handleSend}
-                    disabled={!canSend}
-                    size="sm"
-                    className="rounded-lg px-4"
-                  >
-                    Send
-                    <SendHorizontal className="size-3.5" />
-                  </Button>
-                  {/* Stop button — kill the running agent */}
-                  <Button
-                    onClick={onStop}
-                    size="sm"
-                    className="rounded-lg px-4 bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                  >
-                    <Square className="size-3.5 fill-current" />
-                    Stop
-                  </Button>
-                </>
-              ) : isStreaming ? (
-                /* Streaming, no text — show only the stop button */
-                <Button
-                  onClick={onStop}
-                  size="sm"
-                  className="rounded-lg px-4 bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                >
-                  <Square className="size-3.5 fill-current" />
-                  Stop
-                </Button>
-              ) : (
-                /* Not streaming — normal send button */
-                <Button
-                  onClick={handleSend}
-                  disabled={!canSend}
-                  size="sm"
-                  className="rounded-lg px-4"
-                >
-                  {loading ? (
-                    <>
-                      <Loader2 className="size-3.5 animate-spin" />
-                      Sending
-                    </>
+              <div className="flex items-center gap-1.5">
+                <AnimatePresence mode="wait" initial={false}>
+                  {isStreaming && hasTextOrFiles ? (
+                    <motion.div
+                      key="both"
+                      initial={{ opacity: 0, scale: 0.9 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.9 }}
+                      transition={{ duration: 0.12 }}
+                      className="flex items-center gap-1.5"
+                    >
+                      <Button
+                        onClick={handleSend}
+                        disabled={!canSend}
+                        size="icon-sm"
+                        className="rounded-lg"
+                        title="Send (steer)"
+                      >
+                        <SendHorizontal className="size-3.5" />
+                      </Button>
+                      <Button
+                        onClick={onStop}
+                        size="icon-sm"
+                        className="rounded-lg bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                        title="Stop"
+                      >
+                        <Square className="size-3.5 fill-current" />
+                      </Button>
+                    </motion.div>
+                  ) : isStreaming ? (
+                    <motion.div
+                      key="stop"
+                      initial={{ opacity: 0, scale: 0.8 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.8 }}
+                      transition={{ duration: 0.12 }}
+                    >
+                      <Button
+                        onClick={onStop}
+                        size="icon-sm"
+                        className="rounded-lg bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                        title="Stop"
+                      >
+                        <Square className="size-3.5 fill-current" />
+                      </Button>
+                    </motion.div>
                   ) : (
-                    <>
-                      Send
-                      <SendHorizontal className="size-3.5" />
-                    </>
+                    <motion.div
+                      key="send"
+                      initial={{ opacity: 0, scale: 0.8 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.8 }}
+                      transition={{ duration: 0.12 }}
+                    >
+                      <Button
+                        onClick={handleSend}
+                        disabled={!canSend}
+                        size="icon-sm"
+                        className="rounded-lg"
+                        title="Send"
+                      >
+                        {loading ? (
+                          <Loader2 className="size-3.5 animate-spin" />
+                        ) : (
+                          <SendHorizontal className="size-3.5" />
+                        )}
+                      </Button>
+                    </motion.div>
                   )}
-                </Button>
-              )}
+                </AnimatePresence>
+              </div>
             </div>
           </div>
+        </div>
         </div>
       </div>
     </div>

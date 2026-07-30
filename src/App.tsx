@@ -4,10 +4,8 @@ import LoginPage from "./components/LoginPage"
 import ChatPage from "./components/ChatPage"
 import SettingsPage from "./components/SettingsPage"
 import { isLoggedIn, fetchUserSettings } from "./api/client"
-
-const ACCENT_VARS = [
-  "--primary", "--ring", "--sidebar-primary", "--sidebar-ring", "--chart-1",
-]
+import { useModelMetaInit } from "./api/modelsDev"
+import { applyAccent, getTimeOfDayColour, getRandomPresetColour } from "./lib/theme"
 
 export default function App() {
   const [loggedIn, setLoggedIn] = useState(isLoggedIn)
@@ -21,22 +19,28 @@ export default function App() {
     )
   }, [])
 
-  // Load user settings on mount (accent colour, theme)
+  // Prime the Models.dev API cache on startup
+  useModelMetaInit()
+
+  // Load user settings on mount (accent colour, theme, dynamic colour mode, blur)
   useEffect(() => {
     if (!loggedIn) return
     fetchUserSettings()
       .then((settings) => {
-        if (settings.accent_color) {
-          ACCENT_VARS.forEach((v) =>
-            document.documentElement.style.setProperty(
-              v,
-              `oklch(${settings.accent_color})`,
-            ),
-          )
-        }
         if (settings.theme) {
           document.documentElement.classList.toggle("dark", settings.theme === "dark")
           localStorage.setItem("webchat_theme", settings.theme)
+        }
+
+        const ext = settings.extra || {}
+        const mode = ext.color_mode || "static"
+
+        if (mode === "time") {
+          applyAccent(getTimeOfDayColour(new Date().getHours()))
+        } else if (mode === "message_count") {
+          applyAccent(getRandomPresetColour())
+        } else if (settings.accent_color) {
+          applyAccent(settings.accent_color)
         }
       })
       .catch(() => {

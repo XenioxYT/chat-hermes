@@ -20,6 +20,16 @@
 // ---------------------------------------------------------------------------
 
 /** A chat message displayed in the UI */
+/** A single response variant — one segment of model output between tool-call boundaries.
+ *  When the model produces multiple output segments (text before tool call, text after, etc.),
+ *  each segment is stored as a variant so the user can cycle through them. */
+export interface ResponseVariant {
+  content: string
+  thinking: string
+  interactions: ChatInteraction[]
+  blocks: any[]
+}
+
 export interface ChatMessage {
   role: "user" | "assistant" | "system"
   content: string
@@ -40,6 +50,16 @@ export interface ChatMessage {
   id: string
   /** ISO timestamp of when this message was received/created */
   timestamp: string
+  /** Response variants — each segment of model output between tool-call boundaries.
+   *  When present with >1 entry, a variant selector is shown. */
+  responseVariants?: ResponseVariant[]
+  /** True when the streaming reasoning viewport has discarded older content. UI-only. */
+  reasoningTruncated?: boolean
+  /** Subagent runs attached to this assistant message (delegation activity) */
+  subagents?: SubagentRun[]
+  /** Transient flag: this message was just committed from a streaming placeholder.
+   *  Suppresses the enter animation so the message appears in place without popping. */
+  justStreamed?: boolean
 }
 
 export interface ChatInteractionControl {
@@ -79,6 +99,27 @@ export interface Session {
   type?: string
 }
 
+/** One page of sessions returned by the virtualised sidebar. */
+export interface SessionPage {
+  sessions: Session[]
+  has_more: boolean
+  next_offset: number | null
+  total: number
+}
+
+export interface MessageCursor {
+  created_at: number
+  id: string
+}
+
+export interface MessagePage {
+  messages: ChatMessage[]
+  has_more_before: boolean
+  has_more_after: boolean
+  next_before: MessageCursor | null
+  next_after: MessageCursor | null
+}
+
 /** User information returned from login */
 export interface User {
   username: string
@@ -111,10 +152,12 @@ export interface Source {
 
 /** SSE event received from the streaming response */
 export interface StreamEvent {
-  type: "typing" | "response" | "replace" | "thinking" | "reasoning" | "interaction" | "status" | "done" | "error" | "media" | "sources_update"
+  type: "typing" | "response" | "replace" | "thinking" | "reasoning" | "interaction" | "status" | "done" | "error" | "media" | "sources_update" | "system_toast" | "subagent"
   content?: string
   session_id?: string
   message_id?: string
+  /** Persisted DB timestamp from the server for the final assistant message. */
+  message_created_at?: number
   final?: boolean
   interaction?: ChatInteraction
   status?: string
@@ -122,8 +165,60 @@ export interface StreamEvent {
   path?: string
   /** Search sources (for type: "sources_update" events) */
   sources?: Source[]
+  /** Token usage (for type: "done" events) */
+  token_usage?: { input?: number; output?: number; total?: number; cost?: number; input_tokens?: number; output_tokens?: number; total_tokens?: number; estimated_cost_usd?: number; duration_ms?: number; model?: string }
   /** Model name used for this response (on type: "done") */
   model?: string
+  /** Toast variant: info, warning, error (for type: "system_toast" events) */
+  variant?: string
+  /** ── Subagent events (type: "subagent") ── */
+  subagent_event?: string
+  subagent_id?: string
+  parent_message_id?: string
+  task_index?: number
+  task_count?: number
+  goal?: string
+  child_session_id?: string
+  tool_name?: string
+  args?: Record<string, unknown>
+  preview?: string
+  summary?: string
+  duration_seconds?: number
+  input_tokens?: number
+  output_tokens?: number
+  reasoning_tokens?: number
+  api_calls?: number
+  cost_usd?: number
+}
+
+/** A delegated subagent run — live or completed */
+export interface SubagentRun {
+  id: string
+  parent_message_id: string
+  parent_session_id: string
+  subagent_id: string
+  task_index: number
+  task_count: number
+  goal: string
+  model: string
+  child_session_id: string
+  status: string
+  started_at: number
+  completed_at: number | null
+  duration_seconds: number | null
+  token_usage: Record<string, number>
+  summary: string
+  output: string
+  thinking: string
+  timeline: SubagentTimelineEntry[]
+}
+
+export interface SubagentTimelineEntry {
+  kind: string
+  text: string
+  at: number
+  tool?: string
+  args?: string
 }
 
 export interface ActionResponse {
@@ -453,6 +548,15 @@ export async function sendMessage(
         try {
           const event: StreamEvent = JSON.parse(jsonStr)
 
+          // ---- [SSE] Event tracking: skip reasoning/typing spam, log first only ----
+          const evtNow = performance.now()
+          const cLen = event.content ? event.content.length : 0
+          if (event.type !== "reasoning" && event.type !== "typing") {
+            console.log(
+              `[SSE] t=${(evtNow - t0).toFixed(0)}ms type=${event.type.padEnd(12)} c_len=${String(cLen).padStart(5)} msg_id=${(event.message_id || "-").slice(-12)}`,
+            )
+          }
+
           // ---- TTFT: track first events ----
           const now = performance.now()
           if (t_first_event === null) {
@@ -470,7 +574,7 @@ export async function sendMessage(
           }
           if (event.type === "done") {
             t_done = now
-            console.log(`[TTFT t0→done: ${(t_done - t0).toFixed(1)}ms] msgId=${event.message_id}`)
+            console.log(`[TTFT t0→done: ${(t_done - t0).toFixed(1)}ms] msgId=${event.message_id} abs_t=${now.toFixed(0)}ms`)
             console.log(`[TTFT SUMMARY] headers=${(t_headers! - t0).toFixed(0)}ms | first_event(${firstEventType})=${(t_first_event! - t0).toFixed(0)}ms | first_reasoning=${t_first_reasoning ? (t_first_reasoning - t0).toFixed(0) : "N/A"}ms | first_response=${t_first_response ? (t_first_response - t0).toFixed(0) : "N/A"}ms | done=${(t_done - t0).toFixed(0)}ms`)
             // Expose TTFT timing to the UI
             try {
@@ -577,7 +681,15 @@ export async function streamSession(
           : dataLine
 
         try {
-          onEvent?.(JSON.parse(jsonStr) as StreamEvent)
+          const evt = JSON.parse(jsonStr) as StreamEvent
+          // ---- [SSE] Event tracking: skip reasoning/typing spam ----
+          const cLen = evt.content ? evt.content.length : 0
+          if (evt.type !== "reasoning" && evt.type !== "typing") {
+            console.log(
+              `[SSE] type=${evt.type.padEnd(12)} c_len=${String(cLen).padStart(5)} msg_id=${(evt.message_id || "-").slice(-12)}`,
+            )
+          }
+          onEvent?.(evt)
         } catch {
           console.warn("Failed to parse SSE event:", jsonStr)
         }
@@ -622,19 +734,71 @@ export async function sendCommand(
   console.log("[SENDCMD] OK —", res.status)
 }
 
-/**
- * Fetch the list of all conversation sessions.
- */
-export async function fetchSessions(): Promise<Session[]> {
-  const data = await apiRequest<{ sessions: Session[] }>("/api/sessions")
-  return data.sessions
+/** Fetch one page of conversation sessions. */
+export async function fetchSessionPage(options: {
+  limit?: number
+  offset?: number
+  search?: string
+  filter?: string
+} = {}): Promise<SessionPage> {
+  const params = new URLSearchParams()
+  if (options.limit !== undefined) params.set("limit", String(options.limit))
+  if (options.offset !== undefined) params.set("offset", String(options.offset))
+  if (options.search) params.set("search", options.search)
+  if (options.filter) params.set("filter", options.filter)
+  const query = params.toString()
+  return apiRequest<SessionPage>(`/api/sessions${query ? `?${query}` : ""}`)
 }
 
+/**
+ * Compatibility helper for callers that explicitly need the full list.
+ * The main webchat sidebar uses fetchSessionPage instead, so initial page
+ * load never requests the entire conversation history.
+ */
+export async function fetchSessions(): Promise<Session[]> {
+  const firstPage = await fetchSessionPage({ limit: 100 })
+  const sessions = [...firstPage.sessions]
+  let offset = firstPage.next_offset
+  while (offset !== null) {
+    const page = await fetchSessionPage({ limit: 100, offset })
+    sessions.push(...page.sessions)
+    offset = page.next_offset
+  }
+  return sessions
+}
+
+export async function fetchMessagePage(
+  sessionId: string,
+  options: {
+    limit?: number
+    before?: MessageCursor
+    after?: MessageCursor
+  } = {},
+): Promise<MessagePage> {
+  const params = new URLSearchParams({ limit: String(options.limit ?? 10) })
+  if (options.before) {
+    params.set("before_created_at", String(options.before.created_at))
+    params.set("before_id", options.before.id)
+  }
+  if (options.after) {
+    params.set("after_created_at", String(options.after.created_at))
+    params.set("after_id", options.after.id)
+  }
+  return apiRequest<MessagePage>(`/api/sessions/${sessionId}/messages?${params}`)
+}
+
+/** Compatibility helper for callers that explicitly need every message. */
 export async function fetchMessages(sessionId: string): Promise<ChatMessage[]> {
-  const data = await apiRequest<{ messages: ChatMessage[] }>(
-    `/api/sessions/${sessionId}/messages`,
-  )
-  return data.messages
+  const firstPage = await fetchMessagePage(sessionId, { limit: 50 })
+  const messages = [...firstPage.messages]
+  let cursor = firstPage.next_before
+  while (cursor && firstPage.has_more_before) {
+    const page = await fetchMessagePage(sessionId, { limit: 50, before: cursor })
+    messages.unshift(...page.messages)
+    if (!page.has_more_before) break
+    cursor = page.next_before
+  }
+  return messages
 }
 
 /** Result of a session check poll. */
@@ -865,6 +1029,11 @@ export interface ConversationMessage {
   /** Model name used for this response */
   model?: string
   timestamp: string
+  /** Response variants — each segment of model output between tool-call boundaries.
+   *  When present with >1 entry, a variant selector is shown. */
+  responseVariants?: ResponseVariant[]
+  /** Subagent runs attached to this assistant message (delegation activity) */
+  subagents?: SubagentRun[]
 }
 
 /** List all conversations for the current user. */
@@ -1250,35 +1419,52 @@ export async function fetchUsageStats(): Promise<UsageStats> {
   return apiRequest<UsageStats>("/api/usage")
 }
 
-/** Crof account usage — remaining credits/requests */
-export interface CrofModelUsage {
-  input_tokens: number
-  output_tokens: number
-  cached_tokens: number
-  total_tokens: number
+/** Provider account-limit usage returned by /api/usage/accounts */
+export interface AccountUsageWindow {
+  label: string
+  used_percent: number | null
+  reset_at: string | null
+  detail?: string | null
 }
 
-export interface CrofUsage {
+export interface ProviderAccountUsage {
+  provider: string
+  title: string
+  source: string
+  status: "ok" | "web_only" | "unavailable" | string
+  plan?: string | null
+  configured?: boolean
+  settings_url?: string
+  windows: AccountUsageWindow[]
+  details: string[]
+  unavailable_reason?: string | null
+  fetched_at?: string | null
+}
+
+export interface AccountUsageResponse {
   status: string
-  usable_requests: number | null
-  credits: number
-  requests_plan?: number
-  usage?: Record<string, CrofModelUsage>
-  error?: string
+  accounts: ProviderAccountUsage[]
 }
 
-export async function fetchCrofUsage(): Promise<CrofUsage> {
-  return apiRequest<CrofUsage>("/api/usage/crof")
+export async function fetchAccountUsage(): Promise<AccountUsageResponse> {
+  return apiRequest<AccountUsageResponse>("/api/usage/accounts")
 }
 
 // ---------------------------------------------------------------------------
 // User Settings
 // ---------------------------------------------------------------------------
 
+export interface ExtraSettings {
+  custom_colors?: string[]
+  color_mode?: "static" | "time" | "message_count"
+  blur_strength?: number
+}
+
 export interface UserSettings {
   accent_color: string
   bg_color: string
   theme: "dark" | "light"
+  extra?: ExtraSettings
 }
 
 /**

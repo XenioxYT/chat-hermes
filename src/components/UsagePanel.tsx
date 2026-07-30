@@ -22,6 +22,7 @@ import {
   Brain,
   Clock,
   DollarSign,
+  ExternalLink,
   Info,
   Layers,
   RefreshCw,
@@ -33,8 +34,9 @@ import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { fetchUsageStats, getLastTtftTiming, fetchCrofUsage } from "../api/client"
-import type { UsageStats, ModelUsage, PerfRecord, TtftTiming, CrofUsage } from "../api/client"
+import { fetchUsageStats, fetchAccountUsage, getLastTtftTiming } from "../api/client"
+import type { UsageStats, ModelUsage, PerfRecord, TtftTiming, ProviderAccountUsage } from "../api/client"
+import { useModelMeta, useModelMetaInit } from "../api/modelsDev"
 
 // ── Colours ──────────────────────────────────────────────────────────────────
 const MODEL_COLORS = [
@@ -60,11 +62,11 @@ function fmtTokens(n: number) {
   return n.toLocaleString()
 }
 
-function fmtCost(c: number) {
+function fmtCost(c: number, known = false) {
   if (c >= 1) return `$${c.toFixed(2)}`
   if (c >= 0.001) return `$${c.toFixed(4)}`
   if (c > 0) return `¢${(c * 100).toFixed(2)}`
-  return "—"
+  return known ? "$0.00" : "—"
 }
 
 function fmtMs(ms: number) {
@@ -184,10 +186,199 @@ function StatRow({
   )
 }
 
+function formatReset(resetAt: string | null) {
+  if (!resetAt) return null
+  const timestamp = Date.parse(resetAt)
+  if (!Number.isFinite(timestamp)) return null
+  const minutes = Math.max(0, Math.round((timestamp - Date.now()) / 60000))
+  if (minutes < 60) return `resets in ${minutes}m`
+  const hours = Math.round(minutes / 60)
+  if (hours < 48) return `resets in ${hours}h`
+  return `resets ${new Date(timestamp).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`
+}
+
+type CostMetadata = ReturnType<typeof useModelMeta>
+type CostSource = "gateway" | "models.dev"
+
+type TokenUsageForCost = {
+  model: string
+  input_tokens: number
+  output_tokens: number
+  cache_read_tokens: number
+  cost: number
+}
+
+function parseModelPrice(value?: string): number | null {
+  if (!value?.trim()) return null
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null
+}
+
+function resolveModelMetadata(model: string, metadata: CostMetadata) {
+  const bareModel = model.includes("/") ? model.split("/").pop()! : model
+  return metadata[model] ?? metadata[bareModel] ?? null
+}
+
+function resolveModelCost(usage: TokenUsageForCost, metadata: CostMetadata): { amount: number; source: CostSource } {
+  const gatewayCost = Number.isFinite(usage.cost) ? Math.max(0, usage.cost) : 0
+  // Preserve a provider-reported or backend-estimated amount when one exists.
+  if (gatewayCost > 0) return { amount: gatewayCost, source: "gateway" }
+
+  const model = resolveModelMetadata(usage.model, metadata)
+  if (!model) return { amount: gatewayCost, source: "gateway" }
+
+  const inputRate = parseModelPrice(model.priceIn)
+  const outputRate = parseModelPrice(model.priceOut)
+  const cacheRate = parseModelPrice(model.priceCacheRead) ?? inputRate
+  if (inputRate === null && outputRate === null && cacheRate === null) {
+    return { amount: gatewayCost, source: "gateway" }
+  }
+
+  const amount = (
+    usage.input_tokens * (inputRate ?? 0)
+    + usage.output_tokens * (outputRate ?? 0)
+    + usage.cache_read_tokens * (cacheRate ?? 0)
+  ) / 1_000_000
+  return { amount, source: "models.dev" }
+}
+
+function costLabel(source: CostSource) {
+  return source === "models.dev" ? "Est. cost" : "Cost"
+}
+
+function AccountQuotaCard({ account }: { account: ProviderAccountUsage }) {
+  const availableWindows = account.windows.filter((window) => window.used_percent !== null)
+
+  return (
+    <div className="rounded-lg border border-primary/25 bg-primary/[0.04] px-3 py-3">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-xs font-semibold">{account.title}</div>
+          {account.plan && <div className="mt-0.5 text-[10px] text-muted-foreground/60">{account.plan}</div>}
+        </div>
+        <Badge variant="secondary" className="shrink-0 text-[10px]">Live</Badge>
+      </div>
+
+      <div className="mt-3 space-y-3">
+        {availableWindows.map((window) => {
+          const used = Math.max(0, Math.min(100, window.used_percent || 0))
+          return (
+            <div key={window.label}>
+              <div className="mb-1 flex items-center justify-between gap-2 text-[10px]">
+                <span className="text-muted-foreground">{window.label}</span>
+                <span className="font-mono font-semibold text-foreground">{used.toFixed(0)}% used</span>
+              </div>
+              <div
+                className="h-1.5 overflow-hidden rounded-full bg-muted/50"
+                role="progressbar"
+                aria-label={`${account.title} ${window.label}`}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={used}
+              >
+                <div
+                  className={cn(
+                    "h-full rounded-full transition-all",
+                    used >= 90 ? "bg-red-400" : used >= 70 ? "bg-amber-400" : "bg-primary",
+                  )}
+                  style={{ width: `${used}%` }}
+                />
+              </div>
+              {(formatReset(window.reset_at) || window.detail) && (
+                <div className="mt-1 text-[10px] text-muted-foreground/55">
+                  {formatReset(window.reset_at) || window.detail}
+                </div>
+              )}
+            </div>
+          )
+        })}
+        {account.details.map((detail) => (
+          <div key={detail} className="text-[10px] text-muted-foreground/60">{detail}</div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function AccountProviderRow({ account }: { account: ProviderAccountUsage }) {
+  const status = account.status === "web_only" ? "Web only" : "Unavailable"
+  return (
+    <div
+      className="flex min-w-0 items-center gap-2 rounded-md border border-border/20 bg-card/25 px-2.5 py-2"
+      title={account.unavailable_reason || undefined}
+    >
+      <span className="truncate text-[10px] font-medium">{account.title}</span>
+      <Badge variant="outline" className="shrink-0 text-[9px]">{status}</Badge>
+      {account.settings_url && (
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          className="ml-auto"
+          onClick={() => window.open(account.settings_url, "_blank", "noopener,noreferrer")}
+        >
+          Open <ExternalLink className="size-2.5" />
+        </Button>
+      )}
+    </div>
+  )
+}
+
+function AccountLimits({ accounts, loading }: { accounts: ProviderAccountUsage[]; loading: boolean }) {
+  if (loading && accounts.length === 0) {
+    return <div className="h-24 animate-pulse rounded-lg border border-border/20 bg-card/25" />
+  }
+  if (accounts.length === 0) return null
+
+  const liveAccounts = accounts.filter(
+    (account) => account.status === "ok" && account.windows.some((window) => window.used_percent !== null),
+  )
+  const otherAccounts = accounts.filter((account) => !liveAccounts.includes(account))
+
+  return (
+    <motion.section variants={itemVariants} className="space-y-2">
+      <div className="flex items-center justify-between px-0.5">
+        <div>
+          <h3 className="text-xs font-semibold">Account limits</h3>
+          <p className="text-[10px] text-muted-foreground/55">Subscription quota, separate from local token history</p>
+        </div>
+        {loading && <RefreshCw className="size-3 animate-spin text-muted-foreground/50" />}
+      </div>
+      {liveAccounts.length === 1 ? (
+        <div className="flex justify-center">
+          <div className="w-full max-w-md">
+            <AccountQuotaCard account={liveAccounts[0]} />
+          </div>
+        </div>
+      ) : liveAccounts.length > 1 ? (
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {liveAccounts.map((account) => <AccountQuotaCard key={account.provider} account={account} />)}
+        </div>
+      ) : null}
+      {otherAccounts.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {otherAccounts.map((account) => <AccountProviderRow key={account.provider} account={account} />)}
+        </div>
+      )}
+    </motion.section>
+  )
+}
+
 // ── Model card ───────────────────────────────────────────────────────────────
-function ModelCard({ m, idx, history }: { m: ModelUsage; idx: number; history: Array<{ model: string; timestamp: number; cost: number; total_tokens: number }> }) {
+function ModelCard({
+  m,
+  idx,
+  history,
+  modelMeta,
+}: {
+  m: ModelUsage
+  idx: number
+  history: Array<{ model: string; timestamp: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cost: number; total_tokens: number }>
+  modelMeta: CostMetadata
+}) {
   const color = modelColor(idx)
   const [showGraphs, setShowGraphs] = useState(false)
+  const resolvedCost = resolveModelCost(m, modelMeta)
   const modelHistory = useMemo(
     () => {
       const filtered = history
@@ -195,7 +386,7 @@ function ModelCard({ m, idx, history }: { m: ModelUsage; idx: number; history: A
         .slice(-20)
         .map((h, i) => ({
           i,
-          cost: h.cost,
+          cost: resolveModelCost(h, modelMeta).amount,
           tokens: h.total_tokens,
           label: h.timestamp
             ? new Date(h.timestamp * 1000).toLocaleDateString(undefined, {
@@ -208,7 +399,7 @@ function ModelCard({ m, idx, history }: { m: ModelUsage; idx: number; history: A
         }))
       return filtered
     },
-    [history, m.model],
+    [history, m.model, modelMeta],
   )
   const cacheHitPct = m.input_tokens + m.cache_read_tokens > 0
     ? ((m.cache_read_tokens / (m.input_tokens + m.cache_read_tokens)) * 100).toFixed(1) + "%"
@@ -247,10 +438,10 @@ function ModelCard({ m, idx, history }: { m: ModelUsage; idx: number; history: A
             {fmtTokens(m.cache_read_tokens)}
           </div>
         </div>
-        <div className="rounded-md bg-black/20 px-2.5 py-2 text-center">
-          <div className="text-[10px] text-muted-foreground/60">Cost</div>
+        <div className="rounded-md bg-black/20 px-2.5 py-2 text-center" title={resolvedCost.source === "models.dev" ? "Estimated from Models.dev rates, because the gateway did not report a cost" : undefined}>
+          <div className="text-[10px] text-muted-foreground/60">{costLabel(resolvedCost.source)}</div>
           <div className="text-xs font-semibold text-emerald-400">
-            {fmtCost(m.cost)}
+            {fmtCost(resolvedCost.amount, resolvedCost.source === "models.dev")}
           </div>
         </div>
         {/* Row 2: Cache hit, TTFT, TPS */}
@@ -350,7 +541,7 @@ function ModelCard({ m, idx, history }: { m: ModelUsage; idx: number; history: A
       {m.sessions === 0 && m.input_tokens > 0 && (
         <div className="flex items-center justify-center gap-2 mt-1 py-2 text-[10px] text-muted-foreground/50 italic border border-dashed border-border/20 rounded-md">
           <BarChart3 className="size-3 opacity-40" />
-          Data from Crof — per-day history will appear once state.db tracks this model
+          Data is not in local state.db yet — per-day history will appear once this model is tracked here
         </div>
       )}
     </div>
@@ -635,9 +826,11 @@ function ModelFilterDropdown({
 function ModelDailyBreakdown({
   history,
   modelFilter,
+  modelMeta,
 }: {
   history: Array<{ model: string; timestamp: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cost: number }>
   modelFilter: string
+  modelMeta: CostMetadata
 }) {
   const dailyData = useMemo(() => {
     const filtered = history.filter((h) => h.model === modelFilter && (h.input_tokens + h.cache_read_tokens + h.output_tokens) > 0)
@@ -651,7 +844,9 @@ function ModelDailyBreakdown({
       groups[day].input += h.input_tokens
       groups[day].cache += h.cache_read_tokens
       groups[day].output += h.output_tokens
-      groups[day].cost += h.cost
+      // Use models.dev pricing for cost, falling back to raw gateway cost
+      const resolved = resolveModelCost(h, modelMeta)
+      groups[day].cost += resolved.source === "models.dev" ? resolved.amount : h.cost
     })
     return Object.entries(groups)
       .sort(([a], [b]) => a.localeCompare(b))
@@ -769,8 +964,30 @@ function DailyBarChart({ daily }: { daily: any[] }) {
   )
 }
 
-function DailyCostChart({ daily }: { daily: any[] }) {
-  if (daily.length === 0) return null
+function DailyCostChart({ daily, history, modelMeta }: { daily: any[]; history: Array<{ model: string; timestamp: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cost: number }>; modelMeta: CostMetadata }) {
+  // Compute daily cost from history + models.dev pricing, since the gateway's
+  // daily.cost is 0 (it doesn't have pricing info per model).
+  const dailyCostData = useMemo(() => {
+    if (history.length === 0 || daily.length === 0) return daily
+
+    // Group history records by day and sum resolved cost
+    const dailyCostMap: Record<string, number> = {}
+    for (const h of history) {
+      const day = h.timestamp
+        ? new Date(h.timestamp * 1000).toISOString().slice(0, 10)
+        : "unknown"
+      const resolved = resolveModelCost(h, modelMeta)
+      dailyCostMap[day] = (dailyCostMap[day] || 0) + resolved.amount
+    }
+
+    // Merge computed costs into the daily data
+    return daily.map((d) => ({
+      ...d,
+      cost: dailyCostMap[d.date] ?? d.cost,
+    }))
+  }, [daily, history, modelMeta])
+
+  if (dailyCostData.length === 0) return null
   return (
     <div className="rounded-lg border border-border/30 bg-card/20 p-4">
       <div className="mb-3 flex items-center gap-2 text-xs text-muted-foreground/70">
@@ -778,7 +995,7 @@ function DailyCostChart({ daily }: { daily: any[] }) {
         Daily cost
       </div>
       <ResponsiveContainer width="100%" height={130}>
-        <AreaChart data={daily} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
+        <AreaChart data={dailyCostData} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
           <defs>
             <linearGradient id="cost-grad" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#f472b6" stopOpacity={0.25} />
@@ -815,22 +1032,38 @@ const itemVariants = {
 // ── Main component ────────────────────────────────────────────────────────────
 interface UsagePanelProps {
   onClose: () => void
+  defaultTab?: string
 }
 
-export default function UsagePanel({ onClose }: UsagePanelProps) {
+export default function UsagePanel({ onClose, defaultTab = "overview" }: UsagePanelProps) {
+  useModelMetaInit()
+  const modelMeta = useModelMeta()
   const [usage, setUsage] = useState<UsageStats | null>(null)
   const [loading, setLoading] = useState(true)
+  const [accounts, setAccounts] = useState<ProviderAccountUsage[]>([])
+  const [accountsLoading, setAccountsLoading] = useState(true)
 
   const loadUsage = useCallback(async () => {
     setLoading(true)
-    try {
-      const data = await fetchUsageStats()
-      setUsage(data)
-    } catch (err) {
-      console.error("[UsagePanel] fetch error:", err)
-    } finally {
-      setLoading(false)
+    setAccountsLoading(true)
+    const [usageResult, accountResult] = await Promise.allSettled([
+      fetchUsageStats(),
+      fetchAccountUsage(),
+    ])
+    if (usageResult.status === "fulfilled") {
+      setUsage(usageResult.value)
+    } else {
+      console.error("[UsagePanel] usage fetch error:", usageResult.reason)
     }
+    if (accountResult.status === "fulfilled") {
+      setAccounts(accountResult.value.accounts || [])
+    } else {
+      // Older gateways do not have the account endpoint yet. Keep the panel
+      // useful without showing a noisy error until the gateway is upgraded.
+      setAccounts([])
+    }
+    setLoading(false)
+    setAccountsLoading(false)
   }, [])
 
   useEffect(() => {
@@ -842,42 +1075,13 @@ export default function UsagePanel({ onClose }: UsagePanelProps) {
   const history = usage?.history ?? []
   const daily = usage?.daily ?? []
   const perf = usage?.perf ?? []
-
-  const [crof, setCrof] = useState<CrofUsage | null>(null)
-  const [crofLoading, setCrofLoading] = useState(true)
-
-  // Merge Crof usage data into byModel so models only tracked via Crof (e.g. glm-5.2) also appear
-  const mergedByModel = useMemo(() => {
-    if (!crof?.usage) return byModel
-    const existingModels = new Set(byModel.map((m) => m.model))
-    const merged = [...byModel]
-    for (const [model, mu] of Object.entries(crof.usage)) {
-      if (!existingModels.has(model)) {
-        merged.push({
-          model,
-          input_tokens: mu.input_tokens,
-          output_tokens: mu.output_tokens,
-          cache_read_tokens: mu.cached_tokens,
-          cache_write_tokens: 0,
-          reasoning_tokens: 0,
-          total_tokens: mu.total_tokens,
-          cost: 0,
-          sessions: 0,
-          avg_ttft_ms: -1,
-          p50_ttft_ms: undefined,
-          avg_tps: -1,
-        })
-      }
-    }
-    return merged
-  }, [byModel, crof])
-
-  useEffect(() => {
-    fetchCrofUsage()
-      .then((d) => setCrof(d))
-      .catch(() => setCrof(null))
-      .finally(() => setCrofLoading(false))
-  }, [])
+  const pricedTotalCost = useMemo(() => {
+    if (!totals) return 0
+    const backendByModelCost = byModel.reduce((sum, model) => sum + Math.max(0, model.cost || 0), 0)
+    const resolvedByModelCost = byModel.reduce((sum, model) => sum + resolveModelCost(model, modelMeta).amount, 0)
+    return Math.max(0, totals.cost + resolvedByModelCost - backendByModelCost)
+  }, [totals, byModel, modelMeta])
+  const hasModelsDevPricing = byModel.some((model) => resolveModelCost(model, modelMeta).source === "models.dev")
 
   const [historyModelFilter, setHistoryModelFilter] = useState("")
 
@@ -938,10 +1142,7 @@ export default function UsagePanel({ onClose }: UsagePanelProps) {
 
           {usage && (
             <div className="space-y-3">
-              {/* Live TTFT indicator from client-side tracking */}
-              <LatestTtftBadge />
-
-              <Tabs defaultValue="overview" className="w-full">
+              <Tabs defaultValue={defaultTab} className="w-full">
                 <TabsList className="w-full glass rounded-lg border-border/20 p-0.5 mb-3 overflow-x-auto">
                   <TabsTrigger value="overview" className="flex-1 text-xs gap-1.5 whitespace-nowrap">
                     <BarChart3 className="size-3" /> Overview
@@ -955,13 +1156,11 @@ export default function UsagePanel({ onClose }: UsagePanelProps) {
                   <TabsTrigger value="history" className="flex-1 text-xs gap-1.5 whitespace-nowrap">
                     <TrendingUp className="size-3" /> History
                   </TabsTrigger>
-                  <TabsTrigger value="crof" className="flex-1 text-xs gap-1.5 whitespace-nowrap">
-                    <BarChart3 className="size-3" /> Crof
-                  </TabsTrigger>
                 </TabsList>
 
                 {/* ── Overview ── */}
-                <TabsContent value="overview" className="space-y-2 mt-0">
+                <TabsContent value="overview" className="space-y-3 mt-0">
+                  <AccountLimits accounts={accounts} loading={accountsLoading} />
                   {!totals || totals.sessions === 0 ? (
                     <motion.div variants={itemVariants} className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border/30 py-12 text-center text-xs text-muted-foreground/50">
                       <Brain className="mb-2 size-8 opacity-30" />
@@ -995,15 +1194,6 @@ export default function UsagePanel({ onClose }: UsagePanelProps) {
                               color="#22d3ee"
                             />
                           )}
-                          {totals.cache_read_tokens > 0 && (
-                            <StatRow
-                              icon={<Layers className="size-4" />}
-                              label="Cached input tokens"
-                              value={fmtTokens(totals.cache_read_tokens)}
-                              sub="Saved via prompt caching"
-                              color="#22d3ee"
-                            />
-                          )}
                           {totals.reasoning_tokens > 0 && (
                             <StatRow
                               icon={<Brain className="size-4" />}
@@ -1021,55 +1211,28 @@ export default function UsagePanel({ onClose }: UsagePanelProps) {
                         <StatRow
                           icon={<DollarSign className="size-4" />}
                           label="Estimated cost"
-                          value={fmtCost(totals.cost)}
-                          sub="All sessions"
+                          value={fmtCost(pricedTotalCost, hasModelsDevPricing)}
+                          sub={pricedTotalCost !== (totals.cost || 0) ? "Backend rates + Models.dev fallback" : "All sessions"}
                           color="#f472b6"
                         />
                       </motion.div>
 
-                      {/* Crof balance row */}
-                      {crof?.status === "ok" && (
-                        <motion.div variants={itemVariants} className="pt-1">
-                          <div className="flex items-center justify-between rounded-lg border border-border/20 bg-primary/5 px-4 py-2.5">
-                            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                              <BarChart3 className="size-3.5 text-amber-400" />
-                              Crof balance
-                            </div>
-                            <div className="flex items-center gap-3 text-xs">
-                              <span className="flex items-center gap-1">
-                                <span className="text-muted-foreground/60">credits</span>
-                                <span className="font-mono font-semibold text-amber-400">
-                                  ${crof.credits.toFixed(2)}
-                                </span>
-                              </span>
-                              {crof.usable_requests != null && (
-                                <span className="flex items-center gap-1">
-                                  <span className="text-muted-foreground/60">requests</span>
-                                  <span className="font-mono font-semibold text-emerald-400">
-                                    {crof.usable_requests.toLocaleString()}
-                                  </span>
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </motion.div>
-                      )}
                     </motion.div>
                   )}
                 </TabsContent>
 
                 {/* ── By Model ── */}
                 <TabsContent value="models" className="mt-0">
-                  {mergedByModel.length === 0 ? (
+                  {byModel.length === 0 ? (
                     <motion.div variants={itemVariants} className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border/30 py-12 text-center text-xs text-muted-foreground/50">
                       <Layers className="mb-2 size-6 opacity-40" />
                       No model data yet.
                     </motion.div>
                   ) : (
                     <motion.div variants={containerVariants} initial="hidden" animate="visible" className="space-y-3">
-                      {mergedByModel.map((m, idx) => (
+                      {byModel.map((m, idx) => (
                         <motion.div key={m.model} variants={itemVariants}>
-                          <ModelCard m={m} idx={idx} history={history} />
+                          <ModelCard m={m} idx={idx} history={history} modelMeta={modelMeta} />
                         </motion.div>
                       ))}
                     </motion.div>
@@ -1077,7 +1240,8 @@ export default function UsagePanel({ onClose }: UsagePanelProps) {
                 </TabsContent>
 
                 {/* ── TTFT / TPS ── */}
-                <TabsContent value="perf" className="mt-0">
+                <TabsContent value="perf" className="space-y-3 mt-0">
+                  <LatestTtftBadge />
                   <motion.div variants={itemVariants}>
                     <PerfChart perf={perf} />
                   </motion.div>
@@ -1097,7 +1261,7 @@ export default function UsagePanel({ onClose }: UsagePanelProps) {
                         <div className="flex items-center gap-3 mb-1">
                           <span className="text-xs text-muted-foreground/70">Filter by model:</span>
                           <ModelFilterDropdown
-                            models={mergedByModel.map((m) => m.model).filter(Boolean)}
+                            models={byModel.map((m) => m.model).filter(Boolean)}
                             value={historyModelFilter}
                             onChange={setHistoryModelFilter}
                           />
@@ -1108,97 +1272,16 @@ export default function UsagePanel({ onClose }: UsagePanelProps) {
                       </motion.div>
                       {historyModelFilter && (
                         <motion.div variants={itemVariants}>
-                          <ModelDailyBreakdown history={history} modelFilter={historyModelFilter} />
+                          <ModelDailyBreakdown history={history} modelFilter={historyModelFilter} modelMeta={modelMeta} />
                         </motion.div>
                       )}
                       <motion.div variants={itemVariants}>
-                        <DailyCostChart daily={daily} />
+                        <DailyCostChart daily={daily} history={history} modelMeta={modelMeta} />
                       </motion.div>
                     </motion.div>
                   )}
                 </TabsContent>
 
-                {/* ── Crof usage (from Crof API) ── */}
-                <TabsContent value="crof" className="mt-0">
-                  {crofLoading ? (
-                    <div className="flex justify-center py-10 text-muted-foreground text-sm">
-                      <RefreshCw className="mr-2 size-4 animate-spin" />
-                      Loading Crof data...
-                    </div>
-                  ) : !crof || crof.status !== "ok" ? (
-                    <motion.div variants={itemVariants} className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border/30 py-12 text-center text-xs text-muted-foreground/50">
-                      <BarChart3 className="mb-2 size-6 opacity-40" />
-                      Crof data unavailable
-                      {crof?.error && <span className="mt-1 block text-[10px] opacity-60">{crof.error}</span>}
-                    </motion.div>
-                  ) : (
-                    <motion.div variants={containerVariants} initial="hidden" animate="visible" className="space-y-3">
-                      {/* Account summary */}
-                      <motion.div variants={itemVariants}>
-                        <div className="flex items-center justify-between rounded-lg border border-border/20 bg-card/40 px-4 py-3">
-                          <span className="text-xs text-muted-foreground flex items-center gap-2">
-                            <BarChart3 className="size-3.5 text-amber-400" />
-                            Account
-                          </span>
-                          <div className="flex items-center gap-4 text-xs">
-                            <span>
-                              <span className="text-muted-foreground/60">credits</span>{" "}
-                              <span className="font-mono font-semibold text-amber-400">${crof.credits.toFixed(2)}</span>
-                            </span>
-                            {crof.usable_requests != null && (
-                              <span>
-                                <span className="text-muted-foreground/60">requests</span>{" "}
-                                <span className="font-mono font-semibold text-emerald-400">
-                                  {crof.usable_requests.toLocaleString()}
-                                </span>
-                                <span className="text-[10px] text-muted-foreground/40 ml-1">/ {crof.requests_plan?.toLocaleString()}</span>
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </motion.div>
-
-                      {/* Per-model breakdown */}
-                      {crof.usage && Object.keys(crof.usage).length > 0 && (
-                        <motion.div variants={itemVariants} className="space-y-2">
-                          <div className="text-xs text-muted-foreground/70 flex items-center gap-2 mb-1">
-                            <Brain className="size-3" />
-                            Usage per model
-                          </div>
-                          {Object.entries(crof.usage).map(([model, mu], idx) => {
-                            const freshInput = Math.max(0, mu.input_tokens - mu.cached_tokens)
-                            return (
-                              <motion.div
-                                key={model}
-                                variants={itemVariants}
-                                className="flex items-center justify-between rounded-lg border border-border/20 bg-card/30 px-4 py-2.5 hover:bg-card/50 transition-colors"
-                              >
-                                <div className="flex items-center gap-2 min-w-0">
-                                  <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: modelColor(idx) }} />
-                                  <span className="text-xs font-medium truncate">{model}</span>
-                                </div>
-                                <div className="flex items-center gap-3 text-[11px] font-mono shrink-0 ml-3">
-                                  <span className="text-muted-foreground/50" title={`${mu.input_tokens.toLocaleString()} total input`}>
-                                    in{" "}
-                                    <span className="text-primary/60">{fmtTokens(freshInput)}</span>
-                                  </span>
-                                  <span className="text-muted-foreground/50">
-                                    cache{" "}
-                                    <span className="text-cyan-400/80">{fmtTokens(mu.cached_tokens)}</span>
-                                  </span>
-                                  <span className="text-muted-foreground/50">
-                                    out{" "}
-                                    <span className="text-emerald-400/80">{fmtTokens(mu.output_tokens)}</span>
-                                  </span>
-                                </div>
-                              </motion.div>
-                            )
-                          })}
-                        </motion.div>
-                      )}
-                    </motion.div>
-                  )}
-                </TabsContent>
               </Tabs>
 
               <motion.div
