@@ -3,50 +3,16 @@ import { AnimatePresence, motion } from "framer-motion"
 import LoginPage from "./components/LoginPage"
 import ChatPage from "./components/ChatPage"
 import SettingsPage from "./components/SettingsPage"
-import { isLoggedIn, fetchUserSettings } from "./api/client"
+import { isLoggedIn } from "./api/client"
 import { useModelMetaInit } from "./api/modelsDev"
-import { applyAccent, getTimeOfDayColour, getRandomPresetColour } from "./lib/theme"
 
 export default function App() {
   const [loggedIn, setLoggedIn] = useState(isLoggedIn)
   const [pendingSessionId, setPendingSessionId] = useState<string | null>(null)
   const [showSettings, setShowSettings] = useState(false)
 
-  useEffect(() => {
-    document.documentElement.classList.toggle(
-      "dark",
-      localStorage.getItem("webchat_theme") === "dark",
-    )
-  }, [])
-
   // Prime the Models.dev API cache on startup
   useModelMetaInit()
-
-  // Load user settings on mount (accent colour, theme, dynamic colour mode, blur)
-  useEffect(() => {
-    if (!loggedIn) return
-    fetchUserSettings()
-      .then((settings) => {
-        if (settings.theme) {
-          document.documentElement.classList.toggle("dark", settings.theme === "dark")
-          localStorage.setItem("webchat_theme", settings.theme)
-        }
-
-        const ext = settings.extra || {}
-        const mode = ext.color_mode || "static"
-
-        if (mode === "time") {
-          applyAccent(getTimeOfDayColour(new Date().getHours()))
-        } else if (mode === "message_count") {
-          applyAccent(getRandomPresetColour())
-        } else if (settings.accent_color) {
-          applyAccent(settings.accent_color)
-        }
-      })
-      .catch(() => {
-        // No saved settings — use defaults
-      })
-  }, [loggedIn])
 
   const handleAuthChange = () => {
     setLoggedIn(isLoggedIn())

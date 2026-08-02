@@ -33,48 +33,48 @@ function themeTokens(theme: "light" | "dark"): string {
   if (theme === "dark") {
     return `
       color-scheme: dark;
-      --background: oklch(0.08 0 0);
-      --foreground: oklch(0.9551 0 0);
-      --card: oklch(0.13 0.005 200);
-      --card-foreground: oklch(0.9551 0 0);
-      --popover: oklch(0.18 0.006 200);
-      --popover-foreground: oklch(0.9551 0 0);
-      --primary: oklch(0.8833 0.2282 147.0345);
-      --primary-foreground: oklch(0 0 0);
-      --secondary: oklch(0.22 0.004 200);
-      --secondary-foreground: oklch(0.9551 0 0);
-      --muted: oklch(0.22 0.004 200);
-      --muted-foreground: oklch(0.60 0 0);
-      --accent: oklch(0.3216 0.0929 146.2133);
-      --accent-foreground: oklch(0.9970 0 0);
-      --border: oklch(0.26 0.006 200);
-      --input: oklch(0.22 0.004 200);
-      --ring: oklch(0.8833 0.2282 147.0345);
-      --destructive: oklch(0.7859 0.1660 341.3487);
-      --destructive-foreground: oklch(1 0 0);
+      --background: rgb(2 2 2);
+      --foreground: rgb(240 240 240);
+      --card: rgb(6 8 8);
+      --card-foreground: rgb(240 240 240);
+      --popover: rgb(15 18 19);
+      --popover-foreground: rgb(240 240 240);
+      --primary: rgb(35 161 54);
+      --primary-foreground: rgb(0 0 0);
+      --secondary: rgb(25 27 27);
+      --secondary-foreground: rgb(240 240 240);
+      --muted: rgb(25 27 27);
+      --muted-foreground: rgb(128 128 128);
+      --accent: rgb(5 63 18);
+      --accent-foreground: rgb(254 254 254);
+      --border: rgb(33 37 37);
+      --input: rgb(25 27 27);
+      --ring: rgb(35 161 54);
+      --destructive: rgb(255 139 216);
+      --destructive-foreground: rgb(255 255 255);
     `
   }
   return `
     color-scheme: light;
-    --background: oklch(0.9940 0 0);
-    --foreground: oklch(0 0 0);
-    --card: oklch(1 0 0);
-    --card-foreground: oklch(0 0 0);
-    --popover: oklch(0.9911 0 0);
-    --popover-foreground: oklch(0 0 0);
-    --primary: oklch(0.8833 0.2282 147.0345);
-    --primary-foreground: oklch(0 0 0);
-    --secondary: oklch(0.9702 0 0);
-    --secondary-foreground: oklch(0.1344 0 0);
-    --muted: oklch(0.9702 0 0);
-    --muted-foreground: oklch(0.4386 0 0);
-    --accent: oklch(0.9962 0.0058 153.7789);
-    --accent-foreground: oklch(0.6712 0.2168 144.1256);
-    --border: oklch(0.9180 0 0);
-    --input: oklch(0.9401 0 0);
-    --ring: oklch(0.8833 0.2282 147.0345);
-    --destructive: oklch(0.7106 0.2415 342.3498);
-    --destructive-foreground: oklch(1 0 0);
+    --background: rgb(253 253 253);
+    --foreground: rgb(0 0 0);
+    --card: rgb(255 255 255);
+    --card-foreground: rgb(0 0 0);
+    --popover: rgb(252 252 252);
+    --popover-foreground: rgb(0 0 0);
+    --primary: rgb(35 161 54);
+    --primary-foreground: rgb(0 0 0);
+    --secondary: rgb(245 245 245);
+    --secondary-foreground: rgb(8 8 8);
+    --muted: rgb(245 245 245);
+    --muted-foreground: rgb(82 82 82);
+    --accent: rgb(251 255 252);
+    --accent-foreground: rgb(0 181 39);
+    --border: rgb(234 234 234);
+    --input: rgb(235 235 235);
+    --ring: rgb(35 161 54);
+    --destructive: rgb(255 80 202);
+    --destructive-foreground: rgb(255 255 255);
   `
 }
 
@@ -99,12 +99,12 @@ function artifactStyles(theme: "light" | "dark"): string {
     small, .muted { color: var(--muted-foreground); }
     a { color: var(--accent-foreground); }
     button, input, textarea, select { font: inherit; }
-    ::selection { background: color-mix(in oklch, var(--primary) 28%, transparent); }
+    ::selection { background: color-mix(in srgb, var(--primary) 28%, transparent); }
     .artifact-error {
-      border: 1px solid color-mix(in oklch, var(--destructive) 35%, transparent);
+      border: 1px solid color-mix(in srgb, var(--destructive) 35%, transparent);
       border-radius: var(--radius);
       color: var(--destructive);
-      background: color-mix(in oklch, var(--destructive) 8%, transparent);
+      background: color-mix(in srgb, var(--destructive) 8%, transparent);
       padding: 12px;
       white-space: pre-wrap;
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -116,7 +116,7 @@ function artifactStyles(theme: "light" | "dark"): string {
       border-radius: var(--radius);
       background: var(--card);
       color: var(--card-foreground);
-      box-shadow: 0 1px 2px color-mix(in oklch, black 6%, transparent);
+      box-shadow: 0 1px 2px color-mix(in srgb, black 6%, transparent);
     }
     .artifact-button {
       display: inline-flex;
@@ -138,7 +138,7 @@ function artifactStyles(theme: "light" | "dark"): string {
     .artifact-button:active { transform: translateY(1px); }
     .artifact-button:focus-visible {
       outline: none;
-      box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 35%, transparent);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 35%, transparent);
     }
     .artifact-button.secondary {
       border-color: transparent;
@@ -175,7 +175,7 @@ function artifactStyles(theme: "light" | "dark"): string {
     .artifact-input::placeholder { color: var(--muted-foreground); }
     .artifact-input:focus {
       border-color: var(--ring);
-      box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 22%, transparent);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 22%, transparent);
     }
   `
 }

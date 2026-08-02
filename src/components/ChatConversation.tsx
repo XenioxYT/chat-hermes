@@ -47,6 +47,7 @@ import {
 import type { ModelProvider } from "../api/client"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
+import { useThemeSettings } from "./theme/ThemeProvider"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 
   // ── Command panel configurations ──────────────────────────────────────────
@@ -162,9 +163,7 @@ export default function ChatConversation() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [toast, setToast] = useState<{ text: string; variant: string } | null>(null)
-  const [darkMode, setDarkMode] = useState(
-    () => localStorage.getItem("webchat_theme") === "dark",
-  )
+  const { isDark, setTheme } = useThemeSettings()
   const [exporting, setExporting] = useState(false)
   // Model state
   const [currentModel, setCurrentModel] = useState("")
@@ -336,12 +335,6 @@ export default function ChatConversation() {
       ta?.focus()
     })
   }, [])
-
-  // ── Theme sync ──────────────────────────────────────────────────────────
-  useEffect(() => {
-    document.documentElement.classList.toggle("dark", darkMode)
-    localStorage.setItem("webchat_theme", darkMode ? "dark" : "light")
-  }, [darkMode])
 
   const loadModelInfo = async () => {
     try {
@@ -1092,10 +1085,11 @@ export default function ChatConversation() {
             <Button
               variant="ghost"
               size="icon-sm"
-              onClick={() => setDarkMode((value) => !value)}
-              title="Toggle theme"
+              onClick={() => setTheme(isDark ? "light" : "dark")}
+              title={isDark ? "Switch to light theme" : "Switch to dark theme"}
+              aria-label={isDark ? "Switch to light theme" : "Switch to dark theme"}
             >
-              {darkMode ? (
+              {isDark ? (
                 <Sun className="size-4" />
               ) : (
                 <Moon className="size-4" />

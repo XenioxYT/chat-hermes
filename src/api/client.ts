@@ -1458,12 +1458,20 @@ export interface ExtraSettings {
   custom_colors?: string[]
   color_mode?: "static" | "time" | "message_count"
   blur_strength?: number
+  blur_overrides?: Partial<
+    Record<"glass" | "glass_heavy" | "backdrop" | "glass_input", number>
+  >
+  ca_strength?: number
+  ui_font?: "inter" | "google_sans" | "system" | "jetbrains_mono"
+  message_font?: "inter" | "google_sans" | "system" | "jetbrains_mono"
+  reasoning_font?: "inter" | "google_sans" | "system" | "jetbrains_mono"
+  reduced_motion?: boolean
 }
 
 export interface UserSettings {
   accent_color: string
   bg_color: string
-  theme: "dark" | "light"
+  theme: "dark" | "light" | "system"
   extra?: ExtraSettings
 }
 
@@ -1559,10 +1567,16 @@ export async function connectService(
 /**
  * Disconnect a service by connection ID.
  */
+export interface DisconnectConnectionResponse {
+  status: string
+  bulk_disconnected?: boolean
+  disconnected_count?: number
+}
+
 export async function disconnectConnection(
   connectionId: string,
-): Promise<void> {
-  await apiRequest(
+): Promise<DisconnectConnectionResponse> {
+  return apiRequest<DisconnectConnectionResponse>(
     `/api/connections/${encodeURIComponent(connectionId)}/disconnect`,
     { method: "POST" },
   )

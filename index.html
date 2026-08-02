@@ -11,80 +11,89 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Google+Sans&family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;700&display=swap"
       rel="stylesheet"
     />
+    <script>
+      /* Apply the last known appearance before React paints. The API refreshes
+         this cache later, but the user should never see the default green flash. */
+      (function () {
+        try {
+          var root = document.documentElement;
+          var raw = localStorage.getItem('webchat_theme_cache');
+          var cached = raw ? JSON.parse(raw) : {};
+          var theme = cached.theme || localStorage.getItem('webchat_theme') || 'dark';
+          var dark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          root.classList.toggle('dark', dark);
+          if (cached.reducedMotion === true) root.classList.add('reduce-motion');
+          var accent = cached.effectiveAccent || cached.baseAccent;
+          if (typeof accent === 'string' && /^[0-9.]+\s+[0-9.]+\s+-?[0-9.]+$/.test(accent)) {
+            var value = 'oklch(' + accent + ')';
+            ['--primary', '--ring', '--sidebar-primary', '--sidebar-ring', '--chart-1'].forEach(function (name) {
+              root.style.setProperty(name, value);
+            });
+          }
+          if (typeof cached.blurStrength === 'number' && isFinite(cached.blurStrength)) {
+            var blur = Math.max(0, Math.min(100, cached.blurStrength));
+            var overrides = cached.blurOverrides || {};
+            var ratios = { glass: 1, glass_heavy: 1.5, backdrop: 0.5, glass_input: 0.56 };
+            var vars = { glass: '--blur-glass', glass_heavy: '--blur-glass-heavy', backdrop: '--blur-backdrop', glass_input: '--blur-glass-input' };
+            Object.keys(vars).forEach(function (key) {
+              var px = overrides[key];
+              root.style.setProperty(vars[key], (typeof px === 'number' && isFinite(px) ? px : Math.round(blur * ratios[key])) + 'px');
+            });
+          }
+          if (typeof cached.caStrength === 'number' && isFinite(cached.caStrength) && cached.caStrength > 0) {
+            root.classList.add('refractive-ca');
+          }
+          var stacks = {
+            inter: 'Inter, ui-sans-serif, system-ui, sans-serif',
+            google_sans: '"Google Sans", Inter, ui-sans-serif, system-ui, sans-serif',
+            system: 'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+            jetbrains_mono: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace'
+          };
+          var fonts = cached.fonts || {};
+          if (stacks[fonts.ui]) root.style.setProperty('--font-sans', stacks[fonts.ui]);
+          if (stacks[fonts.message]) root.style.setProperty('--font-message', stacks[fonts.message]);
+          if (stacks[fonts.reasoning]) root.style.setProperty('--font-reasoning', stacks[fonts.reasoning]);
+        } catch (_) {}
+      }());
+    </script>
     <title>Hermes Chat</title>
   </head>
   <body class="min-h-dvh bg-background text-foreground antialiased">
     <svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
       <defs>
         <!--
-          The final backdrop stage. The ±6px base split applies everywhere.
-          A neutral-light gate then adds a ±12px extension only where all
-          three source channels are bright. That makes white and pale grey
-          refract further without increasing CA on saturated colours.
-          Foreground panel content is painted after this filter, untouched.
+          Simple RGB-split chromatic-aberration backdrop stage. The magnitude
+          is driven from JS via applyCaStrength() — each feOffset has data-ca
+          (red +1, blue −1) so dx = strength × CA_MAX_OFFSET × multiplier.
+          This simple split is intentionally used (not the feBlend/feComponentTransfer
+          neutral-light gate) because the complex form is a known trigger for
+          the Chromium backdrop-filter compositor bug that silently drops blur
+          on all glass surfaces. Defaults below are only the pre-mount flash;
+          React corrects them from cached settings before first paint.
         -->
         <filter id="ca-backdrop" primitiveUnits="userSpaceOnUse" x="-30%" y="-20%" width="160%" height="140%" color-interpolation-filters="sRGB">
-          <!-- Base ±6px RGB reconstruction for all sampled backdrop content. -->
           <feColorMatrix in="SourceGraphic" type="matrix" values="
             1 0 0 0 0
             0 0 0 0 0
             0 0 0 0 0
             0 0 0 1 0" result="red"/>
-          <feOffset in="red" dx="6" dy="0" result="red-shift"/>
+          <feOffset in="red" data-ca="1" dx="0.8" dy="0" result="red-shift"/>
           <feColorMatrix in="SourceGraphic" type="matrix" values="
             0 0 0 0 0
             0 0 0 0 0
             0 0 1 0 0
             0 0 0 1 0" result="blue"/>
-          <feOffset in="blue" dx="-6" dy="0" result="blue-shift"/>
+          <feOffset in="blue" data-ca="-1" dx="-0.8" dy="0" result="blue-shift"/>
           <feColorMatrix in="SourceGraphic" type="matrix" values="
             0 0 0 0 0
             0 1 0 0 0
             0 0 0 0 0
             0 0 0 1 0" result="green"/>
           <feComposite in="red-shift" in2="green" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="red-green"/>
-          <feComposite in="red-green" in2="blue-shift" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="base-ca"/>
-
-          <!-- Multiplying R × G × B makes a high value only for light, neutral pixels. -->
-          <feColorMatrix in="SourceGraphic" type="matrix" values="
-            1 0 0 0 0
-            1 0 0 0 0
-            1 0 0 0 0
-            0 0 0 1 0" result="red-value"/>
-          <feColorMatrix in="SourceGraphic" type="matrix" values="
-            0 1 0 0 0
-            0 1 0 0 0
-            0 1 0 0 0
-            0 0 0 1 0" result="green-value"/>
-          <feColorMatrix in="SourceGraphic" type="matrix" values="
-            0 0 1 0 0
-            0 0 1 0 0
-            0 0 1 0 0
-            0 0 0 1 0" result="blue-value"/>
-          <feBlend in="red-value" in2="green-value" mode="multiply" result="red-green-product"/>
-          <feBlend in="red-green-product" in2="blue-value" mode="multiply" result="neutral-light-product"/>
-          <feColorMatrix in="neutral-light-product" type="matrix" values="
-            0 0 0 0 0
-            0 0 0 0 0
-            0 0 0 0 0
-            1 0 0 0 0" result="neutral-light-alpha"/>
-          <!-- Fade in from roughly #ccc, reaching full intensity at white. -->
-          <feComponentTransfer in="neutral-light-alpha" result="white-mask">
-            <feFuncA type="linear" slope="3" intercept="-1.5"/>
-          </feComponentTransfer>
-
-          <!-- Add only the light-neutral parts at twice the normal displacement. -->
-          <feOffset in="red" dx="12" dy="0" result="red-wide"/>
-          <feOffset in="white-mask" dx="12" dy="0" result="red-wide-mask"/>
-          <feComposite in="red-wide" in2="red-wide-mask" operator="in" result="red-white-wide"/>
-          <feOffset in="blue" dx="-12" dy="0" result="blue-wide"/>
-          <feOffset in="white-mask" dx="-12" dy="0" result="blue-wide-mask"/>
-          <feComposite in="blue-wide" in2="blue-wide-mask" operator="in" result="blue-white-wide"/>
-          <feBlend in="base-ca" in2="red-white-wide" mode="screen" result="white-ca-red"/>
-          <feBlend in="white-ca-red" in2="blue-white-wide" mode="screen"/>
+          <feComposite in="red-green" in2="blue-shift" operator="arithmetic" k1="0" k2="1" k3="1" k4="0"/>
         </filter>
       </defs>
     </svg>

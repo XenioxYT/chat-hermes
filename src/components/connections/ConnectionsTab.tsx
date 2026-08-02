@@ -63,7 +63,7 @@ function ServiceIcon({ icon, color }: { icon: string; color: string }) {
   return (
     <div
       className="flex size-8 items-center justify-center rounded-lg"
-      style={{ background: `color-mix(in oklch, ${color} 15%, transparent)` }}
+      style={{ background: `color-mix(in srgb, ${color} 15%, transparent)` }}
     >
       <Icon className="size-4" style={{ color }} />
     </div>
@@ -104,7 +104,7 @@ function ProviderIcon({ providerId, color }: { providerId: string; color: string
     return (
       <div
         className="flex size-9 items-center justify-center rounded-xl overflow-hidden shrink-0"
-        style={{ background: `color-mix(in oklch, ${color} 18%, transparent)` }}
+        style={{ background: `color-mix(in srgb, ${color} 18%, transparent)` }}
       >
         <img src={favicon} alt="" className="size-5" />
       </div>
@@ -113,7 +113,7 @@ function ProviderIcon({ providerId, color }: { providerId: string; color: string
   return (
     <div
       className="flex size-9 items-center justify-center rounded-xl shrink-0"
-      style={{ background: `color-mix(in oklch, ${color} 18%, transparent)` }}
+      style={{ background: `color-mix(in srgb, ${color} 18%, transparent)` }}
     >
       <Globe className="size-5" style={{ color }} />
     </div>

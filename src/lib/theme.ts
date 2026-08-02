@@ -1,163 +1,336 @@
+export type ThemeMode = "dark" | "light" | "system"
+export type ColorMode = "static" | "time" | "message_count"
+export type FontKey = "inter" | "google_sans" | "system" | "jetbrains_mono"
+
+export interface FontSettings {
+  ui: FontKey
+  message: FontKey
+  reasoning: FontKey
+}
+
+export const DEFAULT_ACCENT = "0.62 0.18 145"
+export const DEFAULT_BLUR_STRENGTH = 32
+export const DEFAULT_FONT_SETTINGS: FontSettings = {
+  ui: "inter",
+  message: "inter",
+  reasoning: "inter",
+}
+
+export const FONT_OPTIONS: Array<{ key: FontKey; name: string; description: string }> = [
+  { key: "inter", name: "Inter", description: "Neutral, compact, and used by default" },
+  { key: "google_sans", name: "Google Sans", description: "Rounded and open, from Google Fonts" },
+  { key: "system", name: "System UI", description: "Use the operating system's interface font" },
+  { key: "jetbrains_mono", name: "JetBrains Mono", description: "Monospaced, useful for reasoning or dense text" },
+]
+
+const FONT_STACKS: Record<FontKey, string> = {
+  inter: 'Inter, ui-sans-serif, system-ui, sans-serif',
+  google_sans: '"Google Sans", Inter, ui-sans-serif, system-ui, sans-serif',
+  system: 'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+  jetbrains_mono: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+}
+
+export const ACCENT_PRESETS = [
+  { name: "Green", oklch: DEFAULT_ACCENT },
+  { name: "Teal", oklch: "0.62 0.14 185" },
+  { name: "Blue", oklch: "0.62 0.16 250" },
+  { name: "Purple", oklch: "0.62 0.16 285" },
+  { name: "Pink", oklch: "0.64 0.16 340" },
+  { name: "Red", oklch: "0.60 0.19 28" },
+  { name: "Orange", oklch: "0.67 0.17 55" },
+  { name: "Amber", oklch: "0.72 0.16 85" },
+]
+
 function rootElement(): HTMLElement {
   return document.documentElement
+}
+
+function normaliseHex(hex: string): string | null {
+  const raw = hex.trim().replace(/^#/, "")
+  if (/^[\da-f]{3}$/i.test(raw)) {
+    return `#${raw.split("").map((channel) => channel + channel).join("")}`.toLowerCase()
+  }
+  if (/^[\da-f]{6}$/i.test(raw)) return `#${raw.toLowerCase()}`
+  return null
+}
+
+function parseOklch(value: string): { L: number; C: number; H: number } | null {
+  if (typeof value !== "string") return null
+  let text = value.trim()
+  if (text.toLowerCase().startsWith("oklch(") && text.endsWith(")")) {
+    text = text.slice(6, -1).trim()
+  }
+  const parts = text.split(/[\s,]+/).filter(Boolean)
+  if (parts.length !== 3) return null
+  const L = Number.parseFloat(parts[0])
+  const C = Number.parseFloat(parts[1])
+  const H = Number.parseFloat(parts[2].replace(/deg$/, ""))
+  if (![L, C, H].every(Number.isFinite) || L < 0 || L > 1 || C < 0 || C > 0.5) return null
+  return { L, C, H }
+}
+
+export function isValidOklch(value: string): boolean {
+  return Boolean(parseOklch(value))
+}
+
+function srgbToLinear(channel: number): number {
+  return channel <= 0.04045 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4)
+}
+
+function linearToSrgb(channel: number): number {
+  const safe = Math.max(0, channel)
+  return safe <= 0.0031308 ? 12.92 * safe : 1.055 * Math.pow(safe, 1 / 2.4) - 0.055
+}
+
+function oklchToLinearRgb(L: number, C: number, H: number): [number, number, number] {
+  const hue = H * (Math.PI / 180)
+  const a = C * Math.cos(hue)
+  const b = C * Math.sin(hue)
+
+  // OKLab -> LMS -> linear sRGB.
+  const l_ = L + 0.3963377774 * a + 0.2158037573 * b
+  const m_ = L - 0.1055613458 * a - 0.0638541728 * b
+  const s_ = L - 0.0894841775 * a - 1.2914855480 * b
+  const l = l_ * l_ * l_
+  const m = m_ * m_ * m_
+  const s = s_ * s_ * s_
+
+  return [
+    +4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+  ]
+}
+
+function isInSrgbGamut(rgb: [number, number, number]): boolean {
+  return rgb.every((channel) => channel >= -0.00001 && channel <= 1.00001)
+}
+
+/** Convert a hex colour string to the compact OKLCH representation we persist. */
+export function hexToOklch(hex: string): string {
+  const normalised = normaliseHex(hex) || "#22c55e"
+  const r = srgbToLinear(Number.parseInt(normalised.slice(1, 3), 16) / 255)
+  const g = srgbToLinear(Number.parseInt(normalised.slice(3, 5), 16) / 255)
+  const b = srgbToLinear(Number.parseInt(normalised.slice(5, 7), 16) / 255)
+
+  const l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b
+  const m = 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b
+  const s = 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b
+  const l_ = Math.cbrt(l)
+  const m_ = Math.cbrt(m)
+  const s_ = Math.cbrt(s)
+
+  const L = 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_
+  const a = 1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_
+  const b_ = 0.0259040371 * l_ - 0.7827717662 * m_ + 0.8081957660 * s_
+  const C = Math.sqrt(a * a + b_ * b_)
+  const H = ((Math.atan2(b_, a) * (180 / Math.PI)) % 360 + 360) % 360
+
+  return `${L.toFixed(4)} ${C.toFixed(4)} ${H.toFixed(4)}`
+}
+
+/**
+ * Convert OKLCH to hex using chroma reduction rather than clipping each RGB
+ * channel independently. This preserves hue and lightness much better for
+ * saturated presets and custom colours.
+ */
+export function oklchToHex(oklch: string): string {
+  const parsed = parseOklch(oklch)
+  if (!parsed) return "#888888"
+  const { L, H } = parsed
+  let chroma = parsed.C
+  let rgb = oklchToLinearRgb(L, chroma, H)
+
+  if (!isInSrgbGamut(rgb)) {
+    let low = 0
+    let high = chroma
+    for (let i = 0; i < 24; i += 1) {
+      const middle = (low + high) / 2
+      const candidate = oklchToLinearRgb(L, middle, H)
+      if (isInSrgbGamut(candidate)) {
+        low = middle
+        rgb = candidate
+      } else {
+        high = middle
+      }
+    }
+    chroma = low
+    rgb = oklchToLinearRgb(L, chroma, H)
+  }
+
+  const toHex = (channel: number) => Math.round(Math.max(0, Math.min(1, linearToSrgb(channel))) * 255)
+    .toString(16)
+    .padStart(2, "0")
+  return `#${toHex(rgb[0])}${toHex(rgb[1])}${toHex(rgb[2])}`
+}
+
+function relativeLuminance(hex: string): number {
+  const normalised = normaliseHex(hex) || "#888888"
+  const channels = [0, 2, 4].map((offset) => srgbToLinear(Number.parseInt(normalised.slice(1 + offset, 3 + offset), 16) / 255))
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+}
+
+function contrastRatio(foreground: string, background: string): number {
+  const light = Math.max(relativeLuminance(foreground), relativeLuminance(background))
+  const dark = Math.min(relativeLuminance(foreground), relativeLuminance(background))
+  return (light + 0.05) / (dark + 0.05)
+}
+
+function readableForeground(oklch: string): string {
+  const background = oklchToHex(oklch)
+  return contrastRatio("#000000", background) >= contrastRatio("#ffffff", background)
+    ? "oklch(0 0 0)"
+    : "oklch(1 0 0)"
 }
 
 function mixedColour(accent: string, percentage: number, base: string): string {
   return `color-mix(in srgb, ${accent} ${percentage}%, ${base})`
 }
 
-// ── Colour space conversion helpers ─────────────────────────────────
-
-/** sRGB channel (0-1) to linear sRGB. */
-function srgbToLinear(c: number): number {
-  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
-}
-
-/** Linear sRGB channel back to sRGB. */
-function linearToSrgb(c: number): number {
-  return c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055
-}
-
-/** Convert a hex colour string (#rrggbb) to an OKLCH component string. */
-export function hexToOklch(hex: string): string {
-  const h = hex.replace(/^#/, "")
-  const r = parseInt(h.slice(0, 2), 16) / 255
-  const g = parseInt(h.slice(2, 4), 16) / 255
-  const b = parseInt(h.slice(4, 6), 16) / 255
-
-  const rL = srgbToLinear(r)
-  const gL = srgbToLinear(g)
-  const bL = srgbToLinear(b)
-
-  // Linear sRGB → LMS
-  const l = 0.4122214708 * rL + 0.5363325363 * gL + 0.0514459929 * bL
-  const m = 0.2119034982 * rL + 0.6806995451 * gL + 0.1073969566 * bL
-  const s = 0.0883024619 * rL + 0.2817188376 * gL + 0.6299787005 * bL
-
-  const l_ = Math.cbrt(l)
-  const m_ = Math.cbrt(m)
-  const s_ = Math.cbrt(s)
-
-  // LMS → OKLab
-  const L = 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_
-  const a = 1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_
-  const b_ = 0.0259040371 * l_ - 0.7827717662 * m_ + 0.8081957660 * s_
-
-  // OKLab → OKLCH
-  const c = Math.sqrt(a * a + b_ * b_)
-  const hDeg = Math.atan2(b_, a) * (180 / Math.PI)
-  const hNorm = ((hDeg % 360) + 360) % 360
-
-  return `${L.toFixed(4)} ${c.toFixed(4)} ${hNorm.toFixed(4)}`
-}
-
-/** Convert an OKLCH component string (\"L C H\") back to hex #rrggbb. */
-export function oklchToHex(oklch: string): string {
-  const parts = oklch.split(" ").filter(Boolean)
-  if (parts.length < 3) return "#888888"
-  const L = parseFloat(parts[0])
-  const C = parseFloat(parts[1])
-  const H = parseFloat(parts[2]) * (Math.PI / 180)
-
-  const a = C * Math.cos(H)
-  const b = C * Math.sin(H)
-
-  // OKLab → LMS⁻¹
-  const l_ = L + 0.3963377774 * a + 0.2158037573 * b
-  const m_ = L - 0.1055613458 * a - 0.0638541728 * b
-  const s_ = L - 0.0894841775 * a - 1.2914855480 * b
-
-  const lC = l_ * l_ * l_
-  const mC = m_ * m_ * m_
-  const sC = s_ * s_ * s_
-
-  // LMS → Linear sRGB
-  let rL = +4.0767416621 * lC - 3.3077115913 * mC + 0.2309699292 * sC
-  let gL = -1.2684380046 * lC + 2.6097574011 * mC - 0.3413193965 * sC
-  let bL = -0.0041960863 * lC - 0.7034186147 * mC + 1.7076147010 * sC
-
-  const clamp = (v: number) => Math.max(0, Math.min(255, v))
-  const to8 = (v: number) =>
-    clamp(Math.round(linearToSrgb(v) * 255))
-      .toString(16)
-      .padStart(2, "0")
-
-  return `#${to8(rL)}${to8(gL)}${to8(bL)}`
-}
-
-/** Get a hex approximation from the CSS-computed oklch() for the colour picker default. */
+/** Get a hex approximation from the computed --primary CSS value. */
 export function getCurrentAccentHex(): string {
-  const computed = getComputedStyle(document.documentElement)
-  const val = computed.getPropertyValue("--primary").trim()
-  // val is "oklch(L C H)" or the raw oklch string if set via JS
-  const match = val.match(/oklch\(([^)]+)\)/) || val.match(/^([\d.]+ [\d.]+ [\d.]+)/)
-  if (match) return oklchToHex(match[1])
-  return "#22c55e" // fallback green
+  const value = getComputedStyle(rootElement()).getPropertyValue("--primary").trim()
+  const match = value.match(/oklch\(([^)]+)\)/) || value.match(/^([\d.]+\s+[\d.]+\s+[\d.]+)/)
+  return match ? oklchToHex(match[1]) : "#22c55e"
 }
 
-// ── Blur strength ──────────────────────────────────────────────────
+// ── Blur and font application ──────────────────────────────────────────────
 
-/** Apply blur strength across all glass surfaces via CSS variables. */
-export function applyBlurStrength(px: number): void {
-  const a = Math.min(100, Math.max(0, px))
-  const root = rootElement()
-  // glass  = supplied value
-  // heavy  = supplied × 1.5  (clamped to 100)
-  // backdrop = supplied × 0.5 (rounded to nearest int)
-  root.style.setProperty("--blur-glass", `${a}px`)
-  root.style.setProperty("--blur-glass-heavy", `${Math.min(100, Math.round(a * 1.5))}px`)
-  root.style.setProperty("--blur-backdrop", `${Math.round(a * 0.5)}px`)
-  root.style.setProperty("--blur-glass-input", `${Math.round(a * 0.56)}px`)
-}
+export type BlurSurface = "glass" | "glass_heavy" | "backdrop" | "glass_input"
+export type BlurOverrides = { [K in BlurSurface]?: number }
 
-/** Reset blur to defaults (removes CSS variables so fallbacks apply). */
-export function resetBlurStrength(): void {
-  const root = rootElement()
-  root.style.removeProperty("--blur-glass")
-  root.style.removeProperty("--blur-glass-heavy")
-  root.style.removeProperty("--blur-backdrop")
-  root.style.removeProperty("--blur-glass-input")
-}
+export const DEFAULT_CA_STRENGTH = 0
+export const MAX_CA_STRENGTH = 100
+/** Max chromatic-aberration offset in px at strength 100 (reference: ~1.5px starts to glitch). */
+export const CA_MAX_OFFSET = 1.6
 
-// ── Dynamic colour helpers ─────────────────────────────────────────
-
-export const ACCENT_PRESETS = [
-  { name: "Green",   oklch: "0.65 0.22 147" },
-  { name: "Teal",    oklch: "0.65 0.18 180" },
-  { name: "Blue",    oklch: "0.60 0.20 240" },
-  { name: "Purple",  oklch: "0.60 0.20 280" },
-  { name: "Pink",    oklch: "0.65 0.22 330" },
-  { name: "Red",     oklch: "0.55 0.24 25" },
-  { name: "Orange",  oklch: "0.65 0.22 50" },
-  { name: "Amber",   oklch: "0.70 0.22 80" },
+export const BLUR_LAYERS: ReadonlyArray<{
+  key: BlurSurface
+  label: string
+  description: string
+  variable: string
+  ratio: number
+}> = [
+  { key: "glass", label: "Glass panels", description: "Cards and standard surfaces", variable: "--blur-glass", ratio: 1 },
+  { key: "glass_heavy", label: "Heavy glass", description: "Modals, dialogs and the settings overlay", variable: "--blur-glass-heavy", ratio: 1.5 },
+  { key: "backdrop", label: "Compact popovers", description: "Menus and small overlay surfaces", variable: "--blur-backdrop", ratio: 0.5 },
+  { key: "glass_input", label: "Message input", description: "The composer's glass panel", variable: "--blur-glass-input", ratio: 0.56 },
 ]
 
-/** Return the preset index for a given hour (0-23) — every 3 hours cycles through presets. */
-export function getTimeOfDayColour(hour: number): string {
-  const idx = Math.floor(hour / 3) % ACCENT_PRESETS.length
-  return ACCENT_PRESETS[idx].oklch
+export function clampBlurPx(value: number): number {
+  return Math.min(100, Math.max(0, Math.round(Number.isFinite(value) ? value : 0)))
 }
 
-/** Return a random preset colour (for new-conversation reset). */
-export function getRandomPresetColour(): string {
-  const idx = Math.floor(Math.random() * ACCENT_PRESETS.length)
-  return ACCENT_PRESETS[idx].oklch
+const BLUR_SURFACE_KEYS: readonly BlurSurface[] = ["glass", "glass_heavy", "backdrop", "glass_input"]
+
+/** Parse an untrusted blur_overrides payload into per-surface pixel values (0-100). */
+export function normaliseBlurOverrides(value: unknown): BlurOverrides {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {}
+  const source = value as Record<string, unknown>
+  const out: BlurOverrides = {}
+  for (const key of BLUR_SURFACE_KEYS) {
+    const raw = source[key]
+    if (typeof raw === "number" && Number.isFinite(raw)) out[key] = clampBlurPx(raw)
+  }
+  return out
 }
 
-// ── Existing accent application ────────────────────────────────────
+/** Effective pixel blur for one surface: an explicit override wins, otherwise master × ratio. */
+export function effectiveBlurPx(key: BlurSurface, master: number, overrides: BlurOverrides = {}): number {
+  const override = overrides[key]
+  if (override !== undefined && Number.isFinite(override)) return clampBlurPx(override)
+  const layer = BLUR_LAYERS.find((candidate) => candidate.key === key)
+  return clampBlurPx(master * (layer?.ratio ?? 1))
+}
+
+export function applyBlurStrength(px: number, overrides: BlurOverrides = {}): void {
+  const master = Math.min(100, Math.max(0, Number.isFinite(px) ? px : DEFAULT_BLUR_STRENGTH))
+  const root = rootElement()
+  for (const layer of BLUR_LAYERS) {
+    root.style.setProperty(layer.variable, `${effectiveBlurPx(layer.key, master, overrides)}px`)
+  }
+}
+
+export function resetBlurStrength(): void {
+  const root = rootElement()
+  for (const layer of BLUR_LAYERS) {
+    root.style.removeProperty(layer.variable)
+  }
+}
 
 /**
- * Apply the saved accent colour to both foreground controls and the semantic
- * surface tokens used by the sidebar and menus. The latter are deliberately
- * derived from the accent rather than set to the raw accent, so selected and
- * hover surfaces remain subtle in both themes.
+ * Enable/disable the chromatic-aberration backdrop stage and set its magnitude.
+ * Strength 0 removes the `refractive-ca` class (pure native blur). The SVG
+ * filter in index.html carries `data-ca` multipliers on its feOffset elements
+ * (e.g. red +1, blue −1); each offset is set to strength × CA_MAX_OFFSET × multiplier.
  */
+export function applyCaStrength(strength: number): void {
+  const clamped = Math.max(0, Math.min(MAX_CA_STRENGTH, Number.isFinite(strength) ? strength : DEFAULT_CA_STRENGTH))
+  const root = rootElement()
+  root.classList.toggle("refractive-ca", clamped > 0)
+  const offset = (clamped / MAX_CA_STRENGTH) * CA_MAX_OFFSET
+  const filter = document.getElementById("ca-backdrop")
+  if (!filter) return
+  const nodes = Array.from(filter.querySelectorAll<SVGFEOffsetElement>("feOffset"))
+  for (const node of nodes) {
+    const multiplier = Number(node.getAttribute("data-ca") ?? 0)
+    if (Number.isFinite(multiplier)) {
+      node.setAttribute("dx", `${(offset * multiplier).toFixed(2)}`)
+    }
+  }
+}
+
+export function resetCaStrength(): void {
+  applyCaStrength(DEFAULT_CA_STRENGTH)
+}
+
+export function applyFontSettings(fonts: FontSettings): void {
+  const root = rootElement()
+  root.style.setProperty("--font-sans", FONT_STACKS[fonts.ui] || FONT_STACKS.inter)
+  root.style.setProperty("--font-message", FONT_STACKS[fonts.message] || FONT_STACKS.inter)
+  root.style.setProperty("--font-reasoning", FONT_STACKS[fonts.reasoning] || FONT_STACKS.inter)
+}
+
+export function getFontStack(font: FontKey): string {
+  return FONT_STACKS[font] || FONT_STACKS.inter
+}
+
+// ── Dynamic colour helpers ──────────────────────────────────────────────────
+
+export function getPalette(customColours: string[] = []): string[] {
+  const validCustom = customColours.filter((colour) => Boolean(parseOklch(colour)))
+  return validCustom.length > 0 ? validCustom : ACCENT_PRESETS.map((preset) => preset.oklch)
+}
+
+export function getTimeOfDayColour(hour: number, palette: string[] = getPalette()): string {
+  const safePalette = palette.length > 0 ? palette : [DEFAULT_ACCENT]
+  const index = Math.floor(((hour % 24) + 24) % 24 / 3) % safePalette.length
+  return safePalette[index]
+}
+
+export function getRandomPresetColour(): string {
+  return ACCENT_PRESETS[Math.floor(Math.random() * ACCENT_PRESETS.length)].oklch
+}
+
+export function getNextTimeTransition(now = new Date()): { hours: number; minutes: number } {
+  const minutesSinceMidnight = now.getHours() * 60 + now.getMinutes()
+  const nextBlock = (Math.floor(minutesSinceMidnight / 180) + 1) * 180
+  const minutesUntil = (nextBlock - minutesSinceMidnight + 24 * 60) % (24 * 60) || 24 * 60
+  return { hours: Math.floor(minutesUntil / 60), minutes: minutesUntil % 60 }
+}
+
+export function getAccentName(oklch: string): string {
+  const preset = ACCENT_PRESETS.find((candidate) => candidate.oklch === oklch)
+  return preset?.name || "Saved colour"
+}
+
+// ── Accent application ──────────────────────────────────────────────────────
+
 export function applyAccent(oklch: string): void {
   const root = rootElement()
   const accent = `oklch(${oklch})`
-  const dark = root.classList.contains("dark")
+  const foreground = readableForeground(oklch)
 
-  // Core accent tokens.
   for (const variable of [
     "--primary",
     "--ring",
@@ -168,40 +341,18 @@ export function applyAccent(oklch: string): void {
     root.style.setProperty(variable, accent)
   }
 
-  // Surface tokens were previously left at their green defaults. That made
-  // sidebar badges, active sessions, search fields, and menu hovers ignore
-  // the selected accent colour.
-  root.style.setProperty(
-    "--accent",
-    mixedColour(accent, dark ? 24 : 8, "var(--background)"),
-  )
-  root.style.setProperty(
-    "--accent-foreground",
-    dark ? "var(--foreground)" : accent,
-  )
-  root.style.setProperty(
-    "--secondary",
-    mixedColour(accent, dark ? 42 : 8, "var(--background)"),
-  )
-  root.style.setProperty(
-    "--secondary-foreground",
-    dark ? "var(--foreground)" : accent,
-  )
-  root.style.setProperty(
-    "--sidebar-accent",
-    mixedColour(accent, dark ? 30 : 8, "var(--sidebar)"),
-  )
-  root.style.setProperty(
-    "--sidebar-accent-foreground",
-    dark ? accent : "var(--sidebar-foreground)",
-  )
-  root.style.setProperty(
-    "--sidebar-border",
-    mixedColour(accent, dark ? 12 : 8, "var(--input)"),
-  )
+  for (const variable of ["--primary-foreground", "--sidebar-primary-foreground", "--accent-foreground", "--secondary-foreground"]) {
+    root.style.setProperty(variable, foreground)
+  }
+
+  const dark = root.classList.contains("dark")
+  root.style.setProperty("--accent", mixedColour(accent, dark ? 24 : 8, "var(--background)"))
+  root.style.setProperty("--secondary", mixedColour(accent, dark ? 42 : 8, "var(--background)"))
+  root.style.setProperty("--sidebar-accent", mixedColour(accent, dark ? 30 : 8, "var(--sidebar)"))
+  root.style.setProperty("--sidebar-border", mixedColour(accent, dark ? 12 : 8, "var(--input)"))
+  root.style.setProperty("--glow-primary", mixedColour(accent, 72, "transparent"))
 }
 
-/** Recalculate accent-derived surface tokens after changing light/dark mode. */
 export function reapplyAccent(oklch: string): void {
   applyAccent(oklch)
 }
@@ -214,13 +365,15 @@ export function resetAccent(): void {
     "--sidebar-primary",
     "--sidebar-ring",
     "--chart-1",
-    "--accent",
+    "--primary-foreground",
+    "--sidebar-primary-foreground",
     "--accent-foreground",
-    "--secondary",
     "--secondary-foreground",
+    "--accent",
+    "--secondary",
     "--sidebar-accent",
-    "--sidebar-accent-foreground",
     "--sidebar-border",
+    "--glow-primary",
   ]) {
     root.style.removeProperty(variable)
   }

@@ -255,7 +255,7 @@ export default function SlashCommandMenu({
             className="refractive-backdrop sticky top-0 z-10 px-3 py-2 border-b border-border/30"
             style={{
               background:
-                "color-mix(in oklch, var(--popover) 70%, transparent)",
+                "color-mix(in srgb, var(--popover) 70%, transparent)",
             }}
           >
             <span className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground/70">
@@ -338,7 +338,7 @@ export default function SlashCommandMenu({
             className="refractive-backdrop sticky bottom-0 px-3 py-1.5 border-t border-border/20"
             style={{
               background:
-                "color-mix(in oklch, var(--popover) 60%, transparent)",
+                "color-mix(in srgb, var(--popover) 60%, transparent)",
             }}
           >
             <span className="text-[10px] text-muted-foreground/40">

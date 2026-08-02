@@ -32,13 +32,7 @@ import {
   getLastTtftTiming,
 } from "../api/client"
 import type { ModelInfo, ModelProvider } from "../api/client"
-import { fetchUserSettings } from "../api/client"
-import {
-  applyAccent,
-  getTimeOfDayColour,
-  getRandomPresetColour,
-  applyBlurStrength,
-} from "../lib/theme"
+import { useThemeSettings } from "./theme/ThemeProvider"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -157,7 +151,7 @@ export default function ChatPage({
   const [error, setError] = useState<string | null>(null)
   const [toast, setToast] = useState<{ text: string; variant: string } | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(true)
-  const [darkMode, setDarkMode] = useState(() => localStorage.getItem("webchat_theme") === "dark")
+  const { isDark, setTheme, beginSession, recordCompletedTurn } = useThemeSettings()
 
   // Model state
   const [currentModel, setCurrentModel] = useState("")
@@ -235,11 +229,6 @@ export default function ChatPage({
   const [user, setUser] = useState(getStoredUser)
   const isAdmin = user?.role === "admin"
 
-  // ── Dynamic colour / message count ──
-  const prevSessionIdRef = useRef<string | null>(null)
-  const [messageCount, setMessageCount] = useState(0)
-  const [colorMode, setColorMode] = useState<"static" | "time" | "message_count">("static")
-  const [customPalette, setCustomPalette] = useState<string[]>([])
   const [showUsagePanel, setShowUsagePanel] = useState(false)
   const [usagePanelDefaultTab, setUsagePanelDefaultTab] = useState<string>("overview")
 
@@ -427,82 +416,12 @@ export default function ChatPage({
     return () => window.removeEventListener("hashchange", handleHash)
   }, [])
 
-  // ── Dark mode effect ──────────────────────────────────────────────────────────
+  // The ThemeProvider owns theme, accent, dynamic colour, blur, and font state.
+  // Resetting this here also applies the first message-count colour immediately
+  // when a conversation is opened or a new one is started.
   useEffect(() => {
-    document.documentElement.classList.toggle("dark", darkMode)
-    localStorage.setItem("webchat_theme", darkMode ? "dark" : "light")
-  }, [darkMode])
-
-  // ── Dynamic colour: load settings on mount ─────────────────────────────────────
-  useEffect(() => {
-    fetchUserSettings().then((s) => {
-      const ext = s.extra || {}
-      const mode = ext.color_mode || "static"
-      setColorMode(mode)
-      setCustomPalette(ext.custom_colors || [])
-      if (ext.blur_strength !== undefined) applyBlurStrength(ext.blur_strength)
-    }).catch(() => {})
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
-
-  // ── Dynamic colour: listen for settings changes from AppearanceTab ──────────────
-  useEffect(() => {
-    const handler = () => {
-      fetchUserSettings().then((s) => {
-        const ext = s.extra || {}
-        const mode = ext.color_mode || "static"
-        setColorMode(mode)
-        setCustomPalette(ext.custom_colors || [])
-        if (ext.blur_strength !== undefined) applyBlurStrength(ext.blur_strength)
-
-        if (mode === "time") {
-          applyAccent(getTimeOfDayColour(new Date().getHours()))
-        } else if (mode === "message_count") {
-          applyAccent(getRandomPresetColour())
-        }
-      }).catch(() => {})
-    }
-    window.addEventListener("user-settings-changed", handler)
-    return () => window.removeEventListener("user-settings-changed", handler)
-  }, [])
-
-  // ── Dynamic colour: time-of-day cycling (every 15 minutes) ──────────────────────
-  useEffect(() => {
-    if (colorMode !== "time") return
-    const tick = () => {
-      applyAccent(getTimeOfDayColour(new Date().getHours()))
-    }
-    tick()
-    const interval = setInterval(tick, 15 * 60 * 1000)
-    return () => clearInterval(interval)
-  }, [colorMode])
-
-  // ── Dynamic colour: session change resets count (message_count mode) ──────────
-  useEffect(() => {
-    if (colorMode !== "message_count") return
-    const prev = prevSessionIdRef.current
-    if (activeSessionId !== prev) {
-      prevSessionIdRef.current = activeSessionId
-      setMessageCount(0)
-    }
-  }, [activeSessionId, colorMode])
-
-  // ── Dynamic colour: message count cycles through preset colours ────────────────
-  useEffect(() => {
-    if (colorMode !== "message_count") return
-    if (messageCount === 0) return
-    const idx = (messageCount - 1) % 8
-    const colours = [
-      "0.65 0.22 147",
-      "0.60 0.20 240",
-      "0.60 0.20 280",
-      "0.65 0.22 330",
-      "0.55 0.24 25",
-      "0.65 0.22 50",
-      "0.70 0.22 80",
-      "0.65 0.18 180",
-    ]
-    applyAccent(colours[idx])
-  }, [messageCount, colorMode])
+    beginSession(activeSessionId)
+  }, [activeSessionId, beginSession])
 
   const loadSessions = useCallback(async (options: {
     reset?: boolean
@@ -1394,6 +1313,9 @@ export default function ChatPage({
           ...sessionMessages,
           assistantMessage,
         ])
+        // Message-count colour mode is defined in terms of completed assistant
+        // responses, not keystrokes or tool calls.
+        recordCompletedTurn()
         // Populate the page cursor so the cross-tab poll's loadNewerMessages
         // doesn't fall through to loadMessages (which would replace the
         // locally-committed message with a DB fetch and cause a visible flash).
@@ -1448,9 +1370,6 @@ export default function ChatPage({
         setActiveSessionId(finalSessionId)
       }
 
-      // ── Increment message count for dynamic colour mode ──
-      setMessageCount((c) => c + 1)
-
       const t_loadSessions = performance.now()
       await loadSessions({ reset: true })
       console.log(`[TTFT-handleSend] loadSessions() took ${(performance.now() - t_loadSessions).toFixed(0)}ms`)
@@ -1469,7 +1388,7 @@ export default function ChatPage({
       setLoading(false)
       updateStreamingState(false)
     }
-  }, [input, loading, activeSessionId, forceUpdate, resetStreamingBuffers])
+  }, [input, loading, activeSessionId, forceUpdate, resetStreamingBuffers, recordCompletedTurn])
 
   const handleStop = useCallback(async () => {
     const sessionId = activeSessionId
@@ -2002,10 +1921,11 @@ export default function ChatPage({
             <Button
               variant="ghost"
               size="icon-sm"
-              onClick={() => setDarkMode((value) => !value)}
-              title="Toggle theme"
+              onClick={() => setTheme(isDark ? "light" : "dark")}
+              title={isDark ? "Switch to light theme" : "Switch to dark theme"}
+              aria-label={isDark ? "Switch to light theme" : "Switch to dark theme"}
             >
-              {darkMode ? <Sun className="size-4" /> : <Moon className="size-4" />}
+              {isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}
             </Button>
             {user && (
               <span className="header-user-info">

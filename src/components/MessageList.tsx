@@ -688,32 +688,64 @@ function initialThinkingLabel(candidate: ThinkingLabelCandidate, streaming: bool
   return candidate.text
 }
 
+function textFromBlocks(blocks?: any[], separator = ""): string {
+  if (!Array.isArray(blocks)) return ""
+  return blocks
+    .filter((block) => block?.type === "text" && typeof block.content === "string" && block.content)
+    .map((block) => block.content as string)
+    .join(separator)
+}
+
+function isWaitingThinking(text: string): boolean {
+  return text.trim() === "Waiting for Hermes to start responding..."
+}
+
+/**
+ * Combine the frozen block history with the active streaming tail.
+ *
+ * ChatPage deliberately publishes blocks only at tool boundaries, while
+ * `thinking` contains the current text block. ChatConversation can publish a
+ * full block timeline, so avoid appending the same full thinking trace twice.
+ */
+function composeThinkingText(thinking: string, blocks: any[] | undefined, streaming: boolean): string {
+  const blockText = textFromBlocks(blocks)
+  const labelledBlockText = textFromBlocks(blocks, "\n\n")
+  if (!streaming) return labelledBlockText || thinking || ""
+
+  const activeThinking = thinking || ""
+  if (!activeThinking.trim() || isWaitingThinking(activeThinking)) {
+    return labelledBlockText || activeThinking
+  }
+
+  const blockContainsFullThinking =
+    blockText.length > 0 &&
+    (blockText === activeThinking || normalizeLabelText(blockText) === normalizeLabelText(activeThinking))
+
+  if (blockContainsFullThinking || !blockText) return labelledBlockText || activeThinking
+  return `${labelledBlockText}\n\n${activeThinking}`
+}
+
+function hasActiveThinkingTail(thinking: string, blocks: any[] | undefined, streaming: boolean): boolean {
+  if (!streaming || !thinking.trim() || isWaitingThinking(thinking)) return false
+
+  const blockText = textFromBlocks(blocks)
+  if (!blockText) return true
+
+  return !(
+    blockText === thinking ||
+    normalizeLabelText(blockText) === normalizeLabelText(thinking)
+  )
+}
+
 /**
  * Build a live preview label for the reasoning disclosure.
  *
- * The label always tracks the reasoning prose — tool calls are not promoted
- * into the preview because they already render as bubbles in the expanded
- * panel and would otherwise cause distracting flickers each time a new tool
- * call lands.
- *
- * Right after a tool call, the newest paragraph can be only a few characters.
- * Rather than sliding a rolling window over the transcript (which produced
- * "...overlap" labels that visually duplicated the previous preview), we hold
- * on to the most recent *complete* paragraph until the new one is substantial.
+ * The label follows the combined frozen reasoning history and active streaming
+ * tail. Tool calls are shown separately by `deriveToolActivity` while they are
+ * pending, so they do not need to be inserted into the reasoning preview.
  */
 function extractThinkingLabel(thinking: string, blocks?: any[], streaming = true): ThinkingLabelCandidate {
-  // Concatenate every text block (in order) so paragraph history survives the
-  // tool-call boundaries that split the reasoning into fresh blocks.
-  let combined = ""
-  if (blocks && blocks.length > 0) {
-    for (const block of blocks) {
-      if (block?.type === "text" && block?.content) {
-        if (combined) combined += "\n\n"
-        combined += block.content
-      }
-    }
-  }
-  if (!combined) combined = thinking || ""
+  const combined = composeThinkingText(thinking, blocks, streaming)
 
   // Codex emits concise action names as standalone **bold** headings. They are
   // semantically useful even when below the normal prose-preview threshold.
@@ -741,16 +773,14 @@ function extractThinkingLabel(thinking: string, blocks?: any[], streaming = true
     return { text: truncateHead(latest, 75), immediate: false }
   }
 
-  // Latest paragraph is still partial — keep showing the most recent
-  // paragraph that already has enough substance, so the label never devolves
-  // into a single-word fragment or an ellipsis-prefixed overlap.
+  // Latest paragraph is still partial. Keep showing the most recent paragraph
+  // that already has enough substance until the active paragraph is useful.
   for (let i = paragraphs.length - 2; i >= 0; i--) {
     if (paragraphs[i].length >= THINKING_LABEL_MIN_CHARS) {
       return { text: truncateHead(paragraphs[i], 75), immediate: false }
     }
   }
 
-  // No paragraph has reached the minimum yet — show whatever we have.
   return { text: truncateHead(latest, 75), immediate: false }
 }
 
@@ -986,13 +1016,16 @@ function describeToolCall(interaction: ChatInteraction): ToolActivityDescription
 /**
  * Tool results do not currently have a separate block in the webchat stream.
  * A trailing contiguous run of tool_call blocks therefore represents the
- * pending tool group: a reasoning text block closes the previous group.
+ * pending tool group until a real active reasoning tail appears.
  */
 function getTrailingToolCalls(
   blocks: any[] | undefined,
+  hasActiveThinking: boolean,
   streaming: boolean,
 ): ChatInteraction[] {
-  if (!streaming || !Array.isArray(blocks) || blocks.length === 0) return []
+  if (!streaming || hasActiveThinking || !Array.isArray(blocks) || blocks.length === 0) {
+    return []
+  }
 
   const pending: ChatInteraction[] = []
   for (let index = blocks.length - 1; index >= 0; index -= 1) {
@@ -1011,8 +1044,12 @@ function getTrailingToolCalls(
   })
 }
 
-function deriveToolActivity(blocks: any[] | undefined, streaming: boolean): ToolActivity | null {
-  const activeCalls = getTrailingToolCalls(blocks, streaming)
+function deriveToolActivity(
+  blocks: any[] | undefined,
+  hasActiveThinking: boolean,
+  streaming: boolean,
+): ToolActivity | null {
+  const activeCalls = getTrailingToolCalls(blocks, hasActiveThinking, streaming)
   if (activeCalls.length === 0) return null
 
   const descriptions = activeCalls.map(describeToolCall)
@@ -1241,9 +1278,7 @@ const ThinkingDisclosure = React.memo(function ThinkingDisclosure({
 }) {
   const [open, setOpen] = useState(false)
   const labelCandidate = useMemo(
-    // During a stream, `thinking` is deliberately bounded. Avoid rebuilding a
-    // label from every historical block on each SSE event.
-    () => extractThinkingLabel(thinking, streaming ? undefined : blocks, streaming),
+    () => extractThinkingLabel(thinking, blocks, streaming),
     [thinking, blocks, streaming],
   )
   const [displayedLabel, setDisplayedLabel] = useState(() =>
@@ -1253,9 +1288,10 @@ const ThinkingDisclosure = React.memo(function ThinkingDisclosure({
   const pendingLabelRef = useRef(labelCandidate)
   const labelTimerRef = useRef<number | null>(null)
   const lastLabelUpdateRef = useRef(0)
+  const hasLiveThinking = hasActiveThinkingTail(thinking, blocks, streaming)
   const toolActivity = useMemo(
-    () => deriveToolActivity(blocks, streaming),
-    [blocks, streaming],
+    () => deriveToolActivity(blocks, hasLiveThinking, streaming),
+    [blocks, hasLiveThinking, streaming],
   )
   const ActivityIcon = toolActivity?.icon || Sparkles
   const activityKey = toolActivity?.key || `reasoning:${displayedLabel}`
@@ -1934,7 +1970,7 @@ function MessageRow({
       <div className="flex max-w-[85%] flex-col items-end gap-2 sm:max-w-[72%]">
         <div className="rounded-2xl rounded-br-md bg-primary px-4 py-3 text-sm leading-6 text-primary-foreground shadow-sm">
           <AttachmentList attachments={message.attachments} />
-          <p className="whitespace-pre-wrap break-words">{message.content}</p>
+          <p className="message-content whitespace-pre-wrap break-words">{message.content}</p>
         </div>
         <div className="flex items-center gap-2 pr-1 text-xs text-muted-foreground">
           <span>{formatTime(message.timestamp)}</span>
@@ -1961,7 +1997,7 @@ function MessageRow({
             </Badge>
           </div>
         )}
-        <div className="min-w-0">
+        <div className="message-content min-w-0">
           {/* The reasoning disclosure belongs to the complete assistant turn,
               not an individual response variant. Its inputs are message-scoped,
               so changing < 1/N > can only change the response text below it. */}
