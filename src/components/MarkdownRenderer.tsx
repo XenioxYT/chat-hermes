@@ -38,7 +38,7 @@ interface MarkdownRendererProps {
   /** The markdown content to render */
   content: string
   /** Called when an artifact sidebar button is clicked */
-  onArtifactSidebar?: (code: string, language: string) => void
+  onArtifactSidebar?: (code: string, language: string, title?: string) => void
   /** Optional rewriter for image srcs (e.g. resolving relative paths) */
   rewriteImageSrc?: (src: string) => string
 }
@@ -48,15 +48,40 @@ function normalizeFenceLanguage(className?: string): string {
   return match ? match[1].toLowerCase() : ""
 }
 
-function normalizeArtifactLanguage(language: string): string | null {
-  const normalized = language.replace(/:/g, "-")
-  if (["artifact", "artifact-react", "artifact-tsx", "artifact-jsx", "artifact-shadcn"].includes(normalized)) {
-    return "artifact-react"
+interface ArtifactInfo {
+  kind: "react" | "html"
+  language: "artifact-react" | "artifact-html"
+  title?: string
+}
+
+/**
+ * Parse an artifact fence. react-markdown truncates the code element's
+ * className to the first whitespace-delimited token (e.g. `language-artifact-react:`),
+ * so the kind is read from that token (trailing colons stripped) and the title
+ * from the hast node's `data.meta` — which holds the remainder of the fence
+ * info string, e.g. ```artifact-react: Pricing Dashboard.
+ */
+function parseArtifactInfo(className?: string, meta?: unknown): ArtifactInfo | null {
+  const token = String(className || "")
+    .replace(/^language-/, "")
+    .replace(/[:;\s]+$/, "")
+    .trim()
+    .toLowerCase()
+  const isHtml = token === "artifact-html"
+  const isArtifact =
+    token === "artifact" ||
+    token === "artifact-react" ||
+    token === "artifact-tsx" ||
+    token === "artifact-jsx" ||
+    token === "artifact-shadcn" ||
+    isHtml
+  if (!isArtifact) return null
+  const title = typeof meta === "string" ? meta.trim() || undefined : undefined
+  return {
+    kind: isHtml ? "html" : "react",
+    language: isHtml ? "artifact-html" : "artifact-react",
+    title,
   }
-  if (["artifact-html"].includes(normalized)) {
-    return "artifact-html"
-  }
-  return null
 }
 
 // ---------------------------------------------------------------------------
@@ -389,27 +414,36 @@ function TaskListItem({
 function ArtifactCard({
   code,
   language,
+  title,
   onOpen,
 }: {
   code: string
   language: string
-  onOpen?: (code: string, language: string) => void
+  title?: string
+  onOpen?: (code: string, language: string, title?: string) => void
 }) {
+  const open = () => onOpen?.(code, language, title)
   return (
-    <div className="my-3 flex items-center justify-between gap-3 rounded-xl border border-border/70 bg-card px-4 py-3 shadow-sm">
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={open}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault()
+          open()
+        }
+      }}
+      className="group my-3 flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-border/70 bg-card px-4 py-3 shadow-sm transition-colors hover:border-border hover:bg-accent/50"
+    >
       <div className="min-w-0">
-        <p className="text-sm font-medium text-foreground">Interactive artifact</p>
+        <p className="truncate text-sm font-medium text-foreground">{title ?? "Untitled artifact"}</p>
         <p className="truncate text-xs text-muted-foreground">Open in the artifact sidebar</p>
       </div>
-      <button
-        type="button"
-        onClick={() => onOpen?.(code, language)}
-        disabled={!onOpen}
-        className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border/60 bg-background/50 px-2.5 py-1.5 text-xs text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        <PanelRightOpen className="size-3.5" />
+      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border/60 bg-background/50 px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors group-hover:border-border/60 group-hover:bg-accent">
+        <PanelRightOpen className="size-4" />
         Open
-      </button>
+      </span>
     </div>
   )
 }
@@ -464,9 +498,9 @@ export default function MarkdownRenderer({ content, onArtifactSidebar, rewriteIm
                 </Suspense>
               )
             }
-            const artifactLanguage = normalizeArtifactLanguage(language)
-            if (artifactLanguage) {
-              return <ArtifactCard code={code} language={artifactLanguage} onOpen={onArtifactSidebar} />
+            const artifactInfo = parseArtifactInfo(className, props.node?.data?.meta)
+            if (artifactInfo) {
+              return <ArtifactCard code={code} language={artifactInfo.language} title={artifactInfo.title} onOpen={onArtifactSidebar} />
             }
             // Fenced code blocks have a className; inline code doesn't
             return language ? (

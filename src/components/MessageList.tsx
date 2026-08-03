@@ -52,7 +52,7 @@ interface MessageListProps {
   messages: ChatMessage[]
   sessionId?: string
   onAction?: (interactionId: string, value: string) => Promise<void> | void
-  onArtifactSidebar?: (code: string, language: string) => void
+  onArtifactSidebar?: (code: string, language: string, title?: string) => void
   onPreviewFile?: (file: PreviewFile) => void
   onEdit?: (id: string) => void
   onDelete?: (id: string) => void
@@ -1440,7 +1440,7 @@ const InlineMediaRenderer = React.memo(function InlineMediaRenderer({
   onPreviewFile,
 }: {
   segments: MediaSegment[]
-  onArtifactSidebar?: (code: string, language: string) => void
+  onArtifactSidebar?: (code: string, language: string, title?: string) => void
   onPreviewFile?: (file: PreviewFile) => void
 }) {
   return (
@@ -1647,7 +1647,7 @@ function InteractionPanel({
 }: {
   interaction: ChatInteraction
   onAction?: (interactionId: string, value: string) => Promise<void> | void
-  onArtifactSidebar?: (code: string, language: string) => void
+  onArtifactSidebar?: (code: string, language: string, title?: string) => void
 }) {
   const [pendingValue, setPendingValue] = useState<string | null>(null)
   const [freeText, setFreeText] = useState("")
@@ -1916,7 +1916,7 @@ function MessageRow({
   message: ChatMessage
   sessionId?: string
   onAction?: (interactionId: string, value: string) => Promise<void> | void
-  onArtifactSidebar?: (code: string, language: string) => void
+  onArtifactSidebar?: (code: string, language: string, title?: string) => void
   onPreviewFile?: (file: PreviewFile) => void
   onEdit?: (id: string) => void
   onDelete?: (id: string) => void

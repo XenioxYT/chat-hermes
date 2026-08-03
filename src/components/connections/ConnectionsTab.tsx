@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react"
 import { AnimatePresence, motion } from "framer-motion"
-import { Bot, Check, Cable, Unplug, Globe, Mail, Calendar, Cloud, CheckSquare, Github, Music, Image, FileText, Youtube, Sparkles, AlertCircle, Link, Settings2, Eye, EyeOff, ExternalLink, ChevronDown, Database, Users, Gamepad2 } from "lucide-react"
+import { Bot, Check, Cable, Unplug, Globe, Mail, Calendar, Cloud, CheckSquare, Github, Music, Image, FileText, Youtube, Sparkles, AlertCircle, Link, Settings2, Eye, EyeOff, ExternalLink, ChevronDown, Database, Users, Gamepad2, MessageCircle, RefreshCw, Clock, AlertTriangle } from "lucide-react"
 import { Card } from "../ui/card"
 import { Button } from "../ui/button"
 import { Badge } from "../ui/badge"
@@ -19,6 +19,7 @@ import {
   fetchConnections,
   connectService,
   disconnectConnection,
+  refreshConnection,
   getProviderCredentials,
   setProviderCredentials,
   linkAllServices,
@@ -26,6 +27,7 @@ import {
 
 const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   mail: Mail,
+  message: MessageCircle,
   calendar: Calendar,
   cloud: Cloud,
   "check-square": CheckSquare,
@@ -40,23 +42,30 @@ const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   gamepad: Gamepad2,
 }
 
-/** Provider favicon URLs */
+/** Provider favicon URLs — s2 favicon service for providers whose direct icons 404/403 */
 const PROVIDER_FAVICONS: Record<string, string> = {
   google: "https://www.google.com/favicon.ico",
-  microsoft: "https://www.microsoft.com/favicon.ico",
+  microsoft: "https://www.google.com/s2/favicons?domain=microsoft.com&sz=64",
   github: "https://github.com/favicon.ico",
   spotify: "https://open.spotifycdn.com/cdn/images/favicon32.b64ecc03.png",
-  notion: "https://www.notion.so/favicon.ico",
   nextcloud: "https://nextcloud.com/favicon.ico",
   steam: "https://store.steampowered.com/favicon.ico",
-  discord: "https://discord.com/favicon.ico",
+  discord: "https://www.google.com/s2/favicons?domain=discord.com&sz=64",
+  whatsapp: "https://www.google.com/s2/favicons?domain=whatsapp.com&sz=64",
 }
 
 /** Providers where the user supplies their own API keys */
-const SELF_HOSTED_PROVIDERS = new Set(["github", "spotify", "notion", "nextcloud", "steam", "discord"])
+const SELF_HOSTED_PROVIDERS = new Set(["github", "spotify", "nextcloud", "steam", "discord"])
 
 /** Providers that need an extra Site URL field */
 const NEEDS_SITE_URL = new Set(["nextcloud"])
+
+/** Providers whose tokens are auto-refreshed by the 30-min background loop */
+const AUTO_REFRESH_PROVIDERS = new Set(["google", "microsoft", "spotify"])
+
+/** Number of seconds a "token regen" is considered urgent (7 days) */
+const EXPIRY_WARN_SECONDS = 7 * 24 * 3600
+const EXPIRY_URGENT_SECONDS = 24 * 3600
 
 function ServiceIcon({ icon, color }: { icon: string; color: string }) {
   const Icon = ICONS[icon] || Globe
@@ -73,9 +82,9 @@ function ServiceIcon({ icon, color }: { icon: string; color: string }) {
 function StatusBadge({ status }: { status: string }) {
   const map: Record<string, { label: string }> = {
     available: { label: "Available" },
-    connecting: { label: "Connecting\u2026" },
+    connecting: { label: "Connecting…" },
     connected: { label: "Connected" },
-    error: { label: "Error" },
+    error: { label: "Needs attention" },
   }
   const { label } = map[status] || { label: status }
   const variant: "default" | "secondary" | "destructive" | "outline" =
@@ -93,6 +102,7 @@ function StatusBadge({ status }: { status: string }) {
       {status === "connecting" && (
         <span className="size-2.5 rounded-full border-2 border-current border-t-transparent animate-spin" />
       )}
+      {status === "error" && <AlertTriangle className="size-2.5" />}
       {label}
     </Badge>
   )
@@ -120,11 +130,85 @@ function ProviderIcon({ providerId, color }: { providerId: string; color: string
   )
 }
 
+/** Format a token expiry timestamp as a human countdown with a tone. */
+function formatExpiry(ts: number, now: number): { label: string; tone: "ok" | "warn" | "urgent" | "expired" | "none" } {
+  if (!ts || ts <= 0) return { label: "No expiry", tone: "none" }
+  const diff = ts - now
+  if (diff <= 0) return { label: "Expired — re-auth needed", tone: "expired" }
+  const d = Math.floor(diff / 86400)
+  const h = Math.floor((diff % 86400) / 3600)
+  const m = Math.floor((diff % 3600) / 60)
+  if (diff > EXPIRY_WARN_SECONDS) return { label: `${d}d left`, tone: "ok" }
+  if (diff > EXPIRY_URGENT_SECONDS) return { label: `${d}d ${h}h left`, tone: "warn" }
+  if (diff > 3600) return { label: `${h}h ${m}m left`, tone: "urgent" }
+  return { label: `${m}m left`, tone: "urgent" }
+}
+
+/** Colour styling for each expiry tone — matches app semantic colours. */
+const EXPIRY_TONES: Record<string, { text: string; dot: string; ring: string; label: string }> = {
+  ok: {
+    text: "text-emerald-400",
+    dot: "bg-emerald-400",
+    ring: "border-emerald-400/30 bg-emerald-400/10",
+    label: "Healthy",
+  },
+  warn: {
+    text: "text-amber-400",
+    dot: "bg-amber-400",
+    ring: "border-amber-400/30 bg-amber-400/10",
+    label: "Expiring soon",
+  },
+  urgent: {
+    text: "text-orange-400",
+    dot: "bg-orange-400",
+    ring: "border-orange-400/30 bg-orange-400/10",
+    label: "Expiring soon",
+  },
+  expired: {
+    text: "text-red-400",
+    dot: "bg-red-400",
+    ring: "border-red-400/30 bg-red-400/10",
+    label: "Expired",
+  },
+  none: {
+    text: "text-muted-foreground",
+    dot: "bg-muted-foreground/50",
+    ring: "border-border/30 bg-card/20",
+    label: "No token",
+  },
+}
+
+/** Avatar circle with the account's profile photo, falling back to the initial letter. */
+function AccountAvatar({ email, avatar, color }: { email: string; avatar?: string; color: string }) {
+  const letter = (email || "?").trim().charAt(0).toUpperCase() || "?"
+  return (
+    <div className="relative size-6 shrink-0">
+      {/* Letter underneath — visible when no photo or the photo fails */}
+      <div
+        className="absolute inset-0 flex items-center justify-center rounded-full"
+        style={{ background: `color-mix(in srgb, ${color} 25%, transparent)`, color }}
+      >
+        <span className="text-[10px] font-semibold">{letter}</span>
+      </div>
+      {avatar && (
+        <img
+          src={avatar}
+          alt=""
+          className="absolute inset-0 size-6 rounded-full object-cover ring-1 ring-border/40"
+          onError={(e) => {
+            e.currentTarget.style.display = "none"
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
 const INSTRUCTIONS: Record<string, { title: string; steps: string[]; links: Record<string, string> }> = {
   github: {
     title: "GitHub OAuth App",
     steps: [
-      'Go to Settings \u2192 Developer settings \u2192 OAuth Apps \u2192 "Register a new application"',
+      'Go to Settings → Developer settings → OAuth Apps → "Register a new application"',
       'Application name: "Hermes Agent"',
       "Homepage URL: {origin}",
       "Authorization callback URL: {origin}/api/connections/callback",
@@ -135,23 +219,12 @@ const INSTRUCTIONS: Record<string, { title: string; steps: string[]; links: Reco
   spotify: {
     title: "Spotify App",
     steps: [
-      'Go to Spotify Developer Dashboard \u2192 "Create an App"',
+      'Go to Spotify Developer Dashboard → "Create an App"',
       'App name: "Hermes Agent"',
       "Redirect URIs: {origin}/api/connections/callback",
       'Save and copy the "Client ID" and "Client Secret" below.',
     ],
     links: { "Open Spotify Dashboard": "https://developer.spotify.com/dashboard" },
-  },
-  notion: {
-    title: "Notion Integration",
-    steps: [
-      'Go to Notion \u2192 Settings & Members \u2192 Integrations \u2192 "Develop or manage integrations"',
-      'Click "New Integration", name it "Hermes Agent"',
-      "Under Capabilities, ensure Read content, Update content, Insert content are enabled",
-      "Copy the \"Internal Integration Secret\" (this is your Client Secret)",
-      "The client_id for Notion integrations is the OAuth client ID shown in the integration settings",
-    ],
-    links: { "Open Notion Integrations": "https://www.notion.so/my-integrations" },
   },
   nextcloud: {
     title: "Nextcloud OAuth Client",
@@ -197,6 +270,8 @@ export default function ConnectionsTab() {
   const [actionLoading, setActionLoading] = useState<string | null>(null)
   const [toast, setToast] = useState<{ type: "success" | "error"; message: string } | null>(null)
   const [disconnectConfirm, setDisconnectConfirm] = useState<{ connectionId: string; isBulk: boolean; providerName: string } | null>(null)
+  // Ticking clock so expiry countdowns stay fresh
+  const [now, setNow] = useState(() => Date.now() / 1000)
 
   // Credential modal state
   const [credModal, setCredModal] = useState<{
@@ -210,6 +285,12 @@ export default function ConnectionsTab() {
   } | null>(null)
 
   const origin = typeof window !== "undefined" ? window.location.origin : ""
+
+  // Update the countdown clock every 30 seconds
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now() / 1000), 30_000)
+    return () => clearInterval(t)
+  }, [])
 
   const loadData = useCallback(async () => {
     try {
@@ -291,10 +372,6 @@ export default function ConnectionsTab() {
     return "available"
   }
 
-  const getConnection = (providerId: string, serviceId: string): UserConnection | undefined => {
-    return getServiceConnections(providerId, serviceId)[0]
-  }
-
   const handleConnect = async (serviceId: string, provider: ProviderDef) => {
     const needsCreds = SELF_HOSTED_PROVIDERS.has(provider.id)
     const hasCreds = credentials[provider.id]?.configured
@@ -353,6 +430,19 @@ export default function ConnectionsTab() {
     setDisconnectConfirm(null)
   }
 
+  const handleRefreshToken = async (conn: UserConnection) => {
+    setActionLoading(conn.id)
+    try {
+      const updated = await refreshConnection(conn.id)
+      setToast({ type: "success", message: `Token refreshed — valid for ${formatExpiry(updated.token_expiry, Date.now() / 1000).label}` })
+      await loadData()
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : "Token refresh failed"
+      setToast({ type: "error", message: msg })
+    }
+    setActionLoading(null)
+  }
+
   const handleSaveCredentials = async () => {
     if (!credModal) return
     if (!credModal.client_id) return
@@ -398,9 +488,15 @@ export default function ConnectionsTab() {
     })
   }
 
-  const anyConnected = connections.some((c) => c.status === "connected")
+  // ── Health summary ──
+  const connectedConns = connections.filter((c) => c.status === "connected")
+  const errorConns = connections.filter((c) => c.status === "error")
+  const expiringSoon = connectedConns.filter((c) => {
+    const f = formatExpiry(c.token_expiry, now)
+    return f.tone === "warn" || f.tone === "urgent"
+  })
+  const expiredNow = connectedConns.filter((c) => formatExpiry(c.token_expiry, now).tone === "expired")
 
-  // ── Loading state ──
   if (loading) {
     return (
       <div className="flex items-center justify-center py-12">
@@ -414,28 +510,52 @@ export default function ConnectionsTab() {
 
   return (
     <div className="space-y-6">
-      {/* Summary bar */}
+      {/* ── Summary header: answers "what state am I in?" ── */}
       <motion.div
         initial={{ opacity: 0, y: -8 }}
         animate={{ opacity: 1, y: 0 }}
-        className="glass rounded-xl px-4 py-3 flex items-center gap-3"
+        className="glass rounded-xl px-4 py-3"
       >
-        <div className="flex size-9 items-center justify-center rounded-xl bg-primary/10">
-          <Bot className="size-5 text-primary" />
+        <div className="flex items-center gap-3">
+          <div className="flex size-9 items-center justify-center rounded-xl bg-primary/10">
+            <Bot className="size-5 text-primary" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-semibold">Connections</p>
+            <p className="text-[11px] text-muted-foreground">
+              {errorConns.length > 0 || expiredNow.length > 0
+                ? `${errorConns.length + expiredNow.length} connection${errorConns.length + expiredNow.length === 1 ? "" : "s"} need your attention`
+                : expiringSoon.length > 0
+                  ? `${expiringSoon.length} token${expiringSoon.length === 1 ? "" : "s"} expiring soon`
+                  : `All ${connectedConns.length} connected connection${connectedConns.length === 1 ? "" : "s"} healthy`}
+            </p>
+          </div>
+          {/* Stat pills */}
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 rounded-lg border border-border/30 bg-card/40 px-2.5 py-1">
+              <span className="size-1.5 rounded-full bg-emerald-400" />
+              <span className="text-[10px] uppercase tracking-widest text-muted-foreground">
+                {connectedConns.length} live
+              </span>
+            </div>
+            {(errorConns.length + expiredNow.length) > 0 && (
+              <div className="flex items-center gap-1.5 rounded-lg border border-red-400/30 bg-red-400/10 px-2.5 py-1">
+                <AlertCircle className="size-3 text-red-400" />
+                <span className="text-[10px] uppercase tracking-widest text-red-400">
+                  {errorConns.length + expiredNow.length} attention
+                </span>
+              </div>
+            )}
+            {expiringSoon.length > 0 && (
+              <div className="flex items-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-400/10 px-2.5 py-1">
+                <Clock className="size-3 text-amber-400" />
+                <span className="text-[10px] uppercase tracking-widest text-amber-400">
+                  {expiringSoon.length} expiring
+                </span>
+              </div>
+            )}
+          </div>
         </div>
-        <div className="flex-1">
-          <p className="text-sm font-semibold">Agent Connections</p>
-          <p className="text-[10px] uppercase tracking-widest text-muted-foreground">
-            {connections.filter((c) => c.status === "connected").length} connected
-            {" \u00b7 "}
-            {providers.length} providers available
-          </p>
-        </div>
-        {anyConnected && (
-          <motion.div initial={{ scale: 0 }} animate={{ scale: 1 }}>
-            <Sparkles className="size-4 text-primary/60" />
-          </motion.div>
-        )}
       </motion.div>
 
       {/* Provider cards */}
@@ -449,6 +569,15 @@ export default function ConnectionsTab() {
           const hasCreds = credentials[provider.id]?.configured
           const allConnected = connectedCount === provider.services.length
           const isExpanded = expanded.has(provider.id)
+          const providerConns = connections.filter((c) => c.provider_id === provider.id)
+          const providerNeedsAttention = providerConns.some((c) => {
+            if (c.status === "error") return true
+            if (c.status === "connected") {
+              const t = formatExpiry(c.token_expiry, now).tone
+              return t === "warn" || t === "urgent" || t === "expired"
+            }
+            return false
+          })
 
           return (
             <motion.div
@@ -468,6 +597,12 @@ export default function ConnectionsTab() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
                       <p className="text-sm font-semibold">{provider.name}</p>
+                      {providerNeedsAttention && (
+                        <span className="flex items-center gap-1 text-[10px] text-amber-400 uppercase tracking-widest">
+                          <AlertTriangle className="size-2.5" />
+                          attention
+                        </span>
+                      )}
                     </div>
                     <p className="text-[10px] uppercase tracking-widest text-muted-foreground">
                       {connectedCount}/{provider.services.length} services connected
@@ -482,7 +617,7 @@ export default function ConnectionsTab() {
                         </Badge>
                       </motion.div>
                     )}
-                    {!allConnected && (
+                    {!allConnected && provider.services.length > 1 && (
                       <Button
                         size="sm"
                         variant="outline"
@@ -528,6 +663,9 @@ export default function ConnectionsTab() {
                             const isAvailable = conns.length === 0
                             const anyConnected = conns.some(c => c.status === "connected")
                             const isLoadingAny = conns.some(c => actionLoading === c?.id)
+                            const connectedConnsHere = conns.filter(c => c.status === "connected")
+                            const erroredConnsHere = conns.filter(c => c.status === "error")
+                            const hasRefreshable = connectedConnsHere.some(c => c.token_expiry > 0)
 
                             return (
                               <motion.div
@@ -611,36 +749,120 @@ export default function ConnectionsTab() {
                                   </div>
                                 </div>
 
-                                {/* ── Connected account sub-rows ── */}
-                                {conns.filter(c => c.status === "connected").map((conn) => (
+                                {/* ── Connected account sub-rows: email, token health, actions ── */}
+                                {connectedConnsHere.map((conn) => {
+                                  const expiry = formatExpiry(conn.token_expiry, now)
+                                  const tone = EXPIRY_TONES[expiry.tone]
+                                  const autoRefreshes = AUTO_REFRESH_PROVIDERS.has(provider.id) && conn.token_expiry > 0
+                                  return (
+                                    <div
+                                      key={conn.id}
+                                      className="flex items-center justify-between pl-12 pr-4 py-2 bg-card/10 border-t border-border/5 gap-3"
+                                    >
+                                      <div className="flex items-center gap-2 min-w-0">
+                                        <AccountAvatar email={conn.account_email} avatar={conn.account_avatar} color={provider.color} />
+                                        <div className="min-w-0">
+                                          <p className="text-[11px] text-foreground/90 truncate max-w-[200px]">
+                                            {conn.account_email || "Connected account"}
+                                          </p>
+                                          <div className="flex items-center gap-1.5">
+                                            {/* Expiry / regen countdown */}
+                                            <span
+                                              className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-px text-[10px] font-medium ${tone.ring} ${tone.text}`}
+                                              title={`Token regenerates ${expiry.tone === "none" ? "automatically" : `in ${expiry.label}`}`}
+                                            >
+                                              <span className={`size-1.5 rounded-full ${tone.dot}`} />
+                                              {expiry.label}
+                                            </span>
+                                            {autoRefreshes && (
+                                              <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground" title="The background loop keeps this token fresh">
+                                                <RefreshCw className="size-2.5" />
+                                                auto
+                                              </span>
+                                            )}
+                                          </div>
+                                        </div>
+                                      </div>
+                                      <div className="flex items-center gap-1 shrink-0">
+                                        {hasRefreshable && (
+                                          <Button
+                                            size="sm"
+                                            variant="ghost"
+                                            className="h-6 text-[10px] text-muted-foreground hover:text-primary gap-1"
+                                            onClick={() => handleRefreshToken(conn)}
+                                            disabled={actionLoading === conn.id}
+                                            title="Refresh the token now"
+                                          >
+                                            {actionLoading === conn.id ? (
+                                              <span className="size-2.5 rounded-full border-2 border-current border-t-transparent animate-spin" />
+                                            ) : (
+                                              <RefreshCw className="size-2.5" />
+                                            )}
+                                            Refresh
+                                          </Button>
+                                        )}
+                                        <Button
+                                          size="sm"
+                                          variant="ghost"
+                                          className="h-6 text-[10px] text-muted-foreground hover:text-destructive gap-1"
+                                          onClick={() => setDisconnectConfirm({
+                                            connectionId: conn.id,
+                                            isBulk: false,
+                                            providerName: provider.name,
+                                          })}
+                                          disabled={actionLoading === conn.id}
+                                        >
+                                          <Unplug className="size-2.5" />
+                                          Disconnect
+                                        </Button>
+                                      </div>
+                                    </div>
+                                  )
+                                })}
+
+                                {/* ── Failed account sub-rows: reason + retry ── */}
+                                {erroredConnsHere.map((conn) => (
                                   <div
                                     key={conn.id}
-                                    className="flex items-center justify-between pl-12 pr-4 py-1.5 bg-card/10 border-t border-border/5"
+                                    className="flex items-center justify-between pl-12 pr-4 py-2 bg-card/10 border-t border-border/5 gap-3"
                                   >
                                     <div className="flex items-center gap-2 min-w-0">
-                                      <span className="size-1.5 rounded-full bg-primary/50 shrink-0" />
-                                      <p className="text-[11px] text-muted-foreground truncate max-w-[220px]">
-                                        {conn.account_email || "Connected account"}
-                                      </p>
+                                      <AccountAvatar email={conn.account_email} avatar={conn.account_avatar} color={provider.color} />
+                                      <div className="min-w-0">
+                                        <p className="text-[11px] text-foreground/90 truncate max-w-[200px]">
+                                          {conn.account_email || "Account"}
+                                        </p>
+                                        <p className="text-[10px] text-red-400/80 truncate max-w-[260px]" title={conn.error_message || ""}>
+                                          {conn.error_message || "Connection failed"}
+                                        </p>
+                                      </div>
                                     </div>
-                                    <Button
-                                      size="sm"
-                                      variant="ghost"
-                                      className="h-6 text-[10px] text-muted-foreground hover:text-destructive gap-1"
-                                      onClick={() => setDisconnectConfirm({
-                                        connectionId: conn.id,
-                                        isBulk: false,
-                                        providerName: provider.name,
-                                      })}
-                                      disabled={actionLoading === conn.id}
-                                    >
-                                      {actionLoading === conn.id ? (
-                                        <span className="size-2.5 rounded-full border-2 border-current border-t-transparent animate-spin" />
-                                      ) : (
+                                    <div className="flex items-center gap-1 shrink-0">
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        className="h-6 text-[10px] gap-1 border-destructive/30 text-destructive"
+                                        onClick={() => handleConnect(svc.id, provider)}
+                                        disabled={actionLoading === conn.id}
+                                      >
+                                        <RefreshCw className="size-2.5" />
+                                        Re-auth
+                                      </Button>
+                                      <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        className="h-6 text-[10px] text-muted-foreground hover:text-destructive gap-1"
+                                        onClick={() => setDisconnectConfirm({
+                                          connectionId: conn.id,
+                                          isBulk: false,
+                                          providerName: provider.name,
+                                        })}
+                                        disabled={actionLoading === conn.id}
+                                      >
                                         <Unplug className="size-2.5" />
-                                      )}
-                                      Disconnect
-                                    </Button>
+                                        Remove
+                                      </Button>
+                                    </div>
                                   </div>
                                 ))}
                               </motion.div>

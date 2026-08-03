@@ -44,6 +44,18 @@ import { BarChart3, Users } from "lucide-react"
 
 const ArtifactRenderer = lazy(() => import("./ArtifactRenderer"))
 
+// ── Artifact sidebar resize state ─────────────────────────────────────────
+
+const ARTIFACT_SIDEBAR_WIDTH_KEY = "webchat_artifact_sidebar_width"
+const ARTIFACT_SIDEBAR_MIN = 320
+const ARTIFACT_SIDEBAR_MAX = 760
+const ARTIFACT_SIDEBAR_DEFAULT = 480
+
+function clampArtifactSidebarWidth(n: number): number {
+  if (!Number.isFinite(n)) return ARTIFACT_SIDEBAR_DEFAULT
+  return Math.min(ARTIFACT_SIDEBAR_MAX, Math.max(ARTIFACT_SIDEBAR_MIN, Math.round(n)))
+}
+
 // ── Command panel configurations ──────────────────────────────────────────
 
 interface PanelConfigControl {
@@ -225,7 +237,16 @@ export default function ChatPage({
     }
   }, [])
   const messagesEndRef = useRef<HTMLDivElement>(null)
-  const [sidebarArtifact, setSidebarArtifact] = useState<{ code: string; language: string } | null>(null)
+  const [sidebarArtifact, setSidebarArtifact] = useState<{ code: string; language: string; title?: string } | null>(null)
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    try {
+      return clampArtifactSidebarWidth(parseInt(localStorage.getItem(ARTIFACT_SIDEBAR_WIDTH_KEY) || "", 10))
+    } catch {
+      return ARTIFACT_SIDEBAR_DEFAULT
+    }
+  })
+  const sidebarWidthRef = useRef(sidebarWidth)
+  const [sidebarDragging, setSidebarDragging] = useState(false)
   const [previewFile, setPreviewFile] = useState<PreviewFile | null>(null)
   const [usersOpen, setUsersOpen] = useState(false)
 
@@ -1739,11 +1760,44 @@ export default function ChatPage({
     }
   }, [activeSessionId, forceUpdate, updateInteractionEverywhere, loadModelInfo, loadSessions, resetStreamingBuffers])
 
-  const handleArtifactSidebar = useCallback((code: string, language: string) => {
+  const handleArtifactSidebar = useCallback((code: string, language: string, title?: string) => {
     setSidebarArtifact((prev) =>
-      prev?.code === code && prev?.language === language ? null : { code, language }
+      prev?.code === code && prev?.language === language ? null : { code, language, title }
     )
   }, [])
+
+  const applySidebarWidth = useCallback((n: number) => {
+    const c = clampArtifactSidebarWidth(n)
+    sidebarWidthRef.current = c
+    setSidebarWidth(c)
+  }, [])
+
+  // Dragging the sidebar's left edge resizes it (drawer animation is disabled
+  // while dragging so the panel follows the cursor 1:1).
+  const startSidebarDrag = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    setSidebarDragging(true)
+    const startX = e.clientX
+    const startW = sidebarWidthRef.current
+    const onMove = (ev: PointerEvent) => applySidebarWidth(startW + (startX - ev.clientX))
+    const onUp = () => {
+      setSidebarDragging(false)
+      window.removeEventListener("pointermove", onMove)
+      window.removeEventListener("pointerup", onUp)
+      document.body.style.cursor = ""
+      document.body.style.userSelect = ""
+      try {
+        localStorage.setItem(ARTIFACT_SIDEBAR_WIDTH_KEY, String(sidebarWidthRef.current))
+      } catch {
+        /* storage unavailable — ignore */
+      }
+    }
+    window.addEventListener("pointermove", onMove)
+    window.addEventListener("pointerup", onUp)
+    document.body.style.cursor = "col-resize"
+    document.body.style.userSelect = "none"
+  }, [applySidebarWidth])
 
   // Clicking the same file pill again closes the panel (toggle behaviour,
   // matching the artifact sidebar).
@@ -2220,33 +2274,55 @@ export default function ChatPage({
         </div>
       </div>
 
-      {sidebarArtifact && (
-        <div className="flex w-[480px] flex-col border-l border-border/70 bg-background">
-          <div className="flex items-center justify-between border-b border-border/70 px-4 py-3">
-            <div className="flex items-center gap-2 text-sm font-medium">
-              <PanelRightClose className="size-4 text-muted-foreground" />
-              Artifact sidebar
-            </div>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              onClick={() => setSidebarArtifact(null)}
-              title="Close sidebar"
+      <AnimatePresence>
+        {sidebarArtifact && (
+          <motion.div
+            initial={{ width: 0 }}
+            animate={{ width: sidebarWidth }}
+            exit={{ width: 0 }}
+            transition={sidebarDragging ? { duration: 0 } : { type: "tween", duration: 0.3, ease: "easeInOut" }}
+            className="h-full overflow-hidden"
+          >
+            <div
+              className="relative flex h-full flex-col border-l border-border/70 bg-background"
+              style={{ width: sidebarWidth }}
             >
-              <X className="size-4" />
-            </Button>
-          </div>
-          <div className="flex-1 overflow-y-auto">
-            <Suspense fallback={<div className="p-4 text-sm text-muted-foreground">Loading artifact…</div>}>
-              <ArtifactRenderer
-                code={sidebarArtifact.code}
-                language={sidebarArtifact.language}
+              {/* Resize handle — left edge */}
+              <div
+                onPointerDown={startSidebarDrag}
+                className={cn(
+                  "absolute -left-1 top-0 z-10 h-full w-1.5 cursor-col-resize touch-none",
+                  sidebarDragging ? "bg-primary/50" : "bg-transparent hover:bg-primary/30",
+                )}
+                title="Drag to resize"
               />
-            </Suspense>
-          </div>
-        </div>
-
-      )}
+              <div className="flex items-center justify-between border-b border-border/70 px-4 py-3">
+                <div className="flex items-center gap-2 text-sm font-medium">
+                  <PanelRightClose className="size-4 text-muted-foreground" />
+                  Artifact sidebar
+                </div>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => setSidebarArtifact(null)}
+                  title="Close sidebar"
+                >
+                  <X className="size-4" />
+                </Button>
+              </div>
+              <div className="flex-1 overflow-y-auto">
+                <Suspense fallback={<div className="p-4 text-sm text-muted-foreground">Loading artifact…</div>}>
+                  <ArtifactRenderer
+                    code={sidebarArtifact.code}
+                    language={sidebarArtifact.language}
+                    title={sidebarArtifact.title}
+                  />
+                </Suspense>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <AnimatePresence>
         {previewFile && <FilePreviewPanel file={previewFile} onClose={() => setPreviewFile(null)} />}

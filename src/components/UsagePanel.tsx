@@ -206,6 +206,7 @@ type TokenUsageForCost = {
   output_tokens: number
   cache_read_tokens: number
   cost: number
+  models_dev_cost?: number
 }
 
 function parseModelPrice(value?: string): number | null {
@@ -219,31 +220,52 @@ function resolveModelMetadata(model: string, metadata: CostMetadata) {
   return metadata[model] ?? metadata[bareModel] ?? null
 }
 
-function resolveModelCost(usage: TokenUsageForCost, metadata: CostMetadata): { amount: number; source: CostSource } {
-  const gatewayCost = Number.isFinite(usage.cost) ? Math.max(0, usage.cost) : 0
-  // Preserve a provider-reported or backend-estimated amount when one exists.
-  if (gatewayCost > 0) return { amount: gatewayCost, source: "gateway" }
-
-  const model = resolveModelMetadata(usage.model, metadata)
-  if (!model) return { amount: gatewayCost, source: "gateway" }
-
-  const inputRate = parseModelPrice(model.priceIn)
-  const outputRate = parseModelPrice(model.priceOut)
-  const cacheRate = parseModelPrice(model.priceCacheRead) ?? inputRate
-  if (inputRate === null && outputRate === null && cacheRate === null) {
-    return { amount: gatewayCost, source: "gateway" }
+/** Strip a free-tier suffix ('deepseek-v4-flash-free' -> 'deepseek-v4-flash',
+ *  'step-3.7-flash:free' -> 'step-3.7-flash'). Returns null when no suffix. */
+function freeTierBase(model: string): string | null {
+  for (const suffix of ["-free", ":free"]) {
+    if (model.endsWith(suffix) && model.length > suffix.length) {
+      return model.slice(0, -suffix.length)
+    }
   }
-
-  const amount = (
-    usage.input_tokens * (inputRate ?? 0)
-    + usage.output_tokens * (outputRate ?? 0)
-    + usage.cache_read_tokens * (cacheRate ?? 0)
-  ) / 1_000_000
-  return { amount, source: "models.dev" }
+  return null
 }
 
-function costLabel(source: CostSource) {
-  return source === "models.dev" ? "Est. cost" : "Cost"
+function resolveModelCost(usage: TokenUsageForCost, metadata: CostMetadata): { amount: number; source: CostSource } {
+  const gatewayCost = Number.isFinite(usage.cost) ? Math.max(0, usage.cost) : 0
+
+  // Server-tracked models.dev list-price estimate (persisted in state.db).
+  // This is the PRIMARY figure: it prices every session (free, subscription
+  // and paid) on the same basis, so models are comparable. The gateway cost
+  // is what was actually paid, which is a different (usually lower) number.
+  const trackedEst = Number.isFinite(usage.models_dev_cost) ? Math.max(0, usage.models_dev_cost) : 0
+  if (trackedEst > 0) return { amount: trackedEst, source: "models.dev" }
+
+  // Client-side fallback (old gateway without tracking, or catalog offline):
+  // price the model, and for free-tier names fall back to their paid base.
+  const lookups = [usage.model]
+  const base = freeTierBase(usage.model)
+  if (base) lookups.push(base)
+
+  for (const lookup of lookups) {
+    const model = resolveModelMetadata(lookup, metadata)
+    if (!model) continue
+    const inputRate = parseModelPrice(model.priceIn)
+    const outputRate = parseModelPrice(model.priceOut)
+    const cacheRate = parseModelPrice(model.priceCacheRead) ?? inputRate
+    if (inputRate === null && outputRate === null && cacheRate === null) continue
+    const amount = (
+      usage.input_tokens * (inputRate ?? 0)
+      + usage.output_tokens * (outputRate ?? 0)
+      + usage.cache_read_tokens * (cacheRate ?? 0)
+    ) / 1_000_000
+    if (amount > 0) return { amount, source: "models.dev" }
+    // Exact match exists but prices at $0 (free tier) — try the base model.
+  }
+
+  // No list price available for this model at all (e.g. not in models.dev):
+  // fall back to the gateway-recorded amount so the figure isn't zero.
+  return { amount: gatewayCost, source: "gateway" }
 }
 
 function AccountQuotaCard({ account }: { account: ProviderAccountUsage }) {
@@ -364,24 +386,44 @@ function AccountLimits({ accounts, loading }: { accounts: ProviderAccountUsage[]
   )
 }
 
-// ── Model card ───────────────────────────────────────────────────────────────
-function ModelCard({
+// ── By-model table ───────────────────────────────────────────────────────────
+type ModelSortKey = "cost" | "tokens" | "sessions" | "name"
+
+type ModelHistoryEntry = {
+  model: string
+  timestamp: number
+  input_tokens: number
+  output_tokens: number
+  cache_read_tokens: number
+  cost: number
+  models_dev_cost?: number
+  total_tokens: number
+}
+
+function ModelRow({
   m,
   idx,
   history,
   modelMeta,
+  expanded,
+  graphsOpen,
+  onToggle,
+  onToggleGraphs,
 }: {
   m: ModelUsage
   idx: number
-  history: Array<{ model: string; timestamp: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cost: number; total_tokens: number }>
+  history: ModelHistoryEntry[]
   modelMeta: CostMetadata
+  expanded: boolean
+  graphsOpen: boolean
+  onToggle: () => void
+  onToggleGraphs: () => void
 }) {
   const color = modelColor(idx)
-  const [showGraphs, setShowGraphs] = useState(false)
   const resolvedCost = resolveModelCost(m, modelMeta)
   const modelHistory = useMemo(
-    () => {
-      const filtered = history
+    () =>
+      history
         .filter((h) => h.model === m.model && h.total_tokens > 0)
         .slice(-20)
         .map((h, i) => ({
@@ -396,154 +438,267 @@ function ModelCard({
                 minute: "2-digit",
               })
             : "#" + i,
-        }))
-      return filtered
-    },
+        })),
     [history, m.model, modelMeta],
   )
-  const cacheHitPct = m.input_tokens + m.cache_read_tokens > 0
-    ? ((m.cache_read_tokens / (m.input_tokens + m.cache_read_tokens)) * 100).toFixed(1) + "%"
-    : "—"
+  const cacheHitPct =
+    m.input_tokens + m.cache_read_tokens > 0
+      ? ((m.cache_read_tokens / (m.input_tokens + m.cache_read_tokens)) * 100).toFixed(1) + "%"
+      : "—"
+  const tokenBreakdown = `${fmtTokens(m.input_tokens)} in · ${fmtTokens(m.output_tokens)} out · ${fmtTokens(m.cache_read_tokens)} cached`
+
   return (
-    <div className="rounded-lg border border-border/20 bg-card/40 p-4 space-y-3 transition-colors hover:bg-card/50">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2 min-w-0">
-          <span
-            className="h-2.5 w-2.5 rounded-full shrink-0"
-            style={{ backgroundColor: color }}
-          />
+    <div className="border-b border-border/10 last:border-b-0">
+      {/* Main row */}
+      <button
+        type="button"
+        onClick={onToggle}
+        className="grid w-full grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-x-4 gap-y-0.5 px-3 py-2.5 text-left transition-colors hover:bg-card/60 sm:px-4"
+      >
+        {/* Model name */}
+        <span className="flex items-center gap-2 min-w-0">
+          <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: color }} />
           <span className="font-mono text-sm font-medium truncate">{m.model}</span>
-        </div>
-        <Badge variant="outline" className="text-xs font-mono shrink-0 ml-2">
-          {m.sessions} session{m.sessions !== 1 ? "s" : ""}
-        </Badge>
-      </div>
-      {/* Main stats grid: 7 columns on desktop */}
-      <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-7">
-        <div className="rounded-md bg-black/20 px-2.5 py-2 text-center">
-          <div className="text-[10px] text-muted-foreground/60">Input</div>
-          <div className="text-xs font-semibold" style={{ color }}>
-            {fmtTokens(m.input_tokens)}
-          </div>
-        </div>
-        <div className="rounded-md bg-black/20 px-2.5 py-2 text-center">
-          <div className="text-[10px] text-muted-foreground/60">Output</div>
-          <div className="text-xs font-semibold text-foreground/80">
-            {fmtTokens(m.output_tokens)}
-          </div>
-        </div>
-        <div className="rounded-md bg-black/20 px-2.5 py-2 text-center">
-          <div className="text-[10px] text-muted-foreground/60">Cache</div>
-          <div className="text-xs font-semibold text-foreground/80">
-            {fmtTokens(m.cache_read_tokens)}
-          </div>
-        </div>
-        <div className="rounded-md bg-black/20 px-2.5 py-2 text-center" title={resolvedCost.source === "models.dev" ? "Estimated from Models.dev rates, because the gateway did not report a cost" : undefined}>
-          <div className="text-[10px] text-muted-foreground/60">{costLabel(resolvedCost.source)}</div>
-          <div className="text-xs font-semibold text-emerald-400">
-            {fmtCost(resolvedCost.amount, resolvedCost.source === "models.dev")}
-          </div>
-        </div>
-        {/* Row 2: Cache hit, TTFT, TPS */}
-        <div className="rounded-md bg-black/20 px-2.5 py-2 text-center">
-          <div className="text-[10px] text-muted-foreground/60 flex items-center justify-center gap-1">
-            <Layers className="size-2.5 text-cyan-400" /> Cache hit
-          </div>
-          <div className="text-xs font-semibold text-cyan-400">{cacheHitPct}</div>
-        </div>
-        {m.avg_ttft_ms >= 0 && (
-          <div className="rounded-md bg-black/20 px-2.5 py-2 text-center">
-            <div className="text-[10px] text-muted-foreground/60 flex items-center justify-center gap-1">
-              <Clock className="size-2.5 text-primary/60" /> TTFT
-            </div>
-            <div className="text-xs font-semibold text-primary/60">
-              {fmtMs(m.avg_ttft_ms)}
-              {m.p50_ttft_ms !== undefined && (
-                <span className="text-[9px] opacity-50 ml-1">(p50 {fmtMs(m.p50_ttft_ms)})</span>
+          <span className="hidden md:inline text-[10px] text-muted-foreground/50 truncate">
+            {tokenBreakdown}
+          </span>
+        </span>
+        {/* Tokens */}
+        <span className="hidden sm:block text-right text-xs text-foreground/80 tabular-nums w-16">
+          {fmtTokens(m.total_tokens)}
+        </span>
+        {/* Sessions */}
+        <span className="text-right text-xs text-muted-foreground/70 tabular-nums w-14">
+          {m.sessions}
+          <span className="hidden sm:inline text-[10px] text-muted-foreground/50"> sess</span>
+        </span>
+        {/* Cost */}
+        <span className="flex items-center justify-end gap-1.5 w-24">
+          <span className="flex flex-col items-end leading-tight">
+            <span
+              className={`text-sm font-semibold tabular-nums ${resolvedCost.amount > 0 ? "text-emerald-400" : "text-muted-foreground/40"}`}
+              title={
+                resolvedCost.source === "models.dev"
+                  ? "Models.dev list-rate estimate (usage value)"
+                  : "Gateway spend (no list price in Models.dev)"
+              }
+            >
+              {fmtCost(resolvedCost.amount, resolvedCost.source === "models.dev")}
+            </span>
+            {m.cost > 0 && Math.abs(m.cost - resolvedCost.amount) > 0.005 && (
+              <span className="text-[9px] text-muted-foreground/50 tabular-nums" title="What the gateway recorded as spend">
+                paid {fmtCost(m.cost)}
+              </span>
+            )}
+          </span>
+          <svg
+            className={`size-3.5 text-muted-foreground/40 transition-transform ${expanded ? "rotate-90" : ""}`}
+            viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+          >
+            <path d="M9 18l6-6-6-6" />
+          </svg>
+        </span>
+      </button>
+
+      {/* Expanded detail */}
+      <AnimatePresence initial={false}>
+        {expanded && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="overflow-hidden"
+          >
+            <div className="px-3 pb-3 sm:px-4 space-y-3">
+              {/* Stat pills */}
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                <span className="rounded-md bg-black/20 px-2.5 py-1 text-[10px] text-muted-foreground/70">
+                  Input <span className="font-semibold" style={{ color }}>{fmtTokens(m.input_tokens)}</span>
+                </span>
+                <span className="rounded-md bg-black/20 px-2.5 py-1 text-[10px] text-muted-foreground/70">
+                  Output <span className="font-semibold text-foreground/80">{fmtTokens(m.output_tokens)}</span>
+                </span>
+                <span className="rounded-md bg-black/20 px-2.5 py-1 text-[10px] text-muted-foreground/70">
+                  Cache hit <span className="font-semibold text-cyan-400">{cacheHitPct}</span>
+                </span>
+                {m.avg_ttft_ms >= 0 && (
+                  <span className="rounded-md bg-black/20 px-2.5 py-1 text-[10px] text-muted-foreground/70">
+                    TTFT <span className="font-semibold text-primary/80">{fmtMs(m.avg_ttft_ms)}</span>
+                  </span>
+                )}
+                {m.avg_tps >= 0 && (
+                  <span className="rounded-md bg-black/20 px-2.5 py-1 text-[10px] text-muted-foreground/70">
+                    TPS <span className="font-semibold text-emerald-400">{fmtTps(m.avg_tps)}</span>
+                  </span>
+                )}
+              </div>
+
+              {modelHistory.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={onToggleGraphs}
+                    className="flex items-center gap-1.5 text-[10px] text-muted-foreground/50 hover:text-muted-foreground transition-colors"
+                  >
+                    <svg className={`size-2.5 transition-transform ${graphsOpen ? "rotate-90" : ""}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 18l6-6-6-6" /></svg>
+                    Trends
+                  </button>
+                  <AnimatePresence>
+                    {graphsOpen && (
+                      <motion.div
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: "auto", opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.2 }}
+                        className="overflow-hidden"
+                      >
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <div className="text-[10px] text-muted-foreground/50 mb-1 flex items-center gap-1">
+                              <DollarSign className="size-2.5" /> Cost trend
+                            </div>
+                            <div className="h-16">
+                              <ResponsiveContainer width="100%" height="100%">
+                                <BarChart data={modelHistory} margin={{ top: 2, right: 2, bottom: 0, left: 2 }}>
+                                  <XAxis dataKey="label" tick={{ fontSize: 7, fill: "#94a3b8" }} axisLine={false} tickLine={false} interval="preserveStartEnd" />
+                                  <YAxis hide domain={[0, "dataMax + 0.5"]} />
+                                  <Tooltip content={<ChartTooltip formatter={(v) => fmtCost(v)} />} />
+                                  <Bar dataKey="cost" fill={color} radius={[1, 1, 0, 0]} maxBarSize={16} activeBar={false}>
+                                    {modelHistory.map((_, i) => (
+                                      <Cell key={i} fill={color} fillOpacity={0.7 + (i / modelHistory.length) * 0.3} />
+                                    ))}
+                                  </Bar>
+                                </BarChart>
+                              </ResponsiveContainer>
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-muted-foreground/50 mb-1 flex items-center gap-1">
+                              <BarChart3 className="size-2.5" /> Token usage
+                            </div>
+                            <div className="h-16">
+                              <ResponsiveContainer width="100%" height="100%">
+                                <BarChart data={modelHistory} margin={{ top: 2, right: 2, bottom: 0, left: 2 }}>
+                                  <XAxis dataKey="label" tick={{ fontSize: 7, fill: "#94a3b8" }} axisLine={false} tickLine={false} interval="preserveStartEnd" />
+                                  <YAxis hide domain={[0, "dataMax + " + Math.max(modelHistory[modelHistory.length - 1]?.tokens || 1000, 100)]} />
+                                  <Tooltip content={<ChartTooltip formatter={(v) => fmtTokens(v)} />} />
+                                  <Bar dataKey="tokens" fill="#60a5fa" radius={[1, 1, 0, 0]} maxBarSize={16} activeBar={false}>
+                                    {modelHistory.map((_, i) => (
+                                      <Cell key={i} fill="#60a5fa" fillOpacity={0.5 + (i / modelHistory.length) * 0.4} />
+                                    ))}
+                                  </Bar>
+                                </BarChart>
+                              </ResponsiveContainer>
+                            </div>
+                          </div>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </>
+              )}
+              {m.sessions === 0 && m.input_tokens > 0 && (
+                <div className="flex items-center justify-center gap-2 mt-1 py-2 text-[10px] text-muted-foreground/50 italic border border-dashed border-border/20 rounded-md">
+                  <BarChart3 className="size-3 opacity-40" />
+                  Data is not in local state.db yet — per-day history will appear once this model is tracked here
+                </div>
               )}
             </div>
-          </div>
+          </motion.div>
         )}
-        {m.avg_tps >= 0 && (
-          <div className="rounded-md bg-black/20 px-2.5 py-2 text-center">
-            <div className="text-[10px] text-muted-foreground/60 flex items-center justify-center gap-1">
-              <Zap className="size-2.5 text-emerald-400" /> TPS
-            </div>
-            <div className="text-xs font-semibold text-emerald-400">{fmtTps(m.avg_tps)}</div>
-          </div>
-        )}
+      </AnimatePresence>
+    </div>
+  )
+}
+
+function ModelTable({
+  models,
+  history,
+  modelMeta,
+}: {
+  models: ModelUsage[]
+  history: ModelHistoryEntry[]
+  modelMeta: CostMetadata
+}) {
+  const [sortKey, setSortKey] = useState<ModelSortKey>("cost")
+  const [expandedModel, setExpandedModel] = useState<string | null>(null)
+  const [graphsOpen, setGraphsOpen] = useState(false)
+
+  const sorted = useMemo(() => {
+    const arr = [...models]
+    switch (sortKey) {
+      case "cost":
+        arr.sort((a, b) => resolveModelCost(b, modelMeta).amount - resolveModelCost(a, modelMeta).amount)
+        break
+      case "tokens":
+        arr.sort((a, b) => b.total_tokens - a.total_tokens)
+        break
+      case "sessions":
+        arr.sort((a, b) => b.sessions - a.sessions)
+        break
+      case "name":
+        arr.sort((a, b) => a.model.localeCompare(b.model))
+        break
+    }
+    return arr
+  }, [models, sortKey, modelMeta])
+
+  const sortButtons: Array<{ key: ModelSortKey; label: string }> = [
+    { key: "cost", label: "Cost" },
+    { key: "tokens", label: "Tokens" },
+    { key: "sessions", label: "Sessions" },
+    { key: "name", label: "Name" },
+  ]
+
+  return (
+    <div className="rounded-lg border border-border/20 bg-card/40 overflow-hidden">
+      {/* Table header */}
+      <div className="grid grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-x-4 px-3 sm:px-4 py-2 border-b border-border/20">
+        <span className="text-[10px] uppercase tracking-wider text-muted-foreground/50">Model</span>
+        <span className="hidden sm:block text-right text-[10px] uppercase tracking-wider text-muted-foreground/50 w-16">Tokens</span>
+        <span className="text-right text-[10px] uppercase tracking-wider text-muted-foreground/50 w-14">Sessions</span>
+        <span className="flex items-center justify-end gap-1 w-24">
+          <span className="text-[10px] uppercase tracking-wider text-muted-foreground/50">Est. cost</span>
+        </span>
       </div>
-      {/* Collapsible sparkline charts */}
-      {modelHistory.length > 1 && (
-        <div>
+      {/* Sort bar */}
+      <div className="flex items-center gap-1 px-3 sm:px-4 py-1.5 border-b border-border/10">
+        <span className="text-[10px] text-muted-foreground/50 mr-1">Sort:</span>
+        {sortButtons.map((b) => (
           <button
+            key={b.key}
             type="button"
-            onClick={() => setShowGraphs((v) => !v)}
-            className="flex items-center gap-1.5 text-[10px] text-muted-foreground/50 hover:text-muted-foreground transition-colors"
+            onClick={() => setSortKey(b.key)}
+            className={`rounded px-1.5 py-0.5 text-[10px] transition-colors ${
+              sortKey === b.key
+                ? "bg-primary/15 text-primary"
+                : "text-muted-foreground/50 hover:text-muted-foreground"
+            }`}
           >
-            <svg className={`size-2.5 transition-transform ${showGraphs ? "rotate-90" : ""}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 18l6-6-6-6"/></svg>
-            Graphs
+            {b.label}
           </button>
-          <AnimatePresence>
-            {showGraphs && (
-              <motion.div
-                initial={{ height: 0, opacity: 0 }}
-                animate={{ height: "auto", opacity: 1 }}
-                exit={{ height: 0, opacity: 0 }}
-                transition={{ duration: 0.2 }}
-                className="overflow-hidden"
-              >
-                <div className="grid grid-cols-2 gap-3 mt-2">
-                  <div>
-                    <div className="text-[10px] text-muted-foreground/50 mb-1 flex items-center gap-1">
-                      <DollarSign className="size-2.5" /> Cost trend
-                    </div>
-                    <div className="h-16">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={modelHistory} margin={{ top: 2, right: 2, bottom: 0, left: 2 }}>
-                          <XAxis dataKey="label" tick={{ fontSize: 7, fill: "#94a3b8" }} axisLine={false} tickLine={false} interval="preserveStartEnd" />
-                          <YAxis hide domain={[0, "dataMax + 0.5"]} />
-                          <Tooltip content={<ChartTooltip formatter={(v) => fmtCost(v)} />} />
-                          <Bar dataKey="cost" fill={color} radius={[1, 1, 0, 0]} maxBarSize={16} activeBar={false}>
-                            {modelHistory.map((_, i) => (
-                              <Cell key={i} fill={color} fillOpacity={0.7 + (i / modelHistory.length) * 0.3} />
-                            ))}
-                          </Bar>
-                        </BarChart>
-                      </ResponsiveContainer>
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[10px] text-muted-foreground/50 mb-1 flex items-center gap-1">
-                      <BarChart3 className="size-2.5" /> Token usage
-                    </div>
-                    <div className="h-16">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={modelHistory} margin={{ top: 2, right: 2, bottom: 0, left: 2 }}>
-                          <XAxis dataKey="label" tick={{ fontSize: 7, fill: "#94a3b8" }} axisLine={false} tickLine={false} interval="preserveStartEnd" />
-                          <YAxis hide domain={[0, "dataMax + " + Math.max(modelHistory[modelHistory.length - 1]?.tokens || 1000, 100)]} />
-                          <Tooltip content={<ChartTooltip formatter={(v) => fmtTokens(v)} />} />
-                          <Bar dataKey="tokens" fill="#60a5fa" radius={[1, 1, 0, 0]} maxBarSize={16} activeBar={false}>
-                            {modelHistory.map((_, i) => (
-                              <Cell key={i} fill="#60a5fa" fillOpacity={0.5 + (i / modelHistory.length) * 0.4} />
-                            ))}
-                          </Bar>
-                        </BarChart>
-                      </ResponsiveContainer>
-                    </div>
-                  </div>
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-      )}
-      {m.sessions === 0 && m.input_tokens > 0 && (
-        <div className="flex items-center justify-center gap-2 mt-1 py-2 text-[10px] text-muted-foreground/50 italic border border-dashed border-border/20 rounded-md">
-          <BarChart3 className="size-3 opacity-40" />
-          Data is not in local state.db yet — per-day history will appear once this model is tracked here
-        </div>
-      )}
+        ))}
+      </div>
+      {/* Rows */}
+      <div>
+        {sorted.map((m, idx) => (
+          <ModelRow
+            key={m.model}
+            m={m}
+            idx={idx}
+            history={history}
+            modelMeta={modelMeta}
+            expanded={expandedModel === m.model}
+            graphsOpen={graphsOpen && expandedModel === m.model}
+            onToggle={() => {
+              setExpandedModel((cur) => (cur === m.model ? null : m.model))
+              setGraphsOpen(false)
+            }}
+            onToggleGraphs={() => setGraphsOpen((v) => !v)}
+          />
+        ))}
+      </div>
     </div>
   )
 }
@@ -964,10 +1119,25 @@ function DailyBarChart({ daily }: { daily: any[] }) {
   )
 }
 
-function DailyCostChart({ daily, history, modelMeta }: { daily: any[]; history: Array<{ model: string; timestamp: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cost: number }>; modelMeta: CostMetadata }) {
-  // Compute daily cost from history + models.dev pricing, since the gateway's
-  // daily.cost is 0 (it doesn't have pricing info per model).
+function DailyCostChart({ daily, history, modelMeta }: { daily: any[]; history: Array<{ model: string; timestamp: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cost: number; models_dev_cost?: number }>; modelMeta: CostMetadata }) {
   const dailyCostData = useMemo(() => {
+    // Prefer the server-tracked per-day estimate (covers all sources and the
+    // full 30-day window). Fall back to the history-based computation for
+    // older gateways that don't return models_dev_cost yet.
+    const hasTrackedDaily = daily.some((d) => Number.isFinite(d.models_dev_cost))
+    if (hasTrackedDaily) {
+      // d.models_dev_cost is the list-price estimate for ALL sessions that day
+      // (paid and free) — the consistent usage-value basis. d.cost is the
+      // gateway spend (actual money), which for paid sessions is already
+      // included in the list estimate's scope but is a different (lower)
+      // number. Use the list estimate; only fall back to gateway spend for
+      // days where no list price exists at all (models not in Models.dev).
+      return daily.map((d) => ({
+        ...d,
+        cost: (d.models_dev_cost ?? 0) > 0 ? d.models_dev_cost : (d.cost || 0),
+      }))
+    }
+
     if (history.length === 0 || daily.length === 0) return daily
 
     // Group history records by day and sum resolved cost
@@ -992,7 +1162,7 @@ function DailyCostChart({ daily, history, modelMeta }: { daily: any[]; history: 
     <div className="rounded-lg border border-border/30 bg-card/20 p-4">
       <div className="mb-3 flex items-center gap-2 text-xs text-muted-foreground/70">
         <DollarSign className="size-3.5 text-pink-400" />
-        Daily cost
+        Daily usage value (list prices)
       </div>
       <ResponsiveContainer width="100%" height={130}>
         <AreaChart data={dailyCostData} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
@@ -1077,10 +1247,13 @@ export default function UsagePanel({ onClose, defaultTab = "overview" }: UsagePa
   const perf = usage?.perf ?? []
   const pricedTotalCost = useMemo(() => {
     if (!totals) return 0
-    const backendByModelCost = byModel.reduce((sum, model) => sum + Math.max(0, model.cost || 0), 0)
+    // List-price estimates are the primary figure now: sum per-model resolved
+    // costs (each model resolves to its models.dev estimate, with gateway
+    // spend as fallback for models with no list price).
     const resolvedByModelCost = byModel.reduce((sum, model) => sum + resolveModelCost(model, modelMeta).amount, 0)
-    return Math.max(0, totals.cost + resolvedByModelCost - backendByModelCost)
+    return Math.max(0, resolvedByModelCost)
   }, [totals, byModel, modelMeta])
+  const paidTotalCost = useMemo(() => Math.max(0, totals?.cost || 0), [totals])
   const hasModelsDevPricing = byModel.some((model) => resolveModelCost(model, modelMeta).source === "models.dev")
 
   const [historyModelFilter, setHistoryModelFilter] = useState("")
@@ -1210,9 +1383,11 @@ export default function UsagePanel({ onClose, defaultTab = "overview" }: UsagePa
                       <motion.div variants={itemVariants}>
                         <StatRow
                           icon={<DollarSign className="size-4" />}
-                          label="Estimated cost"
+                          label="Usage value (list prices)"
                           value={fmtCost(pricedTotalCost, hasModelsDevPricing)}
-                          sub={pricedTotalCost !== (totals.cost || 0) ? "Backend rates + Models.dev fallback" : "All sessions"}
+                          sub={paidTotalCost > 0
+                            ? `Models.dev list-rate estimates (all sessions) · gateway spend ${fmtCost(paidTotalCost)}`
+                            : "Models.dev list-rate estimates (all sessions)"}
                           color="#f472b6"
                         />
                       </motion.div>
@@ -1229,12 +1404,8 @@ export default function UsagePanel({ onClose, defaultTab = "overview" }: UsagePa
                       No model data yet.
                     </motion.div>
                   ) : (
-                    <motion.div variants={containerVariants} initial="hidden" animate="visible" className="space-y-3">
-                      {byModel.map((m, idx) => (
-                        <motion.div key={m.model} variants={itemVariants}>
-                          <ModelCard m={m} idx={idx} history={history} modelMeta={modelMeta} />
-                        </motion.div>
-                      ))}
+                    <motion.div variants={itemVariants}>
+                      <ModelTable models={byModel} history={history} modelMeta={modelMeta} />
                     </motion.div>
                   )}
                 </TabsContent>

@@ -1,5 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react"
 import { AlertTriangle, Check, Code2, Copy, Maximize2, PanelRightOpen, Play } from "lucide-react"
+import { Prism as SyntaxHighlighter } from "react-syntax-highlighter"
+import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -10,7 +12,8 @@ type ArtifactKind = "react" | "html"
 interface ArtifactRendererProps {
   code: string
   language: string
-  onSidebar?: (code: string, language: string) => void
+  title?: string
+  onSidebar?: (code: string, language: string, title?: string) => void
 }
 
 function safeScriptLiteral(value: string): string {
@@ -24,66 +27,112 @@ function normalizeArtifactKind(language: string): ArtifactKind {
 }
 
 /**
- * Design tokens mirrored from the host app (src/index.css). Keeping these in
- * sync means artifacts rendered inside the sandbox iframe look identical to the
- * shadcn UI used everywhere else — same colours, radius, fonts — in both light
- * and dark mode.
+ * Design tokens mirrored from the host app (src/index.css). Rather than a
+ * static copy, tokens are resolved live from the host's computed styles each
+ * time the sandbox document is built, so artifacts always match the actual
+ * app theme — colours, radius, fonts — in both light and dark mode, and
+ * follow any future accent/hue changes automatically.
  */
-function themeTokens(theme: "light" | "dark"): string {
-  if (theme === "dark") {
-    return `
-      color-scheme: dark;
-      --background: rgb(2 2 2);
-      --foreground: rgb(240 240 240);
-      --card: rgb(6 8 8);
-      --card-foreground: rgb(240 240 240);
-      --popover: rgb(15 18 19);
-      --popover-foreground: rgb(240 240 240);
-      --primary: rgb(35 161 54);
-      --primary-foreground: rgb(0 0 0);
-      --secondary: rgb(25 27 27);
-      --secondary-foreground: rgb(240 240 240);
-      --muted: rgb(25 27 27);
-      --muted-foreground: rgb(128 128 128);
-      --accent: rgb(5 63 18);
-      --accent-foreground: rgb(254 254 254);
-      --border: rgb(33 37 37);
-      --input: rgb(25 27 27);
-      --ring: rgb(35 161 54);
-      --destructive: rgb(255 139 216);
-      --destructive-foreground: rgb(255 255 255);
-    `
-  }
-  return `
-    color-scheme: light;
-    --background: rgb(253 253 253);
-    --foreground: rgb(0 0 0);
-    --card: rgb(255 255 255);
-    --card-foreground: rgb(0 0 0);
-    --popover: rgb(252 252 252);
-    --popover-foreground: rgb(0 0 0);
-    --primary: rgb(35 161 54);
-    --primary-foreground: rgb(0 0 0);
-    --secondary: rgb(245 245 245);
-    --secondary-foreground: rgb(8 8 8);
-    --muted: rgb(245 245 245);
-    --muted-foreground: rgb(82 82 82);
-    --accent: rgb(251 255 252);
-    --accent-foreground: rgb(0 181 39);
-    --border: rgb(234 234 234);
-    --input: rgb(235 235 235);
-    --ring: rgb(35 161 54);
-    --destructive: rgb(255 80 202);
-    --destructive-foreground: rgb(255 255 255);
-  `
+const HOST_TOKEN_VARS = [
+  "--background", "--foreground", "--card", "--card-foreground",
+  "--popover", "--popover-foreground", "--primary", "--primary-foreground",
+  "--secondary", "--secondary-foreground", "--muted", "--muted-foreground",
+  "--accent", "--accent-foreground", "--destructive", "--destructive-foreground",
+  "--border", "--input", "--ring", "--radius", "--font-sans", "--font-mono",
+] as const
+
+interface ThemeInfo {
+  mode: "light" | "dark"
+  tokens: Record<string, string>
 }
 
-function artifactStyles(theme: "light" | "dark"): string {
+function resolveHostTokens(): Record<string, string> {
+  const root = typeof document !== "undefined" ? document.documentElement : null
+  if (!root) return {}
+  const styles = getComputedStyle(root)
+  const out: Record<string, string> = {}
+  for (const name of HOST_TOKEN_VARS) {
+    const value = styles.getPropertyValue(name).trim()
+    if (value) out[name] = value
+  }
+  return out
+}
+
+/** Fallbacks used only when computed-style resolution is unavailable (SSR). */
+function fallbackThemeTokens(theme: "light" | "dark"): Record<string, string> {
+  const dark = theme === "dark"
+  return {
+    "--background": dark ? "rgb(2 2 2)" : "rgb(253 253 253)",
+    "--foreground": dark ? "rgb(240 240 240)" : "rgb(0 0 0)",
+    "--card": dark ? "rgb(6 8 8)" : "rgb(255 255 255)",
+    "--card-foreground": dark ? "rgb(240 240 240)" : "rgb(0 0 0)",
+    "--popover": dark ? "rgb(15 18 19)" : "rgb(252 252 252)",
+    "--popover-foreground": dark ? "rgb(240 240 240)" : "rgb(0 0 0)",
+    "--primary": "rgb(35 161 54)",
+    "--primary-foreground": "rgb(0 0 0)",
+    "--secondary": dark ? "rgb(25 27 27)" : "rgb(245 245 245)",
+    "--secondary-foreground": dark ? "rgb(240 240 240)" : "rgb(8 8 8)",
+    "--muted": dark ? "rgb(25 27 27)" : "rgb(245 245 245)",
+    "--muted-foreground": dark ? "rgb(128 128 128)" : "rgb(82 82 82)",
+    "--accent": dark ? "rgb(5 63 18)" : "rgb(251 255 252)",
+    "--accent-foreground": dark ? "rgb(254 254 254)" : "rgb(0 181 39)",
+    "--destructive": dark ? "rgb(255 139 216)" : "rgb(255 80 202)",
+    "--destructive-foreground": "rgb(255 255 255)",
+    "--border": dark ? "rgb(33 37 37)" : "rgb(234 234 234)",
+    "--input": dark ? "rgb(25 27 27)" : "rgb(235 235 235)",
+    "--ring": "rgb(35 161 54)",
+    "--radius": "0.9rem",
+    "--font-sans": "Inter, ui-sans-serif, system-ui, sans-serif",
+    "--font-mono": "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+  }
+}
+
+function currentThemeInfo(): ThemeInfo {
+  const mode: "light" | "dark" =
+    typeof document !== "undefined" && document.documentElement.classList.contains("dark")
+      ? "dark"
+      : "light"
+  return { mode, tokens: { ...fallbackThemeTokens(mode), ...resolveHostTokens() } }
+}
+
+/** CSS block injecting the resolved tokens into the sandbox's :root. */
+function themeTokens(themeInfo: ThemeInfo): string {
+  const lines = Object.entries(themeInfo.tokens)
+    .map(([name, value]) => `${name}: ${value};`)
+    .join("\n")
+  return `color-scheme: ${themeInfo.mode};\n${lines}`
+}
+
+/**
+ * Expose the resolved theme to artifact code as window.ARTIFACT_THEME:
+ * `{ mode, colors: { primary, background, ... }, vars, radius, fontSans, fontMono }`.
+ * The srcdoc is rebuilt on every theme change, so these values stay live.
+ */
+function buildThemeScript(themeInfo: ThemeInfo): string {
+  const colors: Record<string, string> = {}
+  const vars: Record<string, string> = {}
+  for (const [name, value] of Object.entries(themeInfo.tokens)) {
+    vars[name] = value
+    if (name.startsWith("--")) {
+      colors[name.slice(2).replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())] = value
+    }
+  }
+  const payload = {
+    mode: themeInfo.mode,
+    colors,
+    vars,
+    radius: themeInfo.tokens["--radius"] || "0.9rem",
+    fontSans: themeInfo.tokens["--font-sans"] || "Inter, ui-sans-serif, system-ui, sans-serif",
+    fontMono: themeInfo.tokens["--font-mono"] || "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+  }
+  return `window.ARTIFACT_THEME = ${JSON.stringify(payload)};`
+}
+
+function artifactStyles(themeInfo: ThemeInfo): string {
   return `
     :root {
-      ${themeTokens(theme)}
-      --radius: 0.9rem;
-      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      ${themeTokens(themeInfo)}
+      font-family: var(--font-sans, Inter, ui-sans-serif, system-ui, sans-serif);
     }
     * { box-sizing: border-box; }
     body {
@@ -176,6 +225,26 @@ function artifactStyles(theme: "light" | "dark"): string {
     .artifact-input:focus {
       border-color: var(--ring);
       box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 22%, transparent);
+    }
+    /* Readability guarantee for chart tooltips: Recharts' default tooltip
+       renders item text in the series colour (t.color || "#000") and a
+       hardcoded #fff background, which goes unreadable when series colours
+       are dark or the artifact themes the card. Force semantic tokens so
+       tooltip text can never match its background. Artifacts wanting a
+       bespoke tooltip should pass content={<CustomTooltip/>}. */
+    .recharts-default-tooltip {
+      color: var(--foreground) !important;
+      background-color: var(--card) !important;
+      border: 1px solid var(--border) !important;
+      border-radius: calc(var(--radius) - 0.45rem) !important;
+    }
+    .recharts-tooltip-label,
+    .recharts-tooltip-item,
+    .recharts-tooltip-item-name,
+    .recharts-tooltip-item-separator,
+    .recharts-tooltip-item-value,
+    .recharts-tooltip-item-unit {
+      color: var(--foreground) !important;
     }
   `
 }
@@ -365,24 +434,26 @@ function buildShadcnRuntime(): string {
   `
 }
 
-function buildReactSrcdoc(code: string, targetOrigin: string, theme: "light" | "dark"): string {
+function buildReactSrcdoc(code: string, targetOrigin: string, themeInfo: ThemeInfo): string {
   const source = safeScriptLiteral(code)
 
   return `<!doctype html>
-<html${theme === "dark" ? ' class="dark"' : ""}>
+<html${themeInfo.mode === "dark" ? ' class="dark"' : ""}>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <style>${artifactStyles(theme)}</style>
+  <style>${artifactStyles(themeInfo)}</style>
 </head>
 <body>
   <div id="root">Loading artifact...</div>
   <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
-  <script src="https://unpkg.com/recharts/umd/Recharts.min.js"></script>
+  <script src="https://unpkg.com/prop-types@15.8.1/prop-types.min.js"></script>
+  <script src="https://unpkg.com/recharts@2.15.4/umd/Recharts.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
   <script>
+    ${buildThemeScript(themeInfo)}
     ${buildSharedRuntimeScript(targetOrigin)}
     const SOURCE = ${source};
     ${buildShadcnRuntime()}
@@ -450,8 +521,9 @@ function buildReactSrcdoc(code: string, targetOrigin: string, theme: "light" | "
           "d3",
           "Shadcn",
           "Icons",
+          "ARTIFACT_THEME",
           transformed + "\\nreturn " + normalized.componentName + ";"
-        )(window.React, window.ReactDOM, window.Recharts || {}, window.d3, Shadcn, Icons);
+        )(window.React, window.ReactDOM, window.Recharts || {}, window.d3, Shadcn, Icons, window.ARTIFACT_THEME);
         const mount = document.getElementById("root");
         if (ReactDOM.createRoot) {
           ReactDOM.createRoot(mount).render(React.createElement(Component));
@@ -470,22 +542,22 @@ function buildReactSrcdoc(code: string, targetOrigin: string, theme: "light" | "
 </html>`
 }
 
-function buildHtmlSrcdoc(code: string, targetOrigin: string, theme: "light" | "dark"): string {
-  const helperScript = `<script>${buildSharedRuntimeScript(targetOrigin)}<\/script>`
+function buildHtmlSrcdoc(code: string, targetOrigin: string, themeInfo: ThemeInfo): string {
+  const helperScript = `<script>${buildThemeScript(themeInfo)}\n${buildSharedRuntimeScript(targetOrigin)}<\/script>`
 
   if (/<html[\s>]/i.test(code)) {
     if (/<\/head>/i.test(code)) {
-      code = code.replace(/<\/head>/i, `<style>${artifactStyles(theme)}</style></head>`)
+      code = code.replace(/<\/head>/i, `<style>${artifactStyles(themeInfo)}</style></head>`)
     }
     return code.replace(/<\/body>/i, `${helperScript}</body>`)
   }
 
   return `<!doctype html>
-<html${theme === "dark" ? ' class="dark"' : ""}>
+<html${themeInfo.mode === "dark" ? ' class="dark"' : ""}>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <style>${artifactStyles(theme)}</style>
+  <style>${artifactStyles(themeInfo)}</style>
 </head>
 <body>
 ${code}
@@ -494,7 +566,7 @@ ${helperScript}
 </html>`
 }
 
-function ArtifactRenderer({ code, language, onSidebar }: ArtifactRendererProps) {
+function ArtifactRenderer({ code, language, title, onSidebar }: ArtifactRendererProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const [height, setHeight] = useState(360)
   const [copied, setCopied] = useState(false)
@@ -547,12 +619,15 @@ function ArtifactRenderer({ code, language, onSidebar }: ArtifactRendererProps) 
     return () => window.removeEventListener("message", handleMessage)
   }, [])
 
-  const srcDoc = useMemo(
-    () => kind === "html"
-      ? buildHtmlSrcdoc(readyCode, targetOrigin, theme)
-      : buildReactSrcdoc(readyCode, targetOrigin, theme),
-    [readyCode, kind, targetOrigin, theme],
-  )
+  const srcDoc = useMemo(() => {
+    // Resolve tokens at build time so the sandbox matches the live theme;
+    // `theme` in the deps triggers a rebuild (and token re-resolution) on
+    // light/dark switches.
+    const themeInfo = currentThemeInfo()
+    return kind === "html"
+      ? buildHtmlSrcdoc(readyCode, targetOrigin, themeInfo)
+      : buildReactSrcdoc(readyCode, targetOrigin, themeInfo)
+  }, [readyCode, kind, targetOrigin, theme])
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(code)
@@ -567,11 +642,10 @@ function ArtifactRenderer({ code, language, onSidebar }: ArtifactRendererProps) 
           <div className="flex size-8 items-center justify-center rounded-md bg-primary/15 text-primary">
             <Play className="size-4" />
           </div>
-          <div>
-            <CardTitle className="text-sm">Interactive artifact</CardTitle>
-            <p className="text-xs text-muted-foreground">
-              {isPreparing ? "Preparing sandbox..." : `${label} with shadcn-style components`}
-            </p>
+          <div className="min-w-0">
+            <CardTitle className="truncate text-sm" title={title ?? "Untitled artifact"}>
+              {title ?? "Untitled artifact"}
+            </CardTitle>
           </div>
         </div>
         <div className="flex items-center gap-1">
@@ -582,7 +656,7 @@ function ArtifactRenderer({ code, language, onSidebar }: ArtifactRendererProps) 
             <Maximize2 className="size-4" />
           </Button>
           {onSidebar && (
-            <Button variant="ghost" size="icon-sm" onClick={() => onSidebar(code, language)} title="Open in sidebar">
+            <Button variant="ghost" size="icon-sm" onClick={() => onSidebar(code, language, title)} title="Open in sidebar">
               <PanelRightOpen className="size-4" />
             </Button>
           )}
@@ -619,9 +693,22 @@ function ArtifactRenderer({ code, language, onSidebar }: ArtifactRendererProps) 
               />
             </TabsContent>
             <TabsContent value="source" className="m-0">
-              <pre className="max-h-[520px] overflow-auto bg-muted/20 p-4 text-xs leading-5">
-                <code>{code}</code>
-              </pre>
+              <div className="max-h-[520px] overflow-auto">
+                <SyntaxHighlighter
+                  style={oneDark}
+                  language={kind === "html" ? "markup" : "tsx"}
+                  PreTag="div"
+                  customStyle={{
+                    margin: 0,
+                    borderRadius: 0,
+                    padding: "1rem",
+                    fontSize: "0.75rem",
+                    lineHeight: "1.5",
+                  }}
+                >
+                  {code}
+                </SyntaxHighlighter>
+              </div>
             </TabsContent>
           </Tabs>
         )}

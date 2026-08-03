@@ -1333,6 +1333,7 @@ export interface ModelUsage {
   reasoning_tokens: number
   total_tokens: number
   cost: number
+  models_dev_cost?: number
   sessions: number
   avg_ttft_ms: number
   p50_ttft_ms?: number
@@ -1346,6 +1347,7 @@ export interface DailyUsage {
   output_tokens: number
   cache_read_tokens: number
   cost: number
+  models_dev_cost?: number
   sessions: number
 }
 
@@ -1370,6 +1372,7 @@ export interface UsageStats {
     reasoning_tokens: number
     total_tokens: number
     cost: number
+    models_dev_cost?: number
     sessions: number
   }
   by_model: ModelUsage[]
@@ -1383,6 +1386,7 @@ export interface UsageStats {
     cache_read_tokens: number
     total_tokens: number
     cost: number
+    models_dev_cost?: number
   }>
   perf: PerfRecord[]
   session_totals: {
@@ -1524,6 +1528,7 @@ export interface UserConnection {
   service_name: string
   service_type: string
   account_email: string
+  account_avatar: string
   status: "available" | "connecting" | "connected" | "error"
   token_expiry: number
   error_message: string
