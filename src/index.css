@@ -185,8 +185,16 @@ html.reduce-motion *::after {
   --glow-primary: color-mix(in srgb, var(--primary) 72%, transparent);
 }
 
+.glass,
+.glass-heavy {
+  /* Frosted-glass grain stacked over the tint:
+     monochrome fractal-noise (kills smooth-band posterisation under heavy
+     blur). Painted below the content above. */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
+}
+
 .glass {
-  background: color-mix(in srgb, var(--card) 40%, transparent);
+  background-color: color-mix(in srgb, var(--card) 40%, transparent);
   backdrop-filter: blur(var(--blur-glass, 32px)) saturate(180%);
   -webkit-backdrop-filter: blur(var(--blur-glass, 32px)) saturate(180%);
   border: 1px solid color-mix(in srgb, var(--border) 30%, transparent);
@@ -195,7 +203,7 @@ html.reduce-motion *::after {
 }
 
 .glass-heavy {
-  background: color-mix(in srgb, var(--card) 55%, transparent);
+  background-color: color-mix(in srgb, var(--card) 55%, transparent);
   backdrop-filter: blur(var(--blur-glass-heavy, 48px)) saturate(200%);
   -webkit-backdrop-filter: blur(var(--blur-glass-heavy, 48px)) saturate(200%);
   border: 1px solid color-mix(in srgb, var(--border) 25%, transparent);
@@ -219,6 +227,7 @@ html.reduce-motion *::after {
 
 /* For compact popovers and sticky sub-surfaces that do not use .glass. */
 .refractive-backdrop {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
   backdrop-filter: blur(var(--blur-backdrop, 16px)) saturate(180%);
   -webkit-backdrop-filter: blur(var(--blur-backdrop, 16px)) saturate(180%);
 }
@@ -349,7 +358,8 @@ html.reduce-motion *::after {
 .glass-input {
   position: relative;
   isolation: isolate;
-  background: rgba(255, 255, 255, 0.04);
+  background-color: rgba(255, 255, 255, 0.04);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
   backdrop-filter: blur(var(--blur-glass-input, 18px)) saturate(150%);
   -webkit-backdrop-filter: blur(var(--blur-glass-input, 18px)) saturate(150%);
   border: 1px solid color-mix(in srgb, var(--foreground) 18%, var(--border) 82%);

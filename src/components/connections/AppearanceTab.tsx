@@ -25,6 +25,7 @@ import {
   ACCENT_PRESETS,
   BLUR_LAYERS,
   DEFAULT_BLUR_STRENGTH,
+  DEFAULT_CA_DIRECTION,
   DEFAULT_CA_STRENGTH,
   FONT_OPTIONS,
   effectiveBlurPx,
@@ -35,6 +36,7 @@ import {
   oklchToHex,
   type BlurOverrides,
   type BlurSurface,
+  type CaDirection,
   type ColorMode,
   type FontKey,
   type FontSettings,
@@ -88,6 +90,7 @@ export default function AppearanceTab(_props: AppearanceTabProps) {
     blurStrength,
     blurOverrides,
     caStrength,
+    caDirection,
     fonts,
     reducedMotion,
     messageCount,
@@ -102,6 +105,8 @@ export default function AppearanceTab(_props: AppearanceTabProps) {
     previewBlur,
     setCaStrength,
     previewCaStrength,
+    setCaDirection,
+    previewCaDirection,
     setFont,
     setReducedMotion,
     resetAppearance,
@@ -115,6 +120,8 @@ export default function AppearanceTab(_props: AppearanceTabProps) {
   const [overrideDirty, setOverrideDirty] = useState(false)
   const [caDraft, setCaDraft] = useState(caStrength)
   const [caDirty, setCaDirty] = useState(false)
+  const [caDirDraft, setCaDirDraft] = useState<CaDirection>(caDirection)
+  const [caDirDirty, setCaDirDirty] = useState(false)
   const [now, setNow] = useState(() => new Date())
 
   useEffect(() => {
@@ -132,6 +139,10 @@ export default function AppearanceTab(_props: AppearanceTabProps) {
   useEffect(() => {
     if (!caDirty) setCaDraft(caStrength)
   }, [caStrength, caDirty])
+
+  useEffect(() => {
+    if (!caDirDirty) setCaDirDraft(caDirection)
+  }, [caDirection, caDirDirty])
 
   useEffect(() => {
     if (colorMode !== "time") return
@@ -158,6 +169,15 @@ export default function AppearanceTab(_props: AppearanceTabProps) {
     }, 450)
     return () => window.clearTimeout(timer)
   }, [caDirty, caDraft, setCaStrength])
+
+  useEffect(() => {
+    if (!caDirDirty) return
+    const timer = window.setTimeout(() => {
+      setCaDirection(caDirDraft)
+      setCaDirDirty(false)
+    }, 450)
+    return () => window.clearTimeout(timer)
+  }, [caDirDirty, caDirDraft, setCaDirection])
 
   const timeUntilChange = useMemo(() => getNextTimeTransition(now), [now])
   const timeDescription = colorMode === "time"
@@ -218,10 +238,19 @@ export default function AppearanceTab(_props: AppearanceTabProps) {
     previewCaStrength(clamped)
   }
 
+  const handleCaDirectionChange = (direction: CaDirection) => {
+    setCaDirDraft(direction)
+    setCaDirDirty(true)
+    previewCaDirection(direction)
+  }
+
   const handleCaReset = () => {
     setCaDraft(DEFAULT_CA_STRENGTH)
     setCaDirty(false)
     setCaStrength(DEFAULT_CA_STRENGTH)
+    setCaDirDraft(DEFAULT_CA_DIRECTION)
+    setCaDirDirty(false)
+    setCaDirection(DEFAULT_CA_DIRECTION)
   }
 
   const handleReset = () => {
@@ -519,9 +548,28 @@ export default function AppearanceTab(_props: AppearanceTabProps) {
             aria-valuetext={caDraft > 0 ? `${caDraft} percent` : "off"}
             className={`h-1.5 flex-1 cursor-pointer appearance-none rounded-full bg-border/50 accent-primary [&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-primary ${caDraft > 0 ? "" : "opacity-60"}`}
           />
-          <button type="button" onClick={handleCaReset} aria-label="Turn chromatic aberration off" title="Turn off chromatic aberration" className={caDraft > 0 ? "text-muted-foreground/60 hover:text-foreground" : "text-muted-foreground/25"}><RotateCcw className="size-3.5" /></button>
+          <button type="button" onClick={handleCaReset} aria-label="Reset chromatic aberration to default" title="Reset to default (50)" className={caDraft > 0 ? "text-muted-foreground/60 hover:text-foreground" : "text-muted-foreground/25"}><RotateCcw className="size-3.5" /></button>
         </div>
-        <p className="mt-1 text-[10px] text-muted-foreground/60">Adds a subtle red/blue fringe on glass edges. Keep low or off for sharp colour edges.</p>
+        <div className="mt-2 flex items-center gap-2">
+          <span className="text-[10px] text-muted-foreground/60">Split</span>
+          <div className="flex overflow-hidden rounded-md border border-border/30">
+            {(["horizontal", "vertical", "both"] as CaDirection[]).map((dir) => (
+              <button
+                key={dir}
+                type="button"
+                onClick={() => handleCaDirectionChange(dir)}
+                aria-pressed={caDirDraft === dir}
+                className={`px-2 py-1 text-[10px] capitalize transition-colors ${
+                  caDirDraft === dir ? "bg-primary/15 text-primary" : "bg-transparent text-muted-foreground/60 hover:text-foreground"
+                }`}
+              >
+                {dir}
+              </button>
+            ))}
+          </div>
+          <p className="text-[10px] text-muted-foreground/50">Horizontal = red/cyan on sides · Vertical = cyan top, yellow bottom · Both = diagonal red/cyan in corners</p>
+        </div>
+        <p className="mt-1 text-[10px] text-muted-foreground/60">Colour fringe on glass edges. Keep low or off for sharp colour edges.</p>
         <div className="relative mt-4 min-h-[150px] overflow-hidden rounded-xl border border-border/30 bg-gradient-to-br from-primary/20 via-background to-secondary/20 p-3">
           <div className="absolute -left-8 -top-8 size-28 rounded-full bg-primary/30 blur-2xl" />
           <div className="absolute -bottom-10 right-4 size-32 rounded-full bg-secondary/40 blur-2xl" />

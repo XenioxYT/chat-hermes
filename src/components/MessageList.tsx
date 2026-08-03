@@ -41,6 +41,7 @@ import { Dialog, DialogContent, DialogTrigger, DialogTitle, DialogClose } from "
 import { cn } from "@/lib/utils"
 import SourcesPanel from "./SourcesPanel"
 import SubagentPanel from "./SubagentPanel"
+import { isPreviewableFile, type PreviewFile } from "./FilePreviewPanel"
 
 
 // ---------------------------------------------------------------------------
@@ -52,6 +53,7 @@ interface MessageListProps {
   sessionId?: string
   onAction?: (interactionId: string, value: string) => Promise<void> | void
   onArtifactSidebar?: (code: string, language: string) => void
+  onPreviewFile?: (file: PreviewFile) => void
   onEdit?: (id: string) => void
   onDelete?: (id: string) => void
   onBookmark?: (id: string) => void
@@ -1435,9 +1437,11 @@ const ThinkingDisclosure = React.memo(function ThinkingDisclosure({
 const InlineMediaRenderer = React.memo(function InlineMediaRenderer({
   segments,
   onArtifactSidebar,
+  onPreviewFile,
 }: {
   segments: MediaSegment[]
   onArtifactSidebar?: (code: string, language: string) => void
+  onPreviewFile?: (file: PreviewFile) => void
 }) {
   return (
     <>
@@ -1456,14 +1460,37 @@ const InlineMediaRenderer = React.memo(function InlineMediaRenderer({
           return <ImageViewer key={`media-${idx}`} src={resolvedUrl} alt={filename} title={filename} />
         }
 
-        // Non-image file: compact pill
+        // Non-image file: compact pill. Previewable files (markdown/text/code)
+        // open the right-side preview panel; everything else downloads or
+        // opens in a new tab as before.
+        const previewable = isPreviewableFile(path) && !!onPreviewFile
+        const pillClasses =
+          "my-1.5 inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-card px-3 py-1 text-xs text-foreground no-underline shadow-xs transition-colors hover:bg-accent"
+        if (previewable) {
+          return (
+            <button
+              key={`media-${idx}`}
+              type="button"
+              onClick={() =>
+                onPreviewFile?.({ path, url: resolvedUrl, filename })
+              }
+              title={`Preview ${filename}`}
+              className={cn(pillClasses, "cursor-pointer")}
+            >
+              <File className="size-3 shrink-0 text-muted-foreground" />
+              <span className="truncate max-w-[200px]">{filename}</span>
+              <Eye className="size-3 shrink-0 text-muted-foreground" />
+            </button>
+          )
+        }
         return (
           <a
             key={`media-${idx}`}
             href={resolvedUrl}
             target="_blank"
             rel="noreferrer"
-            className="my-1.5 inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-card px-3 py-1 text-xs text-foreground no-underline shadow-xs transition-colors hover:bg-accent"
+            title={`Download ${filename}`}
+            className={pillClasses}
           >
             <File className="size-3 shrink-0 text-muted-foreground" />
             <span className="truncate max-w-[200px]">{filename}</span>
@@ -1879,6 +1906,7 @@ function MessageRow({
   sessionId,
   onAction,
   onArtifactSidebar,
+  onPreviewFile,
   onEdit,
   onDelete,
   onBookmark,
@@ -1889,6 +1917,7 @@ function MessageRow({
   sessionId?: string
   onAction?: (interactionId: string, value: string) => Promise<void> | void
   onArtifactSidebar?: (code: string, language: string) => void
+  onPreviewFile?: (file: PreviewFile) => void
   onEdit?: (id: string) => void
   onDelete?: (id: string) => void
   onBookmark?: (id: string) => void
@@ -2010,7 +2039,7 @@ function MessageRow({
           />
           <AttachmentList attachments={message.attachments} />
           {mediaSegments.length > 0 && mediaSegments.some((s) => s.type === "text" || s.type === "media") ? (
-            <InlineMediaRenderer segments={mediaSegments} onArtifactSidebar={onArtifactSidebar} />
+            <InlineMediaRenderer segments={mediaSegments} onArtifactSidebar={onArtifactSidebar} onPreviewFile={onPreviewFile} />
           ) : null}
           {displayInteractions
             ?.filter((i) => i.kind !== "tool_call")
@@ -2061,7 +2090,7 @@ function MessageRow({
 // MessageList — the main exported component
 // ---------------------------------------------------------------------------
 
-export default React.memo(function MessageList({ messages, sessionId, onAction, onArtifactSidebar, onEdit, onDelete, onBookmark, scrollToMessageId }: MessageListProps) {
+export default React.memo(function MessageList({ messages, sessionId, onAction, onArtifactSidebar, onPreviewFile, onEdit, onDelete, onBookmark, scrollToMessageId }: MessageListProps) {
   if (messages.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-24 text-center">
@@ -2083,6 +2112,7 @@ export default React.memo(function MessageList({ messages, sessionId, onAction, 
             sessionId={sessionId}
             onAction={onAction}
             onArtifactSidebar={onArtifactSidebar}
+            onPreviewFile={onPreviewFile}
             onEdit={onEdit}
             onDelete={onDelete}
             onBookmark={onBookmark}

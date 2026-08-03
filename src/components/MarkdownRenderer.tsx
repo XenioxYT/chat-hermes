@@ -39,6 +39,8 @@ interface MarkdownRendererProps {
   content: string
   /** Called when an artifact sidebar button is clicked */
   onArtifactSidebar?: (code: string, language: string) => void
+  /** Optional rewriter for image srcs (e.g. resolving relative paths) */
+  rewriteImageSrc?: (src: string) => string
 }
 
 function normalizeFenceLanguage(className?: string): string {
@@ -442,7 +444,7 @@ function ArtifactCard({
  * }}
  * ```
  */
-export default function MarkdownRenderer({ content, onArtifactSidebar }: MarkdownRendererProps) {
+export default function MarkdownRenderer({ content, onArtifactSidebar, rewriteImageSrc }: MarkdownRendererProps) {
   return (
     <div className="prose prose-sm max-w-none dark:prose-invert prose-pre:m-0 prose-pre:bg-transparent prose-pre:p-0">
       <ReactMarkdown
@@ -485,6 +487,12 @@ export default function MarkdownRenderer({ content, onArtifactSidebar }: Markdow
 
           // Links open in new tab
           a: Link,
+
+          // Images — optionally rewrite the src (e.g. resolving relative
+          // paths against the previewed file's directory).
+          img({ src, node, ...props }) {
+            return <img src={rewriteImageSrc ? rewriteImageSrc(src || "") : src} {...props} />
+          },
 
           // Task list items with native checkboxes
           input: (props) => {

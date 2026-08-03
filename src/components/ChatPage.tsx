@@ -38,6 +38,8 @@ import { Badge } from "@/components/ui/badge"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import UserManagementDialog from "./UserManagementDialog"
 import UsagePanel from "./UsagePanel"
+import FilePreviewPanel from "./FilePreviewPanel"
+import type { PreviewFile } from "./FilePreviewPanel"
 import { BarChart3, Users } from "lucide-react"
 
 const ArtifactRenderer = lazy(() => import("./ArtifactRenderer"))
@@ -224,6 +226,7 @@ export default function ChatPage({
   }, [])
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const [sidebarArtifact, setSidebarArtifact] = useState<{ code: string; language: string } | null>(null)
+  const [previewFile, setPreviewFile] = useState<PreviewFile | null>(null)
   const [usersOpen, setUsersOpen] = useState(false)
 
   const [user, setUser] = useState(getStoredUser)
@@ -1742,6 +1745,12 @@ export default function ChatPage({
     )
   }, [])
 
+  // Clicking the same file pill again closes the panel (toggle behaviour,
+  // matching the artifact sidebar).
+  const handlePreviewFile = useCallback((file: PreviewFile) => {
+    setPreviewFile((prev) => (prev?.path === file.path ? null : file))
+  }, [])
+
   const handleLogout = () => {
     logout()
     window.location.reload()
@@ -2064,6 +2073,7 @@ export default function ChatPage({
                   sessionId={activeSessionId || undefined}
                   onAction={handleAction}
                   onArtifactSidebar={handleArtifactSidebar}
+                  onPreviewFile={handlePreviewFile}
                   onEdit={handleEditMessage}
                   onDelete={handleDeleteMessage}
                   onBookmark={handleBookmarkMessage}
@@ -2075,6 +2085,7 @@ export default function ChatPage({
                     sessionId={activeSessionId || undefined}
                     onAction={handleAction}
                     onArtifactSidebar={handleArtifactSidebar}
+                    onPreviewFile={handlePreviewFile}
                     onEdit={handleEditMessage}
                     onDelete={handleDeleteMessage}
                     onBookmark={handleBookmarkMessage}
@@ -2236,6 +2247,10 @@ export default function ChatPage({
         </div>
 
       )}
+
+      <AnimatePresence>
+        {previewFile && <FilePreviewPanel file={previewFile} onClose={() => setPreviewFile(null)} />}
+      </AnimatePresence>
 
       {isAdmin && user && (
         <UserManagementDialog

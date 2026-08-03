@@ -199,10 +199,15 @@ export function getCurrentAccentHex(): string {
 export type BlurSurface = "glass" | "glass_heavy" | "backdrop" | "glass_input"
 export type BlurOverrides = { [K in BlurSurface]?: number }
 
-export const DEFAULT_CA_STRENGTH = 0
+export const DEFAULT_CA_STRENGTH = 50
 export const MAX_CA_STRENGTH = 100
-/** Max chromatic-aberration offset in px at strength 100 (reference: ~1.5px starts to glitch). */
-export const CA_MAX_OFFSET = 1.6
+export type CaDirection = "horizontal" | "vertical" | "both"
+export const DEFAULT_CA_DIRECTION: CaDirection = "horizontal"
+/**
+ * Max chromatic-aberration offset in px at strength 100.
+ * Strength 50 equals the historical "100" (1.6px); 100 is therefore double.
+ */
+export const CA_MAX_OFFSET = 3.2
 
 export const BLUR_LAYERS: ReadonlyArray<{
   key: BlurSurface
@@ -263,8 +268,12 @@ export function resetBlurStrength(): void {
  * Strength 0 removes the `refractive-ca` class (pure native blur). The SVG
  * filter in index.html carries `data-ca` multipliers on its feOffset elements
  * (e.g. red +1, blue −1); each offset is set to strength × CA_MAX_OFFSET × multiplier.
+ * `direction` selects the split axis: `horizontal` shifts red left / blue
+ * right (classic side fringe), `vertical` shifts red down / blue up giving a
+ * cyan top / yellow bottom fringe, `both` shifts both axes at once giving a
+ * diagonal red-cyan fringe in opposing corners.
  */
-export function applyCaStrength(strength: number): void {
+export function applyCaStrength(strength: number, direction: CaDirection = "horizontal"): void {
   const clamped = Math.max(0, Math.min(MAX_CA_STRENGTH, Number.isFinite(strength) ? strength : DEFAULT_CA_STRENGTH))
   const root = rootElement()
   root.classList.toggle("refractive-ca", clamped > 0)
@@ -274,8 +283,17 @@ export function applyCaStrength(strength: number): void {
   const nodes = Array.from(filter.querySelectorAll<SVGFEOffsetElement>("feOffset"))
   for (const node of nodes) {
     const multiplier = Number(node.getAttribute("data-ca") ?? 0)
-    if (Number.isFinite(multiplier)) {
-      node.setAttribute("dx", `${(offset * multiplier).toFixed(2)}`)
+    if (!Number.isFinite(multiplier)) continue
+    const value = (offset * multiplier).toFixed(2)
+    if (direction === "vertical") {
+      node.setAttribute("dx", "0")
+      node.setAttribute("dy", value)
+    } else if (direction === "both") {
+      node.setAttribute("dx", value)
+      node.setAttribute("dy", value)
+    } else {
+      node.setAttribute("dx", value)
+      node.setAttribute("dy", "0")
     }
   }
 }
@@ -349,6 +367,9 @@ export function applyAccent(oklch: string): void {
   root.style.setProperty("--accent", mixedColour(accent, dark ? 24 : 8, "var(--background)"))
   root.style.setProperty("--secondary", mixedColour(accent, dark ? 42 : 8, "var(--background)"))
   root.style.setProperty("--sidebar-accent", mixedColour(accent, dark ? 30 : 8, "var(--sidebar)"))
+  // The sidebar-accent chip is always a dark tint in dark mode and a light tint
+  // in light mode, so its foreground is theme-fixed rather than accent-derived.
+  root.style.setProperty("--sidebar-accent-foreground", dark ? "oklch(1 0 0)" : "oklch(0 0 0)")
   root.style.setProperty("--sidebar-border", mixedColour(accent, dark ? 12 : 8, "var(--input)"))
   root.style.setProperty("--glow-primary", mixedColour(accent, 72, "transparent"))
 }
@@ -369,6 +390,7 @@ export function resetAccent(): void {
     "--sidebar-primary-foreground",
     "--accent-foreground",
     "--secondary-foreground",
+    "--sidebar-accent-foreground",
     "--accent",
     "--secondary",
     "--sidebar-accent",

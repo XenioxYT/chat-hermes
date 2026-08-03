@@ -15,6 +15,7 @@ import {
   ACCENT_PRESETS,
   DEFAULT_ACCENT,
   DEFAULT_BLUR_STRENGTH,
+  DEFAULT_CA_DIRECTION,
   DEFAULT_CA_STRENGTH,
   DEFAULT_FONT_SETTINGS,
   applyAccent,
@@ -28,6 +29,7 @@ import {
   normaliseBlurOverrides,
   type BlurOverrides,
   type BlurSurface,
+  type CaDirection,
   type ColorMode,
   type FontKey,
   type FontSettings,
@@ -62,6 +64,7 @@ export interface ThemeSettings {
   blurStrength: number
   blurOverrides: BlurOverrides
   caStrength: number
+  caDirection: CaDirection
   fonts: FontSettings
   reducedMotion: boolean
 }
@@ -82,6 +85,8 @@ interface ThemeContextValue extends ThemeSettings {
   previewBlur: (strength: number, overrides: BlurOverrides) => void
   setCaStrength: (strength: number) => void
   previewCaStrength: (strength: number) => void
+  setCaDirection: (direction: CaDirection) => void
+  previewCaDirection: (direction: CaDirection) => void
   setFont: (role: keyof FontSettings, font: FontKey) => void
   setReducedMotion: (enabled: boolean) => void
   resetAppearance: () => void
@@ -120,6 +125,7 @@ function readCachedSettings(): ThemeSettings {
     blurStrength: DEFAULT_BLUR_STRENGTH,
     blurOverrides: {},
     caStrength: DEFAULT_CA_STRENGTH,
+    caDirection: DEFAULT_CA_DIRECTION,
     fonts: DEFAULT_FONT_SETTINGS,
     reducedMotion: false,
   }
@@ -153,6 +159,7 @@ function readCachedSettings(): ThemeSettings {
       blurStrength: clampBlurPx(Number(cached.blurStrength)),
       blurOverrides: normaliseBlurOverrides(cached.blurOverrides),
       caStrength: clampBlurPx(Number(cached.caStrength)),
+      caDirection: cached.caDirection === "vertical" || cached.caDirection === "both" ? cached.caDirection : "horizontal",
       fonts,
       reducedMotion: cached.reducedMotion === true,
     }
@@ -182,7 +189,7 @@ function applySettingsToDom(settings: ThemeSettings): void {
   root.classList.toggle("reduce-motion", settings.reducedMotion)
   applyAccent(settings.effectiveAccent)
   applyBlurStrength(settings.blurStrength, settings.blurOverrides)
-  applyCaStrength(settings.caStrength)
+  applyCaStrength(settings.caStrength, settings.caDirection)
   applyFontSettings(settings.fonts)
 }
 
@@ -193,6 +200,7 @@ function extraFromSettings(settings: ThemeSettings): ExtraSettings {
     blur_strength: settings.blurStrength,
     blur_overrides: settings.blurOverrides,
     ca_strength: settings.caStrength,
+    ca_direction: settings.caDirection,
     ui_font: settings.fonts.ui,
     message_font: settings.fonts.message,
     reasoning_font: settings.fonts.reasoning,
@@ -223,6 +231,7 @@ function settingsFromServer(server: UserSettings, fallback: ThemeSettings): Them
     blurStrength: clampBlurPx(typeof extra.blur_strength === "number" ? extra.blur_strength : fallback.blurStrength),
     blurOverrides: normaliseBlurOverrides(extra.blur_overrides),
     caStrength: clampBlurPx(typeof extra.ca_strength === "number" ? extra.ca_strength : fallback.caStrength),
+    caDirection: extra.ca_direction === "vertical" || extra.ca_direction === "both" ? extra.ca_direction : "horizontal",
     fonts: normaliseFonts(extra, fallback.fonts),
     reducedMotion: extra.reduced_motion === true,
   }
@@ -413,7 +422,21 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     settingsRef.current = next
     setSettings(next)
     cacheSettings(next)
-    applyCaStrength(next.caStrength)
+    applyCaStrength(next.caStrength, next.caDirection)
+  }, [])
+
+  const setCaDirection = useCallback((caDirection: CaDirection) => {
+    const current = settingsRef.current
+    updateExtra({ ...current, caDirection })
+  }, [updateExtra])
+
+  const previewCaDirection = useCallback((caDirection: CaDirection) => {
+    const current = settingsRef.current
+    const next = { ...current, caDirection }
+    settingsRef.current = next
+    setSettings(next)
+    cacheSettings(next)
+    applyCaStrength(next.caStrength, next.caDirection)
   }, [])
 
   const setFont = useCallback((role: keyof FontSettings, font: FontKey) => {
@@ -437,6 +460,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       blurStrength: DEFAULT_BLUR_STRENGTH,
       blurOverrides: {},
       caStrength: DEFAULT_CA_STRENGTH,
+      caDirection: DEFAULT_CA_DIRECTION,
       fonts: DEFAULT_FONT_SETTINGS,
       reducedMotion: false,
     }
@@ -496,6 +520,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     previewBlur,
     setCaStrength,
     previewCaStrength,
+    setCaDirection,
+    previewCaDirection,
     setFont,
     setReducedMotion,
     resetAppearance,
@@ -518,6 +544,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     previewBlur,
     setCaStrength,
     previewCaStrength,
+    setCaDirection,
+    previewCaDirection,
     setFont,
     setReducedMotion,
     resetAppearance,

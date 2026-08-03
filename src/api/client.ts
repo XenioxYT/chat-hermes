@@ -1462,6 +1462,7 @@ export interface ExtraSettings {
     Record<"glass" | "glass_heavy" | "backdrop" | "glass_input", number>
   >
   ca_strength?: number
+  ca_direction?: "horizontal" | "vertical" | "both"
   ui_font?: "inter" | "google_sans" | "system" | "jetbrains_mono"
   message_font?: "inter" | "google_sans" | "system" | "jetbrains_mono"
   reasoning_font?: "inter" | "google_sans" | "system" | "jetbrains_mono"
