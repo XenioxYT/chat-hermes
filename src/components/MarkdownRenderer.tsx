@@ -24,8 +24,10 @@ import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism"
 import { Copy, Check, ChevronDown, ChevronUp, PanelRightOpen, CornerDownRight } from "lucide-react"
 import { motion } from "framer-motion"
 import { cn } from "@/lib/utils"
+import { parseChartSpec } from "@/lib/chartSpec"
 
 const MermaidRenderer = lazy(() => import("./MermaidRenderer"))
+const ChartWidget = lazy(() => import("./ChartWidget"))
 
 // Import KaTeX CSS for math rendering
 import "katex/dist/katex.min.css"
@@ -552,6 +554,22 @@ export default function MarkdownRenderer({ content, onArtifactSidebar, rewriteIm
               const suggestions = parseSuggestions(code)
               if (suggestions) {
                 return <SuggestionChips suggestions={suggestions} onSuggestionClick={onSuggestionClick} />
+              }
+            }
+            // ```chart fence → display-only chart widget (bar/line/donut).
+            // Invalid JSON or an unknown type degrades to a code block.
+            if (language === "chart") {
+              const chartSpec = parseChartSpec(code)
+              if (chartSpec) {
+                return (
+                  <Suspense
+                    fallback={
+                      <div className="my-3 h-[220px] animate-pulse rounded-xl border border-border/70 bg-muted/40" />
+                    }
+                  >
+                    <ChartWidget spec={chartSpec} />
+                  </Suspense>
+                )
               }
             }
             if (["mermaid", "flowchart", "diagram"].includes(language)) {

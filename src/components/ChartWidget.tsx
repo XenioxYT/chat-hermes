@@ -1,0 +1,159 @@
+/**
+ * ChartWidget — renders ```chart fenced blocks as Recharts charts.
+ *
+ * Display-only: no click actions, no round-trip. The widget is a snapshot
+ * of data at message time, so it stays truthful in history. Hover tooltips
+ * come free from Recharts.
+ *
+ * Styling follows the SPA's chart conventions (see ui-design-conventions):
+ * activeBar={false}, explicit numeric heights, very low-opacity grid,
+ * theme-accent primary colour resolved from CSS variables.
+ */
+import { memo, useMemo } from "react"
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  LineChart,
+  Line,
+  PieChart,
+  Pie,
+  Cell,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+} from "recharts"
+import type { ChartSpec } from "@/lib/chartSpec"
+
+/** Resolve a CSS variable to its computed value (SVG attributes need real colours). */
+function cssVar(name: string, fallback: string): string {
+  if (typeof window === "undefined") return fallback
+  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+  return v || fallback
+}
+
+const DONUT_PALETTE = ["#22d3ee", "#a78bfa", "#f472b6", "#34d399", "#fbbf24"]
+
+function truncateLabel(label: string, max = 14): string {
+  return label.length > max ? `${label.slice(0, max - 1)}…` : label
+}
+
+export const ChartWidget = memo(function ChartWidget({ spec }: { spec: ChartSpec }) {
+  const { type, title, unit } = spec
+
+  const data = useMemo(
+    () => spec.labels.map((label, i) => ({ label, value: spec.values[i] })),
+    [spec.labels, spec.values],
+  )
+
+  const colors = useMemo(
+    () => ({
+      primary: cssVar("--primary", "#22c55e"),
+      tick: cssVar("--muted-foreground", "#94a3b8"),
+      card: cssVar("--card", "#1f2937"),
+      border: cssVar("--border", "#374151"),
+      foreground: cssVar("--foreground", "#f3f4f6"),
+      grid: "rgba(148,163,184,0.08)",
+    }),
+    [],
+  )
+
+  const fmt = (v: number) => (unit ? `${v} ${unit}` : String(v))
+
+  const tooltipStyle = {
+    backgroundColor: colors.card,
+    border: `1px solid ${colors.border}`,
+    borderRadius: 8,
+    fontSize: 12,
+    color: colors.foreground,
+  }
+
+  const axisTick = { fill: colors.tick, fontSize: 11 }
+
+  const height = type === "donut" ? 200 : 220
+
+  return (
+    <div className="my-3 rounded-xl border border-border/70 bg-card p-4 shadow-sm">
+      {title && <p className="mb-3 text-sm font-medium text-foreground">{title}</p>}
+      <div className="min-h-[200px]">
+        <ResponsiveContainer width="100%" height={height}>
+          {type === "bar" ? (
+            <BarChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+              <CartesianGrid stroke={colors.grid} vertical={false} />
+              <XAxis
+                dataKey="label"
+                tick={axisTick}
+                tickFormatter={truncateLabel}
+                axisLine={false}
+                tickLine={false}
+                interval="preserveStartEnd"
+              />
+              <YAxis
+                tick={axisTick}
+                tickFormatter={(v: number) => fmt(v)}
+                axisLine={false}
+                tickLine={false}
+                width={52}
+              />
+              <Tooltip cursor={{ fill: "rgba(148,163,184,0.06)" }} contentStyle={tooltipStyle} formatter={(v) => fmt(Number(v))} />
+              <Bar dataKey="value" fill={colors.primary} activeBar={false} radius={[4, 4, 0, 0]} maxBarSize={28} />
+            </BarChart>
+          ) : type === "line" ? (
+            <LineChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+              <CartesianGrid stroke={colors.grid} vertical={false} />
+              <XAxis
+                dataKey="label"
+                tick={axisTick}
+                tickFormatter={truncateLabel}
+                axisLine={false}
+                tickLine={false}
+                interval="preserveStartEnd"
+              />
+              <YAxis
+                tick={axisTick}
+                tickFormatter={(v: number) => fmt(v)}
+                axisLine={false}
+                tickLine={false}
+                width={52}
+              />
+              <Tooltip cursor={{ stroke: colors.tick, strokeDasharray: "4 4" }} contentStyle={tooltipStyle} formatter={(v) => fmt(Number(v))} />
+              <Line type="monotone" dataKey="value" stroke={colors.primary} strokeWidth={2} dot={{ r: 3, fill: colors.primary, strokeWidth: 0 }} activeDot={{ r: 5 }} />
+            </LineChart>
+          ) : (
+            <PieChart>
+              <Pie
+                data={data}
+                dataKey="value"
+                nameKey="label"
+                innerRadius="55%"
+                outerRadius="82%"
+                paddingAngle={2}
+                strokeWidth={0}
+              >
+                {data.map((_, i) => (
+                  <Cell key={i} fill={i === 0 ? colors.primary : DONUT_PALETTE[(i - 1) % DONUT_PALETTE.length]} />
+                ))}
+              </Pie>
+              <Tooltip contentStyle={tooltipStyle} formatter={(v) => fmt(Number(v))} />
+            </PieChart>
+          )}
+        </ResponsiveContainer>
+      </div>
+      {type === "donut" && (
+        <ul className="mt-3 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+          {data.map((d, i) => (
+            <li key={i} className="flex min-w-0 items-center gap-2 text-xs text-foreground/90">
+              <span
+                className="size-2.5 shrink-0 rounded-full"
+                style={{ backgroundColor: i === 0 ? colors.primary : DONUT_PALETTE[(i - 1) % DONUT_PALETTE.length] }}
+              />
+              <span className="truncate">{d.label}</span>
+              <span className="ml-auto shrink-0 font-medium tabular-nums text-muted-foreground">{fmt(d.value)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+})
