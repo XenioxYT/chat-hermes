@@ -39,6 +39,11 @@ import "katex/dist/katex.min.css"
 interface MarkdownRendererProps {
   /** The markdown content to render */
   content: string
+  /** True while this message is still streaming from the gateway. When set,
+   * an unterminated ```chart / ```mermaid fence at the end of the content is
+   * replaced with a placeholder instead of rendering the raw fence text —
+   * otherwise the partial JSON flashes as a code block before the chart. */
+  streaming?: boolean
   /** Called when an artifact sidebar button is clicked */
   onArtifactSidebar?: (code: string, language: string, title?: string) => void
   /** Optional rewriter for image srcs (e.g. resolving relative paths) */
@@ -506,6 +511,65 @@ function SuggestionChips({
 }
 
 // ---------------------------------------------------------------------------
+// Streaming tail handling — prevents raw fence text flashing while streaming
+// ---------------------------------------------------------------------------
+// While a message is streaming, an unclosed ```chart / ```mermaid fence at
+// the end of the content would be parsed by react-markdown as an ordinary
+// code block (the closing ``` hasn't arrived yet), so the user sees the raw
+// JSON/DSL text flash, then the chart pops in when the fence completes.
+// splitStreamingTail detects the unterminated fence and returns the content
+// up to it, plus a label for the placeholder that stands in until it closes.
+
+const STREAMING_FENCE_LABELS: Record<string, string> = {
+  chart: "chart",
+  mermaid: "diagram",
+  flowchart: "diagram",
+  diagram: "diagram",
+  suggestions: "suggestions",
+}
+
+function splitStreamingTail(content: string): { main: string; tail: string | null } {
+  // Walk the lines tracking fence state. A fence is open when we've seen an
+  // opener (```lang) without a matching closer (```).
+  let fenceOpen = false
+  let fenceLang = ""
+  let tailStart = -1
+  const lines = content.split("\n")
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim()
+    if (trimmed.startsWith("```")) {
+      if (!fenceOpen) {
+        fenceOpen = true
+        fenceLang = trimmed.replace(/^```/, "").trim().split(/\s+/)[0]?.toLowerCase() || ""
+        tailStart = i
+      } else if (trimmed === "```" || trimmed.startsWith("``` ") || trimmed.replace(/`/g, "") === "") {
+        fenceOpen = false
+        tailStart = -1
+      }
+    }
+  }
+  if (!fenceOpen || tailStart === -1) return { main: content, tail: null }
+  const label = STREAMING_FENCE_LABELS[fenceLang]
+  if (!label) return { main: content, tail: null }
+  return { main: lines.slice(0, tailStart).join("\n"), tail: label }
+}
+
+/** Skeleton that stands in for a streaming chart/diagram until the fence closes. */
+function StreamingFencePlaceholder({ label }: { label: string }) {
+  const height = label === "suggestions" ? "h-10" : "h-[160px]"
+  return (
+    <div
+      className={`my-3 flex ${height} items-center justify-center rounded-xl border border-border/70 bg-card shadow-sm`}
+    >
+      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <span className="size-2 animate-pulse rounded-full bg-primary/70" />
+        <span>Rendering {label}…</span>
+      </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
 // Main renderer
 // ---------------------------------------------------------------------------
 
@@ -535,7 +599,12 @@ function SuggestionChips({
  * }}
  * ```
  */
-export default function MarkdownRenderer({ content, onArtifactSidebar, rewriteImageSrc, onSuggestionClick }: MarkdownRendererProps) {
+export default function MarkdownRenderer({ content, streaming, onArtifactSidebar, rewriteImageSrc, onSuggestionClick }: MarkdownRendererProps) {
+  // While streaming, cut any unterminated fence out of the markdown so the
+  // raw JSON/DSL doesn't flash as a code block; render a placeholder instead.
+  const { main, tail } = splitStreamingTail(streaming ? content : "")
+  const renderContent = streaming ? main : content
+
   return (
     <div className="prose prose-sm max-w-none dark:prose-invert prose-pre:m-0 prose-pre:bg-transparent prose-pre:p-0">
       <ReactMarkdown
@@ -574,7 +643,7 @@ export default function MarkdownRenderer({ content, onArtifactSidebar, rewriteIm
             }
             if (["mermaid", "flowchart", "diagram"].includes(language)) {
               return (
-                <Suspense fallback={<pre className="my-3 overflow-x-auto rounded-xl border border-border/70 bg-card p-4 text-xs">{code}</pre>}>
+                <Suspense fallback={<StreamingFencePlaceholder label="diagram" />}>
                   <MermaidRenderer code={code} />
                 </Suspense>
               )
@@ -625,8 +694,9 @@ export default function MarkdownRenderer({ content, onArtifactSidebar, rewriteIm
           // All base styles come from Tailwind's prose plugin
         }}
       >
-        {content}
+        {renderContent}
       </ReactMarkdown>
+      {tail && <StreamingFencePlaceholder label={tail} />}
     </div>
   )
 }

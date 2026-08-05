@@ -1516,18 +1516,20 @@ const InlineMediaRenderer = React.memo(function InlineMediaRenderer({
   onArtifactSidebar,
   onPreviewFile,
   onSuggestionClick,
+  streaming,
 }: {
   segments: MediaSegment[]
   onArtifactSidebar?: (code: string, language: string, title?: string) => void
   onPreviewFile?: (file: PreviewFile) => void
   onSuggestionClick?: (text: string) => void
+  streaming?: boolean
 }) {
   return (
     <>
       {segments.map((seg, idx) => {
         if (seg.type === "text") {
           return (
-            <MarkdownRenderer key={`text-${idx}`} content={seg.content} onArtifactSidebar={onArtifactSidebar} onSuggestionClick={onSuggestionClick} />
+            <MarkdownRenderer key={`text-${idx}`} content={seg.content} streaming={streaming} onArtifactSidebar={onArtifactSidebar} onSuggestionClick={onSuggestionClick} />
           )
         }
         const path = seg.path || ""
@@ -2135,7 +2137,7 @@ function MessageRow({
           />
           <AttachmentList attachments={message.attachments} />
           {mediaSegments.length > 0 && mediaSegments.some((s) => s.type === "text" || s.type === "media") ? (
-            <InlineMediaRenderer segments={mediaSegments} onArtifactSidebar={onArtifactSidebar} onPreviewFile={onPreviewFile} onSuggestionClick={onSuggestionClick} />
+            <InlineMediaRenderer segments={mediaSegments} streaming={isStreaming} onArtifactSidebar={onArtifactSidebar} onPreviewFile={onPreviewFile} onSuggestionClick={onSuggestionClick} />
           ) : null}
           {displayInteractions
             ?.filter((i) => i.kind !== "tool_call")

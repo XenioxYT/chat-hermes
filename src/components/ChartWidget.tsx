@@ -8,6 +8,11 @@
  * Styling follows the SPA's chart conventions (see ui-design-conventions):
  * activeBar={false}, explicit numeric heights, very low-opacity grid,
  * theme-accent primary colour resolved from CSS variables.
+ *
+ * Label strategy: category labels are angled (-35°) when there are many
+ * points or any long label, so every label renders instead of being dropped
+ * (interval={0}) or aggressively truncated. Donuts get a percentage +
+ * value legend and the total in the ring centre.
  */
 import { memo, useMemo } from "react"
 import {
@@ -39,13 +44,15 @@ function truncateLabel(label: string, max = 14): string {
   return label.length > max ? `${label.slice(0, max - 1)}…` : label
 }
 
-export const ChartWidget = memo(function ChartWidget({ spec }: { spec: ChartSpec }) {
+const ChartWidget = memo(function ChartWidget({ spec }: { spec: ChartSpec }) {
   const { type, title, unit } = spec
 
   const data = useMemo(
     () => spec.labels.map((label, i) => ({ label, value: spec.values[i] })),
     [spec.labels, spec.values],
   )
+
+  const total = useMemo(() => data.reduce((sum, d) => sum + d.value, 0), [data])
 
   const colors = useMemo(
     () => ({
@@ -69,7 +76,32 @@ export const ChartWidget = memo(function ChartWidget({ spec }: { spec: ChartSpec
     color: colors.foreground,
   }
 
-  const axisTick = { fill: colors.tick, fontSize: 11 }
+  // Category-axis readability: with >=5 points or any long label, angle the
+  // labels so every one renders instead of being dropped or truncated hard.
+  const manyPoints = data.length >= 5
+  const longLabels = data.some((d) => d.label.length > 10)
+  const angled = type !== "donut" && (manyPoints || longLabels)
+  const axisTick = { fill: colors.tick, fontSize: angled ? 10.5 : 11 }
+  const categoryProps = {
+    tick: axisTick,
+    tickFormatter: (l: string) => truncateLabel(l, angled ? 20 : 14),
+    axisLine: false,
+    tickLine: false,
+    interval: 0,
+    ...(angled ? { angle: -35, textAnchor: "end" as const, height: 48 } : { height: 30 }),
+  }
+
+  // Value labels on top of bars only when there's room (few points).
+  const showBarValues = type === "bar" && data.length <= 6
+
+  // Angled labels extend left of their tick — give the plot area breathing
+  // room so the first category's label isn't clipped at the chart edge.
+  const chartMargin = {
+    top: type === "bar" && showBarValues ? 18 : 4,
+    right: 8,
+    bottom: 0,
+    left: angled ? 40 : 0,
+  }
 
   const height = type === "donut" ? 200 : 220
 
@@ -79,43 +111,45 @@ export const ChartWidget = memo(function ChartWidget({ spec }: { spec: ChartSpec
       <div className="min-h-[200px]">
         <ResponsiveContainer width="100%" height={height}>
           {type === "bar" ? (
-            <BarChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+            <BarChart data={data} margin={chartMargin}>
               <CartesianGrid stroke={colors.grid} vertical={false} />
-              <XAxis
-                dataKey="label"
-                tick={axisTick}
-                tickFormatter={truncateLabel}
-                axisLine={false}
-                tickLine={false}
-                interval="preserveStartEnd"
-              />
+              <XAxis dataKey="label" {...categoryProps} />
               <YAxis
                 tick={axisTick}
                 tickFormatter={(v: number) => fmt(v)}
                 axisLine={false}
                 tickLine={false}
-                width={52}
+                width={56}
               />
               <Tooltip cursor={{ fill: "rgba(148,163,184,0.06)" }} contentStyle={tooltipStyle} formatter={(v) => fmt(Number(v))} />
-              <Bar dataKey="value" fill={colors.primary} activeBar={false} radius={[4, 4, 0, 0]} maxBarSize={28} />
+              <Bar
+                dataKey="value"
+                fill={colors.primary}
+                activeBar={false}
+                radius={[4, 4, 0, 0]}
+                maxBarSize={28}
+                label={
+                  showBarValues
+                    ? {
+                        position: "top",
+                        fontSize: 10,
+                        fill: colors.tick,
+                        formatter: (v: number | string) => fmt(Number(v)),
+                      }
+                    : undefined
+                }
+              />
             </BarChart>
           ) : type === "line" ? (
-            <LineChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+            <LineChart data={data} margin={chartMargin}>
               <CartesianGrid stroke={colors.grid} vertical={false} />
-              <XAxis
-                dataKey="label"
-                tick={axisTick}
-                tickFormatter={truncateLabel}
-                axisLine={false}
-                tickLine={false}
-                interval="preserveStartEnd"
-              />
+              <XAxis dataKey="label" {...categoryProps} />
               <YAxis
                 tick={axisTick}
                 tickFormatter={(v: number) => fmt(v)}
                 axisLine={false}
                 tickLine={false}
-                width={52}
+                width={56}
               />
               <Tooltip cursor={{ stroke: colors.tick, strokeDasharray: "4 4" }} contentStyle={tooltipStyle} formatter={(v) => fmt(Number(v))} />
               <Line type="monotone" dataKey="value" stroke={colors.primary} strokeWidth={2} dot={{ r: 3, fill: colors.primary, strokeWidth: 0 }} activeDot={{ r: 5 }} />
@@ -135,6 +169,16 @@ export const ChartWidget = memo(function ChartWidget({ spec }: { spec: ChartSpec
                   <Cell key={i} fill={i === 0 ? colors.primary : DONUT_PALETTE[(i - 1) % DONUT_PALETTE.length]} />
                 ))}
               </Pie>
+              <text
+                x="50%"
+                y="50%"
+                textAnchor="middle"
+                dominantBaseline="central"
+                fill={colors.foreground}
+                style={{ fontSize: 16, fontWeight: 600 }}
+              >
+                {fmt(total)}
+              </text>
               <Tooltip contentStyle={tooltipStyle} formatter={(v) => fmt(Number(v))} />
             </PieChart>
           )}
@@ -142,18 +186,27 @@ export const ChartWidget = memo(function ChartWidget({ spec }: { spec: ChartSpec
       </div>
       {type === "donut" && (
         <ul className="mt-3 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-          {data.map((d, i) => (
-            <li key={i} className="flex min-w-0 items-center gap-2 text-xs text-foreground/90">
-              <span
-                className="size-2.5 shrink-0 rounded-full"
-                style={{ backgroundColor: i === 0 ? colors.primary : DONUT_PALETTE[(i - 1) % DONUT_PALETTE.length] }}
-              />
-              <span className="truncate">{d.label}</span>
-              <span className="ml-auto shrink-0 font-medium tabular-nums text-muted-foreground">{fmt(d.value)}</span>
-            </li>
-          ))}
+          {data.map((d, i) => {
+            const pct = total > 0 ? (d.value / total) * 100 : 0
+            return (
+              <li key={i} className="flex min-w-0 items-center gap-2 text-xs text-foreground/90">
+                <span
+                  className="size-2.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: i === 0 ? colors.primary : DONUT_PALETTE[(i - 1) % DONUT_PALETTE.length] }}
+                />
+                <span className="truncate" title={d.label}>
+                  {d.label}
+                </span>
+                <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">
+                  {Math.round(pct)}% · {fmt(d.value)}
+                </span>
+              </li>
+            )
+          })}
         </ul>
       )}
     </div>
   )
 })
+
+export default ChartWidget
