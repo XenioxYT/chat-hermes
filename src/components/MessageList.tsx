@@ -53,6 +53,8 @@ interface MessageListProps {
   sessionId?: string
   onAction?: (interactionId: string, value: string) => Promise<void> | void
   onArtifactSidebar?: (code: string, language: string, title?: string) => void
+  /** Called when a ```suggestions chip is clicked — fills the composer */
+  onSuggestionClick?: (text: string) => void
   /** Fallback thought-timer start (epoch ms) for rows with no preceding user
    *  message in this list — used for the streaming placeholder, which ChatPage
    *  renders as its own single-message list. Derives from the persisted
@@ -1513,17 +1515,19 @@ const InlineMediaRenderer = React.memo(function InlineMediaRenderer({
   segments,
   onArtifactSidebar,
   onPreviewFile,
+  onSuggestionClick,
 }: {
   segments: MediaSegment[]
   onArtifactSidebar?: (code: string, language: string, title?: string) => void
   onPreviewFile?: (file: PreviewFile) => void
+  onSuggestionClick?: (text: string) => void
 }) {
   return (
     <>
       {segments.map((seg, idx) => {
         if (seg.type === "text") {
           return (
-            <MarkdownRenderer key={`text-${idx}`} content={seg.content} onArtifactSidebar={onArtifactSidebar} />
+            <MarkdownRenderer key={`text-${idx}`} content={seg.content} onArtifactSidebar={onArtifactSidebar} onSuggestionClick={onSuggestionClick} />
           )
         }
         const path = seg.path || ""
@@ -1982,6 +1986,7 @@ function MessageRow({
   onAction,
   onArtifactSidebar,
   onPreviewFile,
+  onSuggestionClick,
   onEdit,
   onDelete,
   onBookmark,
@@ -1994,6 +1999,7 @@ function MessageRow({
   onAction?: (interactionId: string, value: string) => Promise<void> | void
   onArtifactSidebar?: (code: string, language: string, title?: string) => void
   onPreviewFile?: (file: PreviewFile) => void
+  onSuggestionClick?: (text: string) => void
   onEdit?: (id: string) => void
   onDelete?: (id: string) => void
   onBookmark?: (id: string) => void
@@ -2129,7 +2135,7 @@ function MessageRow({
           />
           <AttachmentList attachments={message.attachments} />
           {mediaSegments.length > 0 && mediaSegments.some((s) => s.type === "text" || s.type === "media") ? (
-            <InlineMediaRenderer segments={mediaSegments} onArtifactSidebar={onArtifactSidebar} onPreviewFile={onPreviewFile} />
+            <InlineMediaRenderer segments={mediaSegments} onArtifactSidebar={onArtifactSidebar} onPreviewFile={onPreviewFile} onSuggestionClick={onSuggestionClick} />
           ) : null}
           {displayInteractions
             ?.filter((i) => i.kind !== "tool_call")
@@ -2180,7 +2186,7 @@ function MessageRow({
 // MessageList — the main exported component
 // ---------------------------------------------------------------------------
 
-export default React.memo(function MessageList({ messages, sessionId, onAction, onArtifactSidebar, onPreviewFile, onEdit, onDelete, onBookmark, scrollToMessageId, timerStartMs }: MessageListProps) {
+export default React.memo(function MessageList({ messages, sessionId, onAction, onArtifactSidebar, onSuggestionClick, onPreviewFile, onEdit, onDelete, onBookmark, scrollToMessageId, timerStartMs }: MessageListProps) {
   if (messages.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-24 text-center">
@@ -2215,6 +2221,7 @@ export default React.memo(function MessageList({ messages, sessionId, onAction, 
               sessionId={sessionId}
               onAction={onAction}
               onArtifactSidebar={onArtifactSidebar}
+              onSuggestionClick={onSuggestionClick}
               onPreviewFile={onPreviewFile}
               onEdit={onEdit}
               onDelete={onDelete}

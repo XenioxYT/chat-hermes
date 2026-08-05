@@ -21,7 +21,7 @@ import remarkMath from "remark-math"
 import rehypeKatex from "rehype-katex"
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter"
 import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism"
-import { Copy, Check, ChevronDown, ChevronUp, PanelRightOpen } from "lucide-react"
+import { Copy, Check, ChevronDown, ChevronUp, PanelRightOpen, CornerDownRight } from "lucide-react"
 import { motion } from "framer-motion"
 import { cn } from "@/lib/utils"
 
@@ -41,6 +41,8 @@ interface MarkdownRendererProps {
   onArtifactSidebar?: (code: string, language: string, title?: string) => void
   /** Optional rewriter for image srcs (e.g. resolving relative paths) */
   rewriteImageSrc?: (src: string) => string
+  /** Called when a ```suggestions chip is clicked — fills the composer */
+  onSuggestionClick?: (text: string) => void
 }
 
 function normalizeFenceLanguage(className?: string): string {
@@ -449,6 +451,59 @@ function ArtifactCard({
 }
 
 // ---------------------------------------------------------------------------
+// Suggestion chips — ```suggestions fenced block → tappable follow-up chips
+// ---------------------------------------------------------------------------
+// The agent ends a message with a fenced block:
+//
+//   ```suggestions
+//   ["Show me the diff", "Turn this into a cron job"]
+//   ```
+//
+// The renderer intercepts it (instead of drawing a code block), parses the
+// JSON array of strings, and renders a chip row. Clicking a chip calls
+// onSuggestionClick(text) — the composer fills with the text so the user can
+// edit before sending. Invalid JSON or a missing handler degrades to the
+// normal code block.
+
+function parseSuggestions(code: string): string[] | null {
+  try {
+    const parsed = JSON.parse(code)
+    if (Array.isArray(parsed) && parsed.every((x) => typeof x === "string")) {
+      // Cap at 4 chips — enough to be useful, not enough to become a wall
+      return parsed.slice(0, 4)
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+function SuggestionChips({
+  suggestions,
+  onSuggestionClick,
+}: {
+  suggestions: string[]
+  onSuggestionClick: (text: string) => void
+}) {
+  return (
+    <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Suggested follow-ups">
+      {suggestions.map((text, i) => (
+        <button
+          key={`${i}-${text}`}
+          type="button"
+          onClick={() => onSuggestionClick(text)}
+          title="Add to message box"
+          className="group inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/60 bg-card px-3 py-1.5 text-xs font-medium text-foreground/90 shadow-xs transition-colors hover:border-primary/40 hover:bg-accent"
+        >
+          <CornerDownRight className="size-3 shrink-0 text-muted-foreground transition-colors group-hover:text-primary" />
+          <span className="truncate">{text}</span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
 // Main renderer
 // ---------------------------------------------------------------------------
 
@@ -478,7 +533,7 @@ function ArtifactCard({
  * }}
  * ```
  */
-export default function MarkdownRenderer({ content, onArtifactSidebar, rewriteImageSrc }: MarkdownRendererProps) {
+export default function MarkdownRenderer({ content, onArtifactSidebar, rewriteImageSrc, onSuggestionClick }: MarkdownRendererProps) {
   return (
     <div className="prose prose-sm max-w-none dark:prose-invert prose-pre:m-0 prose-pre:bg-transparent prose-pre:p-0">
       <ReactMarkdown
@@ -491,6 +546,14 @@ export default function MarkdownRenderer({ content, onArtifactSidebar, rewriteIm
           code({ className, children, ...props }) {
             const language = normalizeFenceLanguage(className)
             const code = String(children).replace(/\n$/, "")
+            // ```suggestions fence → follow-up chip row (only when a click
+            // handler is wired; invalid JSON degrades to a code block below)
+            if (language === "suggestions" && onSuggestionClick) {
+              const suggestions = parseSuggestions(code)
+              if (suggestions) {
+                return <SuggestionChips suggestions={suggestions} onSuggestionClick={onSuggestionClick} />
+              }
+            }
             if (["mermaid", "flowchart", "diagram"].includes(language)) {
               return (
                 <Suspense fallback={<pre className="my-3 overflow-x-auto rounded-xl border border-border/70 bg-card p-4 text-xs">{code}</pre>}>

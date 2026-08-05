@@ -1591,6 +1591,17 @@ export default function ChatPage({
     })
   }, [])
 
+  // Suggestion chip clicked: fill the composer (user edits, then sends).
+  // Mirrors handleSlashSelect's focus pattern so the user can type immediately.
+  const handleSuggestionClick = useCallback((text: string) => {
+    setInput(text)
+    setShowSlashMenu(false)
+    requestAnimationFrame(() => {
+      const ta = document.querySelector<HTMLTextAreaElement>(".message-input textarea")
+      ta?.focus()
+    })
+  }, [])
+
   // ── Keyboard shortcuts ──────────────────────────────────────────────────
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -2148,6 +2159,7 @@ export default function ChatPage({
                   sessionId={activeSessionId || undefined}
                   onAction={handleAction}
                   onArtifactSidebar={handleArtifactSidebar}
+                  onSuggestionClick={handleSuggestionClick}
                   onPreviewFile={handlePreviewFile}
                   onEdit={handleEditMessage}
                   onDelete={handleDeleteMessage}
@@ -2160,6 +2172,7 @@ export default function ChatPage({
                     sessionId={activeSessionId || undefined}
                     onAction={handleAction}
                     onArtifactSidebar={handleArtifactSidebar}
+                    onSuggestionClick={handleSuggestionClick}
                     onPreviewFile={handlePreviewFile}
                     onEdit={handleEditMessage}
                     onDelete={handleDeleteMessage}
