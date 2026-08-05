@@ -53,6 +53,11 @@ interface MessageListProps {
   sessionId?: string
   onAction?: (interactionId: string, value: string) => Promise<void> | void
   onArtifactSidebar?: (code: string, language: string, title?: string) => void
+  /** Fallback thought-timer start (epoch ms) for rows with no preceding user
+   *  message in this list — used for the streaming placeholder, which ChatPage
+   *  renders as its own single-message list. Derives from the persisted
+   *  user-message timestamp so the live timer matches across tabs/refreshes. */
+  timerStartMs?: number
   onPreviewFile?: (file: PreviewFile) => void
   onEdit?: (id: string) => void
   onDelete?: (id: string) => void
@@ -611,12 +616,13 @@ const ReasoningTextBlock = React.memo(function ReasoningTextBlock({
   content: string
   streaming?: boolean
 }) {
+  const normalized = separateAdjacentBold(content)
   return (
     <div className="reasoning-markdown">
       {streaming ? (
-        <ReasoningMarkdown content={content} />
+        <ReasoningMarkdown content={normalized} />
       ) : (
-        <MarkdownRenderer content={content} />
+        <MarkdownRenderer content={normalized} />
       )}
     </div>
   )
@@ -643,9 +649,18 @@ function truncateHead(text: string, maxLen: number): string {
   return slice + "..."
 }
 
+/**
+ * Codex emits short progress headings adjacent with no whitespace between
+ * them (e.g. **A****B****C**), which renders as glued-together bold runs.
+ * Insert a pipe separator so each heading stays visually distinct.
+ */
+function separateAdjacentBold(text: string): string {
+  return text.replace(/\*\*([^*\r\n]+)\*\*(?=\*\*)/g, "**$1** | ")
+}
+
 /** Render **bold** and *italic* markdown as HTML (no other markdown). */
 function renderInlineMarkdown(text: string): string {
-  return text
+  return separateAdjacentBold(text)
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
     .replace(/\*(.+?)\*/g, "<em>$1</em>")
 }
@@ -658,6 +673,39 @@ interface ThinkingLabelCandidate {
 const THINKING_LABEL_UPDATE_MS = 1600
 const THINKING_LABEL_MIN_CHARS = 48
 const THINKING_DONE_LABEL = "Show thinking"
+
+/**
+ * Format the elapsed time between the user's message and the final response
+ * for the completed-thinking label.
+ *
+ * - Under 5 seconds: generic "a few seconds" (the raw millisecond threshold is
+ *   used so a 4.6s response doesn't round up to "5 seconds").
+ * - Under a minute: seconds only — "Thought for 45 seconds".
+ * - A minute or more: "Thought for X minutes Y seconds" (zero seconds omitted).
+ */
+function formatThoughtDuration(elapsedMs?: number): string | null {
+  if (elapsedMs === undefined || !Number.isFinite(elapsedMs) || elapsedMs < 0) return null
+  if (elapsedMs < 5000) return "Thought for a few seconds"
+  const totalSeconds = Math.round(elapsedMs / 1000)
+  if (totalSeconds < 60) return `Thought for ${totalSeconds} seconds`
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  const minutesLabel = minutes === 1 ? "1 minute" : `${minutes} minutes`
+  if (seconds === 0) return `Thought for ${minutesLabel}`
+  return `Thought for ${minutesLabel} ${seconds} second${seconds === 1 ? "" : "s"}`
+}
+
+/**
+ * Live timer format for the streaming disclosure: "45s" under a minute,
+ * "2m 37s" from a minute up.
+ */
+function formatLiveDuration(elapsedMs: number): string {
+  const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1000))
+  if (totalSeconds < 60) return `${totalSeconds}s`
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return `${minutes}m ${seconds}s`
+}
 
 function normalizeLabelText(text: string): string {
   return text.replace(/\s+/g, " ").trim()
@@ -683,7 +731,7 @@ function extractLatestCodexHeading(text: string): string | null {
 }
 
 function initialThinkingLabel(candidate: ThinkingLabelCandidate, streaming: boolean): string {
-  if (!streaming) return THINKING_DONE_LABEL
+  if (!streaming) return candidate.text
   if (!candidate.immediate && candidate.text.length < THINKING_LABEL_MIN_CHARS) {
     return "Thinking..."
   }
@@ -746,7 +794,15 @@ function hasActiveThinkingTail(thinking: string, blocks: any[] | undefined, stre
  * tail. Tool calls are shown separately by `deriveToolActivity` while they are
  * pending, so they do not need to be inserted into the reasoning preview.
  */
-function extractThinkingLabel(thinking: string, blocks?: any[], streaming = true): ThinkingLabelCandidate {
+function extractThinkingLabel(thinking: string, blocks?: any[], streaming = true, elapsedMs?: number): ThinkingLabelCandidate {
+  // Completed responses show how long the agent thought instead of the
+  // generic "Show thinking" (or the final Codex action heading).
+  if (!streaming) {
+    const durationLabel = formatThoughtDuration(elapsedMs)
+    if (durationLabel) return { text: durationLabel, immediate: true }
+    return { text: THINKING_DONE_LABEL, immediate: true }
+  }
+
   const combined = composeThinkingText(thinking, blocks, streaming)
 
   // Codex emits concise action names as standalone **bold** headings. They are
@@ -754,11 +810,6 @@ function extractThinkingLabel(thinking: string, blocks?: any[], streaming = true
   const codexHeading = extractLatestCodexHeading(combined)
   if (codexHeading) {
     return { text: truncateHead(codexHeading, 75), immediate: true }
-  }
-
-  // Keep the established generic final-state label for other providers.
-  if (!streaming) {
-    return { text: THINKING_DONE_LABEL, immediate: true }
   }
 
   const paragraphs = combined
@@ -1271,17 +1322,33 @@ const ThinkingDisclosure = React.memo(function ThinkingDisclosure({
   interactions,
   blocks,
   truncated = false,
+  elapsedMs,
+  startTimeMs,
 }: {
   thinking: string
   streaming: boolean
   interactions?: ChatInteraction[]
   blocks?: any[]
   truncated?: boolean
+  /** Elapsed ms from the preceding user message to this final response. */
+  elapsedMs?: number
+  /** Epoch ms of the turn's start — the persisted user-message timestamp. */
+  startTimeMs?: number
 }) {
   const [open, setOpen] = useState(false)
+  // Live ticking clock for the streaming timer. Anchored to the persisted
+  // start time rather than a browser-local "stream began" instant, so the
+  // elapsed is correct even if this tab opened mid-stream or was refreshed.
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  useEffect(() => {
+    if (!streaming || startTimeMs === undefined) return
+    setNowMs(Date.now())
+    const interval = window.setInterval(() => setNowMs(Date.now()), 1000)
+    return () => window.clearInterval(interval)
+  }, [streaming, startTimeMs])
   const labelCandidate = useMemo(
-    () => extractThinkingLabel(thinking, blocks, streaming),
-    [thinking, blocks, streaming],
+    () => extractThinkingLabel(thinking, blocks, streaming, elapsedMs),
+    [thinking, blocks, streaming, elapsedMs],
   )
   const [displayedLabel, setDisplayedLabel] = useState(() =>
     initialThinkingLabel(labelCandidate, streaming),
@@ -1412,6 +1479,14 @@ const ThinkingDisclosure = React.memo(function ThinkingDisclosure({
             </motion.span>
           </AnimatePresence>
         </span>
+        {streaming && startTimeMs !== undefined && (
+          <span
+            className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground/70"
+            title="Time spent thinking"
+          >
+            {formatLiveDuration(nowMs - startTimeMs)}
+          </span>
+        )}
         <ChevronDown className={cn("size-4 shrink-0 transition-transform duration-250", open ? "rotate-180" : "-rotate-90")} />
       </button>
       <div className={cn("grid transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]", open ? "grid-rows-[1fr]" : "grid-rows-[0fr]")} >
@@ -1912,6 +1987,7 @@ function MessageRow({
   onBookmark,
   messageIndex,
   scrollToMessageId,
+  startTimeMs,
 }: {
   message: ChatMessage
   sessionId?: string
@@ -1923,6 +1999,8 @@ function MessageRow({
   onBookmark?: (id: string) => void
   messageIndex?: number
   scrollToMessageId?: string | null
+  /** Epoch ms of the nearest preceding user message — start of the thought timer. */
+  startTimeMs?: number
 }) {
   const isUser = message.role === "user"
   const isStreaming = message.streaming === true
@@ -1968,6 +2046,16 @@ function MessageRow({
     () => extractThinking(displayContent, displayThinking),
     [displayContent, displayThinking],
   )
+
+  // Elapsed thought time: from the preceding user message to this final
+  // response. Only meaningful once the message is committed (has a timestamp) —
+  // the streaming placeholder has none, so this stays undefined mid-stream.
+  const thoughtElapsedMs = useMemo(() => {
+    if (startTimeMs === undefined || !message.timestamp) return undefined
+    const endMs = new Date(message.timestamp).getTime()
+    if (!Number.isFinite(endMs)) return undefined
+    return Math.max(0, endMs - startTimeMs)
+  }, [startTimeMs, message.timestamp])
 
   // Parse MEDIA: markers out of the message content, excluding reasoning blocks.
   // Reasoning is stripped first so that internal MEDIA references in thinking
@@ -2036,6 +2124,8 @@ function MessageRow({
             interactions={message.interactions}
             blocks={displayBlocks}
             truncated={message.reasoningTruncated}
+            elapsedMs={thoughtElapsedMs}
+            startTimeMs={startTimeMs}
           />
           <AttachmentList attachments={message.attachments} />
           {mediaSegments.length > 0 && mediaSegments.some((s) => s.type === "text" || s.type === "media") ? (
@@ -2090,7 +2180,7 @@ function MessageRow({
 // MessageList — the main exported component
 // ---------------------------------------------------------------------------
 
-export default React.memo(function MessageList({ messages, sessionId, onAction, onArtifactSidebar, onPreviewFile, onEdit, onDelete, onBookmark, scrollToMessageId }: MessageListProps) {
+export default React.memo(function MessageList({ messages, sessionId, onAction, onArtifactSidebar, onPreviewFile, onEdit, onDelete, onBookmark, scrollToMessageId, timerStartMs }: MessageListProps) {
   if (messages.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-24 text-center">
@@ -2105,21 +2195,36 @@ export default React.memo(function MessageList({ messages, sessionId, onAction, 
   return (
     <div className="pb-4">
       <AnimatePresence mode="popLayout">
-        {messages.map((msg, idx) => (
-          <MessageRow
-            key={msg.id || `${msg.role}-${idx}`}
-            message={msg}
-            sessionId={sessionId}
-            onAction={onAction}
-            onArtifactSidebar={onArtifactSidebar}
-            onPreviewFile={onPreviewFile}
-            onEdit={onEdit}
-            onDelete={onDelete}
-            onBookmark={onBookmark}
-            messageIndex={idx}
-            scrollToMessageId={scrollToMessageId}
-          />
-        ))}
+        {messages.map((msg, idx) => {
+          // Thought-timer start: the timestamp of the nearest preceding user
+          // message, falling back to the list-level timerStartMs (used for the
+          // streaming placeholder, which has no preceding user message in its
+          // single-message list). Only assistant rows consume it.
+          let startTimeMs: number | undefined
+          for (let i = idx - 1; i >= 0; i -= 1) {
+            if (messages[i].role !== "user") continue
+            const userTime = new Date(messages[i].timestamp).getTime()
+            if (Number.isFinite(userTime)) startTimeMs = userTime
+            break
+          }
+          const rowStartTimeMs = startTimeMs ?? timerStartMs
+          return (
+            <MessageRow
+              key={msg.id || `${msg.role}-${idx}`}
+              message={msg}
+              sessionId={sessionId}
+              onAction={onAction}
+              onArtifactSidebar={onArtifactSidebar}
+              onPreviewFile={onPreviewFile}
+              onEdit={onEdit}
+              onDelete={onDelete}
+              onBookmark={onBookmark}
+              messageIndex={idx}
+              scrollToMessageId={scrollToMessageId}
+              startTimeMs={rowStartTimeMs}
+            />
+          )
+        })}
       </AnimatePresence>
     </div>
   )

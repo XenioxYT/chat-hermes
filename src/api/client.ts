@@ -426,6 +426,100 @@ export function isLoggedIn(): boolean {
   return !!getToken()
 }
 
+/** Backoff delays (ms) between stream reconnect attempts. */
+const RECONNECT_BACKOFF_MS = [1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000, 30000, 30000]
+
+/**
+ * Sleep that wakes early when the browser regains connectivity or the tab
+ * becomes visible again (phone unlock, app switch-back), so the next
+ * reconnect attempt fires immediately instead of waiting out the backoff.
+ */
+function reconnectDelay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof window === "undefined" || typeof document === "undefined") {
+      setTimeout(resolve, ms)
+      return
+    }
+    const timer = setTimeout(finish, ms)
+    const onOnline = () => finish()
+    const onVisible = () => {
+      if (document.visibilityState === "visible") finish()
+    }
+    function finish() {
+      clearTimeout(timer)
+      window.removeEventListener("online", onOnline)
+      document.removeEventListener("visibilitychange", onVisible)
+      resolve()
+    }
+    window.addEventListener("online", onOnline)
+    document.addEventListener("visibilitychange", onVisible)
+  })
+}
+
+/** Outcome of the auto-reconnect loop. */
+export type ReconnectOutcome = "completed" | "no-live-stream" | "gave-up"
+
+/**
+ * Re-attach to a live server-side response stream after the original
+ * connection dropped (network error, phone lock, tab backgrounded).
+ *
+ * The adapter keeps per-session stream state alive for the whole turn —
+ * even with zero connected subscribers — and replays all events to late
+ * subscribers. So a successful attach recovers the full stream: the
+ * onReconnect callback resets the streaming buffers first, then the
+ * replay rebuilds them from scratch (idempotent because replace events
+ * set content and response/thinking events append onto the reset state).
+ */
+export async function reconnectToLiveStream(
+  sessionId: string,
+  onEvent?: (event: StreamEvent) => void,
+  options: { onReconnect?: () => void; maxAttempts?: number; backoff?: number[] } = {},
+): Promise<ReconnectOutcome> {
+  const backoff = options.backoff ?? RECONNECT_BACKOFF_MS
+  const maxAttempts = options.maxAttempts ?? backoff.length
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const delay = backoff[Math.min(attempt, backoff.length - 1)]
+    console.log(`[RECONNECT] attempt ${attempt + 1}/${maxAttempts} session=${sessionId.slice(-12)} delay=${delay}ms`)
+    await reconnectDelay(delay)
+    try {
+      const { attached, sawDone } = await streamSession(sessionId, onEvent, {
+        onReconnect: options.onReconnect,
+      })
+      if (sawDone) {
+        console.log(`[RECONNECT] attempt ${attempt + 1}/${maxAttempts} — stream completed`)
+        return "completed"
+      }
+      if (!attached) {
+        // The turn finished server-side while we were offline. The full
+        // response is persisted in the DB; clear the partial buffers so
+        // the poll's DB fetch (which dedupes by message id) shows the
+        // complete message instead of a stuck partial commit.
+        options.onReconnect?.()
+        console.log(`[RECONNECT] attempt ${attempt + 1}/${maxAttempts} — no live stream server-side`)
+        return "no-live-stream"
+      }
+      console.log(`[RECONNECT] attempt ${attempt + 1}/${maxAttempts} — reconnected but dropped again`)
+    } catch (err) {
+      if (err instanceof ChatError && err.status === 401) {
+        clearToken()
+        throw err
+      }
+      console.warn(`[RECONNECT] attempt ${attempt + 1}/${maxAttempts} failed:`, err)
+    }
+  }
+  console.warn(`[RECONNECT] gave up after ${maxAttempts} attempts session=${sessionId.slice(-12)}`)
+  return "gave-up"
+}
+
+export interface SendMessageOptions {
+  /** When false, no auto-reconnect is attempted after a dropped stream. */
+  reconnect?: boolean
+  /** Reset streaming buffers before a replayed stream is processed. */
+  onReconnect?: () => void
+  /** Fired once when the stream drops and reconnecting begins. */
+  onReconnecting?: () => void
+}
+
 /**
  * Send a message to the agent and stream the response back.
  *
@@ -436,6 +530,7 @@ export function isLoggedIn(): boolean {
  * @param message - The user's message text
  * @param sessionId - Existing session ID to continue, or omit for a new conversation
  * @param onChunk - Callback for each streaming chunk
+ * @param options - Auto-reconnect behaviour (onReconnect resets buffers before replay)
  * @returns The session_id for this conversation
  */
 export async function sendMessage(
@@ -443,6 +538,7 @@ export async function sendMessage(
   sessionId?: string,
   onEvent?: (event: StreamEvent) => void,
   files: File[] = [],
+  options: SendMessageOptions = {},
 ): Promise<string> {
   const token = getToken()
   if (!token) {
@@ -463,34 +559,57 @@ export async function sendMessage(
   const channel = isMobileApp() ? "mobile" : "web"
 
   let response: Response
-  if (files.length > 0) {
-    const form = new FormData()
-    form.append("message", message)
-    if (sessionId) form.append("session_id", sessionId)
-    files.forEach((file) => form.append("files", file, file.name))
-    const params = new URLSearchParams()
-    if (sessionId) params.set("session_id", sessionId)
-    params.set("client", channel)
-    response = await fetch(`${API_BASE}/api/send?${params.toString()}`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-      body: form,
-    })
-  } else {
-    response = await fetch(`${API_BASE}/api/send`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        message,
-        session_id: sessionId,
-        client: channel,
-      }),
-    })
+  try {
+    if (files.length > 0) {
+      const form = new FormData()
+      form.append("message", message)
+      if (sessionId) form.append("session_id", sessionId)
+      files.forEach((file) => form.append("files", file, file.name))
+      const params = new URLSearchParams()
+      if (sessionId) params.set("session_id", sessionId)
+      params.set("client", channel)
+      response = await fetch(`${API_BASE}/api/send?${params.toString()}`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+        body: form,
+      })
+    } else {
+      response = await fetch(`${API_BASE}/api/send`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          message,
+          session_id: sessionId,
+          client: channel,
+        }),
+      })
+    }
+  } catch (fetchErr) {
+    // Network failure before any response. The server may still have
+    // registered the turn (response lost in transit), so try to attach
+    // to the live stream before declaring the send lost. Never blindly
+    // re-POST: that could double-dispatch the message.
+    const sid = sessionId || ""
+    if (options.reconnect !== false && sid) {
+      console.warn("[SEND] initial POST failed — attempting to attach to live stream:", fetchErr)
+      options.onReconnecting?.()
+      const outcome = await reconnectToLiveStream(sid, onEvent, {
+        onReconnect: options.onReconnect,
+        maxAttempts: 4,
+        backoff: [1000, 2000, 4000],
+      })
+      if (outcome === "completed") return sid
+      if (outcome === "no-live-stream") {
+        // The POST never reached the server — the message was not sent.
+        throw new ChatError("Connection lost — your message may not have been sent. Please try again.")
+      }
+    }
+    throw fetchErr instanceof Error ? fetchErr : new ChatError("Connection lost", 0)
   }
 
   t_headers = performance.now()
@@ -518,11 +637,21 @@ export async function sendMessage(
   // SSE parsing state
   let buffer = ""
   let resolvedSessionId = sessionId || ""
+  let sawDone = false
   const decoder = new TextDecoder()
 
   try {
     while (true) {
-      const { done, value } = await reader.read()
+      let chunk: ReadableStreamReadResult<Uint8Array>
+      try {
+        chunk = await reader.read()
+      } catch (readErr) {
+        // Network drop mid-stream (phone lock, tab backgrounded, Wi-Fi
+        // switch). Handled by the auto-reconnect block after the loop.
+        console.warn("[SSE] stream read interrupted:", readErr)
+        break
+      }
+      const { done, value } = chunk
       if (done) break
 
       // Decode the chunk and append to our line buffer
@@ -573,6 +702,7 @@ export async function sendMessage(
             console.log(`[TTFT t0→first_response: ${(t_first_response - t0).toFixed(1)}ms] "${(event.content || "").slice(0, 40)}"`)
           }
           if (event.type === "done") {
+            sawDone = true
             t_done = now
             console.log(`[TTFT t0→done: ${(t_done - t0).toFixed(1)}ms] msgId=${event.message_id} abs_t=${now.toFixed(0)}ms`)
             console.log(`[TTFT SUMMARY] headers=${(t_headers! - t0).toFixed(0)}ms | first_event(${firstEventType})=${(t_first_event! - t0).toFixed(0)}ms | first_reasoning=${t_first_reasoning ? (t_first_reasoning - t0).toFixed(0) : "N/A"}ms | first_response=${t_first_response ? (t_first_response - t0).toFixed(0) : "N/A"}ms | done=${(t_done - t0).toFixed(0)}ms`)
@@ -613,6 +743,24 @@ export async function sendMessage(
     reader.releaseLock()
   }
 
+  // ── Auto-reconnect ────────────────────────────────────────────────
+  // The stream ended without a done event: the connection dropped
+  // mid-response. The server keeps the turn running and can replay all
+  // events to a late subscriber, so re-attach with backoff instead of
+  // making the user refresh. On success the streamed content rebuilds
+  // via replay; if the server already finished, the poll reconciles
+  // from the DB.
+  if (!sawDone && options.reconnect !== false && resolvedSessionId) {
+    console.warn(`[SSE] stream ended without done (session=${resolvedSessionId.slice(-12)}) — reconnecting`)
+    options.onReconnecting?.()
+    const outcome = await reconnectToLiveStream(resolvedSessionId, onEvent, {
+      onReconnect: options.onReconnect,
+    })
+    if (outcome === "gave-up") {
+      throw new ChatError("Connection lost — the live response could not be recovered. Please try again.")
+    }
+  }
+
   return resolvedSessionId
 }
 
@@ -624,7 +772,8 @@ export async function sendMessage(
 export async function streamSession(
   sessionId: string,
   onEvent?: (event: StreamEvent) => void,
-): Promise<boolean> {
+  options?: { onReconnect?: () => void },
+): Promise<{ attached: boolean; sawDone: boolean }> {
   const token = getToken()
   if (!token) {
     throw new ChatError("Not authenticated", 401)
@@ -641,7 +790,7 @@ export async function streamSession(
   )
 
   if (response.status === 204) {
-    return false
+    return { attached: false, sawDone: false }
   }
 
   if (!response.ok) {
@@ -660,12 +809,25 @@ export async function streamSession(
     throw new ChatError("Response body is not readable")
   }
 
+  // The server replays every event recorded so far before live events.
+  // Callers use this hook to reset streaming buffers so the replay
+  // rebuilds state from scratch instead of double-appending onto it.
+  options?.onReconnect?.()
+
   let buffer = ""
+  let sawDone = false
   const decoder = new TextDecoder()
 
   try {
     while (true) {
-      const { done, value } = await reader.read()
+      let chunk: ReadableStreamReadResult<Uint8Array>
+      try {
+        chunk = await reader.read()
+      } catch (readErr) {
+        console.warn("[SSE] stream read interrupted:", readErr)
+        break
+      }
+      const { done, value } = chunk
       if (done) break
 
       buffer += decoder.decode(value, { stream: true })
@@ -682,6 +844,7 @@ export async function streamSession(
 
         try {
           const evt = JSON.parse(jsonStr) as StreamEvent
+          if (evt.type === "done") sawDone = true
           // ---- [SSE] Event tracking: skip reasoning/typing spam ----
           const cLen = evt.content ? evt.content.length : 0
           if (evt.type !== "reasoning" && evt.type !== "typing") {
@@ -699,7 +862,7 @@ export async function streamSession(
     reader.releaseLock()
   }
 
-  return true
+  return { attached: true, sawDone }
 }
 
 /**

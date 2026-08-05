@@ -191,6 +191,17 @@ export default function ChatPage({
     ? messagesBySession.get(activeSessionId) || []
     : []
 
+  // Thought-timer start for the streaming placeholder: the persisted timestamp
+  // of the last user message (not a browser-local clock), so the live elapsed
+  // is correct in every tab and survives refresh/reopen mid-stream.
+  let streamStartTimeMs: number | undefined
+  for (let i = activeMessages.length - 1; i >= 0; i -= 1) {
+    if (activeMessages[i].role !== "user") continue
+    const userTime = new Date(activeMessages[i].timestamp).getTime()
+    if (Number.isFinite(userTime)) streamStartTimeMs = userTime
+    break
+  }
+
   const streamingContentRef = useRef("")
   const streamingThinkingRef = useRef("")
   const streamingInteractionsRef = useRef<ChatInteraction[]>([])
@@ -1034,7 +1045,7 @@ export default function ChatPage({
 
     try {
       console.log(`[RESUME] calling streamSession at t=${performance.now().toFixed(0)}ms`)
-      const attached = await streamSession(sessionId, handleStreamEvent)
+      const { attached } = await streamSession(sessionId, handleStreamEvent)
       console.log(`[RESUME] streamSession returned attached=${attached} at t=${performance.now().toFixed(0)}ms delta=${(performance.now() - resumeT0).toFixed(0)}ms`)
       if (!attached) {
         console.log(`[RESUME] no live stream to attach to — exiting at t=${performance.now().toFixed(0)}ms`)
@@ -1247,6 +1258,16 @@ export default function ChatPage({
         currentSessionId,
         handleStreamEvent,
         files,
+        {
+          // Auto-reconnect: when the SSE stream drops (network error,
+          // phone lock, tab backgrounded), re-attach to the live
+          // server-side stream. The adapter replays all events to a late
+          // subscriber, so reset the streaming buffers first and the
+          // replay rebuilds them from scratch — otherwise response
+          // events would double-append and variants would duplicate.
+          onReconnect: () => resetStreamingBuffers(),
+          onReconnecting: () => setToast({ text: "Connection lost — reconnecting…", variant: "info" }),
+        },
       )
       const t_post_stream = performance.now()
       console.log(`[TTFT-handleSend] sendMessage() returned at t=${t_post_stream.toFixed(0)}ms (took ${(t_post_stream - sendT0).toFixed(0)}ms total)`)
@@ -2143,6 +2164,7 @@ export default function ChatPage({
                     onEdit={handleEditMessage}
                     onDelete={handleDeleteMessage}
                     onBookmark={handleBookmarkMessage}
+                    timerStartMs={streamStartTimeMs}
                   />
                 )}
                 {/* ── Inline editing UI ── */}
