@@ -14,7 +14,7 @@
  * create a new custom component and add it to the components map below.
  */
 
-import React, { lazy, Suspense, useState, useRef, useCallback } from "react"
+import React, { lazy, Suspense, useState, useRef, useCallback, useMemo } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 import remarkMath from "remark-math"
@@ -25,6 +25,10 @@ import { Copy, Check, ChevronDown, ChevronUp, PanelRightOpen, CornerDownRight } 
 import { motion } from "framer-motion"
 import { cn } from "@/lib/utils"
 import { parseChartSpec } from "@/lib/chartSpec"
+import CollapsibleSection from "./CollapsibleSection"
+import CalloutBox, { parseCalloutType } from "./CalloutBox"
+import ProgressBar, { parseProgressSpec } from "./ProgressBar"
+import FileTree from "./FileTree"
 
 const MermaidRenderer = lazy(() => import("./MermaidRenderer"))
 const ChartWidget = lazy(() => import("./ChartWidget"))
@@ -526,6 +530,23 @@ const STREAMING_FENCE_LABELS: Record<string, string> = {
   flowchart: "diagram",
   diagram: "diagram",
   suggestions: "suggestions",
+  section: "section",
+  callout: "callout",
+  progress: "progress",
+  tree: "tree",
+  artifact: "artifact",
+  "artifact-react": "artifact",
+  "artifact-html": "artifact",
+}
+
+// Placeholder heights per fence label (roughly the final element's height,
+// so the streamed message doesn't jump when the fence completes).
+const PLACEHOLDER_HEIGHTS: Record<string, string> = {
+  suggestions: "h-10",
+  section: "h-12",
+  callout: "h-12",
+  progress: "h-16",
+  artifact: "h-24",
 }
 
 function splitStreamingTail(content: string): { main: string; tail: string | null } {
@@ -540,7 +561,9 @@ function splitStreamingTail(content: string): { main: string; tail: string | nul
     if (trimmed.startsWith("```")) {
       if (!fenceOpen) {
         fenceOpen = true
-        fenceLang = trimmed.replace(/^```/, "").trim().split(/\s+/)[0]?.toLowerCase() || ""
+        // Strip trailing colons so "callout:" / "artifact-react:" fences
+        // resolve to their label keys.
+        fenceLang = trimmed.replace(/^```/, "").trim().split(/\s+/)[0]?.toLowerCase().replace(/[:;]+$/, "") || ""
         tailStart = i
       } else if (trimmed === "```" || trimmed.startsWith("``` ") || trimmed.replace(/`/g, "") === "") {
         fenceOpen = false
@@ -556,7 +579,7 @@ function splitStreamingTail(content: string): { main: string; tail: string | nul
 
 /** Skeleton that stands in for a streaming chart/diagram until the fence closes. */
 function StreamingFencePlaceholder({ label }: { label: string }) {
-  const height = label === "suggestions" ? "h-10" : "h-[160px]"
+  const height = PLACEHOLDER_HEIGHTS[label] ?? "h-[160px]"
   return (
     <div
       className={`my-3 flex ${height} items-center justify-center rounded-xl border border-border/70 bg-card shadow-sm`}
@@ -570,6 +593,103 @@ function StreamingFencePlaceholder({ label }: { label: string }) {
 }
 
 // ---------------------------------------------------------------------------
+// Collapsible H1 sections — `# Heading` becomes a collapsible section
+// ---------------------------------------------------------------------------
+// The agent writes markdown with H1 headings; each `# Heading` at column 0
+// (outside code fences / blockquotes) starts a section that renders as a
+// CollapsibleSection, so long structured messages can be collapsed to their
+// heading outline. H1 sections default to OPEN — the agent controls
+// collapsed-by-default via the explicit ```section fence.
+
+interface H1Section {
+  title: string
+  body: string
+}
+
+/** Strip markdown formatting from a heading so it reads cleanly as a title. */
+function cleanSectionTitle(line: string): string {
+  return line
+    .replace(/^#+\s*/, "")
+    .replace(/\*\*/g, "")
+    .replace(/`/g, "")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .trim()
+}
+
+/**
+ * Split markdown content into H1 sections. Returns { preamble, sections }.
+ * The preamble (content before the first H1) is rendered normally; each
+ * section's body excludes the `# Heading` line itself.
+ */
+function splitH1Sections(content: string): { preamble: string; sections: H1Section[] } {
+  const lines = content.split("\n")
+  const sections: H1Section[] = []
+  const preamble: string[] = []
+  let inFence = false
+  let currentTitle: string | null = null
+  let currentBody: string[] = []
+
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (trimmed.startsWith("```")) inFence = !inFence
+    const isH1 = !inFence && /^#\s/.test(line)
+    if (isH1) {
+      if (currentTitle !== null) {
+        sections.push({ title: currentTitle, body: currentBody.join("\n") })
+      }
+      currentTitle = cleanSectionTitle(line)
+      currentBody = []
+    } else if (currentTitle !== null) {
+      currentBody.push(line)
+    } else {
+      preamble.push(line)
+    }
+  }
+  if (currentTitle !== null) {
+    sections.push({ title: currentTitle, body: currentBody.join("\n") })
+  }
+  return { preamble: preamble.join("\n"), sections }
+}
+
+// ---------------------------------------------------------------------------
+// ```section fence — agent-specified collapsible section
+// ---------------------------------------------------------------------------
+// First line is JSON with a required `title` and optional `description`;
+// the rest of the fence body is markdown rendered inside the section.
+// Collapsed by default. Invalid JSON degrades to a code block.
+//
+//   ```section
+//   {"title": "Deployment summary", "description": "✅ Build passed · ✅ Deployed · ⚠️ 2 warnings"}
+//
+//   Full markdown body here...
+//   ```
+
+interface SectionSpec {
+  title: string
+  description?: string
+  body: string
+}
+
+function parseSectionSpec(code: string): SectionSpec | null {
+  const firstNewline = code.indexOf("\n")
+  const firstLine = (firstNewline === -1 ? code : code.slice(0, firstNewline)).trim()
+  try {
+    const raw = JSON.parse(firstLine)
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
+    const title = typeof raw.title === "string" && raw.title.trim() ? raw.title.trim() : null
+    if (!title) return null
+    const description =
+      typeof raw.description === "string" && raw.description.trim()
+        ? raw.description.trim()
+        : undefined
+    const body = firstNewline === -1 ? "" : code.slice(firstNewline + 1).replace(/^\n+/, "").trimEnd()
+    return { title, description, body }
+  } catch {
+    return null
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Main renderer
 // ---------------------------------------------------------------------------
 
@@ -579,123 +699,188 @@ function StreamingFencePlaceholder({ label }: { label: string }) {
  * It takes markdown text and renders it using react-markdown with custom
  * components for code blocks, tables, links, and more.
  *
- * To add interactive components (Phase 2):
- * 1. Create your component (e.g., ChartRenderer, CodePlayground)
- * 2. Add it to the components map below with a custom tag or syntax
- * 3. The markdown parser will call your component when it encounters
- *    the matching syntax
- *
- * Example Phase 2 addition:
- * ```
- * components={{
- *   ...components,
- *   // Custom syntax: ```chart {data: [...]}
- *   code: ({ className, children }) => {
- *     if (className?.includes("language-chart")) {
- *       return <ChartRenderer data={parse(children)} />
- *     }
- *     return <CodeBlock className={className}>{children}</CodeBlock>
- *   }
- * }}
- * ```
+ * Fenced blocks it understands:
+ *   ```chart         → Recharts bar/line/area/donut widget
+ *   ```mermaid       → Mermaid diagram (also flowchart / diagram)
+ *   ```suggestions   → tappable follow-up chips
+ *   ```section       → collapsible section (collapsed by default)
+ *   ```callout: TYPE → Jira-style info panel (note/info/warning/error/passed)
+ *   ```progress      → labelled progress bar
+ *   ```tree          → file tree
+ *   ```artifact-*    → sandboxed artifact launcher card
  */
-export default function MarkdownRenderer({ content, streaming, onArtifactSidebar, rewriteImageSrc, onSuggestionClick }: MarkdownRendererProps) {
+
+export default function MarkdownRenderer({
+  content,
+  streaming,
+  onArtifactSidebar,
+  rewriteImageSrc,
+  onSuggestionClick,
+}: MarkdownRendererProps) {
   // While streaming, cut any unterminated fence out of the markdown so the
   // raw JSON/DSL doesn't flash as a code block; render a placeholder instead.
   const { main, tail } = splitStreamingTail(streaming ? content : "")
   const renderContent = streaming ? main : content
 
+  // Split content into collapsible sections at H1 boundaries (fence-aware).
+  const h1Sections = useMemo(() => splitH1Sections(renderContent), [renderContent])
+
+  const remarkPlugins: import("unified").PluggableList = [
+    remarkGfm,
+    [remarkMath, { singleDollarTextMath: false }],
+  ]
+  const rehypePlugins: import("unified").PluggableList = [
+    [rehypeKatex, { throwOnError: false, strict: false }],
+  ]
+
+  // Shared components map — used by the main ReactMarkdown AND nested
+  // instances (H1 section bodies, ```section fence bodies) so every fence
+  // works anywhere markdown is rendered.
+  const markdownComponents = {
+    // Code blocks with syntax highlighting
+    code({ className, children, ...props }) {
+      const language = normalizeFenceLanguage(className)
+      const code = String(children).replace(/\n$/, "")
+      // ```suggestions fence → follow-up chip row (only when a click
+      // handler is wired; invalid JSON degrades to a code block below)
+      if (language === "suggestions" && onSuggestionClick) {
+        const suggestions = parseSuggestions(code)
+        if (suggestions) {
+          return <SuggestionChips suggestions={suggestions} onSuggestionClick={onSuggestionClick} />
+        }
+      }
+      // ```chart fence → display-only chart widget (bar/line/area/donut).
+      // Invalid JSON or an unknown type degrades to a code block.
+      if (language === "chart") {
+        const chartSpec = parseChartSpec(code)
+        if (chartSpec) {
+          return (
+            <Suspense
+              fallback={
+                <div className="my-3 h-[220px] animate-pulse rounded-xl border border-border/70 bg-muted/40" />
+              }
+            >
+              <ChartWidget spec={chartSpec} />
+            </Suspense>
+          )
+        }
+      }
+      if (["mermaid", "flowchart", "diagram"].includes(language)) {
+        return (
+          <Suspense fallback={<StreamingFencePlaceholder label="diagram" />}>
+            <MermaidRenderer code={code} />
+          </Suspense>
+        )
+      }
+      // ```callout: note|info|warning|error|passed → Jira-style panel
+      const calloutType = parseCalloutType(className, props.node?.data?.meta)
+      if (calloutType) {
+        return <CalloutBox type={calloutType}>{code}</CalloutBox>
+      }
+      // ```section → collapsible section, collapsed by default
+      if (language === "section") {
+        const sectionSpec = parseSectionSpec(code)
+        if (sectionSpec) {
+          return (
+            <CollapsibleSection
+              title={sectionSpec.title}
+              description={sectionSpec.description}
+              defaultOpen={false}
+            >
+              {sectionSpec.body.trim() ? (
+                <ReactMarkdown
+                  remarkPlugins={remarkPlugins}
+                  rehypePlugins={rehypePlugins}
+                  components={markdownComponents}
+                >
+                  {sectionSpec.body}
+                </ReactMarkdown>
+              ) : null}
+            </CollapsibleSection>
+          )
+        }
+      }
+      // ```progress → labelled progress bar
+      if (language === "progress") {
+        const progressSpec = parseProgressSpec(code)
+        if (progressSpec) return <ProgressBar spec={progressSpec} />
+      }
+      // ```tree → file tree
+      if (language === "tree") {
+        return <FileTree code={code} />
+      }
+      const artifactInfo = parseArtifactInfo(className, props.node?.data?.meta)
+      if (artifactInfo) {
+        return <ArtifactCard code={code} language={artifactInfo.language} title={artifactInfo.title} onOpen={onArtifactSidebar} />
+      }
+      // Fenced code blocks have a className; inline code doesn't
+      return language ? (
+        <CodeBlock className={className} {...props}>
+          {children}
+        </CodeBlock>
+      ) : (
+        <InlineCode {...props}>{children}</InlineCode>
+      )
+    },
+
+    // Tables with styled borders
+    table: Table,
+    thead: TableHead,
+    tr: TableRow,
+    th: (props) => <TableCell isHeader {...props} />,
+    td: (props) => <TableCell {...props} />,
+
+    // Links open in new tab
+    a: Link,
+
+    // Images — optionally rewrite the src (e.g. resolving relative
+    // paths against the previewed file's directory).
+    img({ src, node, ...props }) {
+      return <img src={rewriteImageSrc ? rewriteImageSrc(src || "") : src} {...props} />
+    },
+
+    // Task list items with native checkboxes
+    input: (props) => {
+      if (props?.type === "checkbox") {
+        return (
+          <TaskListItem checked={props.checked}>
+            {/* Children rendered by the parent li */}
+          </TaskListItem>
+        )
+      }
+      return <input {...props} />
+    },
+
+    // Standard HTML elements with minimal styling overrides
+    // All base styles come from Tailwind's prose plugin
+  }
+
+  const renderMarkdown = (text: string) => (
+    <ReactMarkdown
+      // Plugins: GFM adds tables, strikethrough, task lists, etc.
+      // Math plugins add $...$ and $$...$$ LaTeX support
+      remarkPlugins={remarkPlugins}
+      rehypePlugins={rehypePlugins}
+      components={markdownComponents}
+    >
+      {text}
+    </ReactMarkdown>
+  )
+
   return (
     <div className="prose prose-sm max-w-none dark:prose-invert prose-pre:m-0 prose-pre:bg-transparent prose-pre:p-0">
-      <ReactMarkdown
-        // Plugins: GFM adds tables, strikethrough, task lists, etc.
-        // Math plugins add $...$ and $$...$$ LaTeX support
-        remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: false }]]}
-        rehypePlugins={[[rehypeKatex, { throwOnError: false, strict: false }]]}
-        components={{
-          // Code blocks with syntax highlighting
-          code({ className, children, ...props }) {
-            const language = normalizeFenceLanguage(className)
-            const code = String(children).replace(/\n$/, "")
-            // ```suggestions fence → follow-up chip row (only when a click
-            // handler is wired; invalid JSON degrades to a code block below)
-            if (language === "suggestions" && onSuggestionClick) {
-              const suggestions = parseSuggestions(code)
-              if (suggestions) {
-                return <SuggestionChips suggestions={suggestions} onSuggestionClick={onSuggestionClick} />
-              }
-            }
-            // ```chart fence → display-only chart widget (bar/line/donut).
-            // Invalid JSON or an unknown type degrades to a code block.
-            if (language === "chart") {
-              const chartSpec = parseChartSpec(code)
-              if (chartSpec) {
-                return (
-                  <Suspense
-                    fallback={
-                      <div className="my-3 h-[220px] animate-pulse rounded-xl border border-border/70 bg-muted/40" />
-                    }
-                  >
-                    <ChartWidget spec={chartSpec} />
-                  </Suspense>
-                )
-              }
-            }
-            if (["mermaid", "flowchart", "diagram"].includes(language)) {
-              return (
-                <Suspense fallback={<StreamingFencePlaceholder label="diagram" />}>
-                  <MermaidRenderer code={code} />
-                </Suspense>
-              )
-            }
-            const artifactInfo = parseArtifactInfo(className, props.node?.data?.meta)
-            if (artifactInfo) {
-              return <ArtifactCard code={code} language={artifactInfo.language} title={artifactInfo.title} onOpen={onArtifactSidebar} />
-            }
-            // Fenced code blocks have a className; inline code doesn't
-            return language ? (
-              <CodeBlock className={className} {...props}>
-                {children}
-              </CodeBlock>
-            ) : (
-              <InlineCode {...props}>{children}</InlineCode>
-            )
-          },
-
-          // Tables with styled borders
-          table: Table,
-          thead: TableHead,
-          tr: TableRow,
-          th: (props) => <TableCell isHeader {...props} />,
-          td: (props) => <TableCell {...props} />,
-
-          // Links open in new tab
-          a: Link,
-
-          // Images — optionally rewrite the src (e.g. resolving relative
-          // paths against the previewed file's directory).
-          img({ src, node, ...props }) {
-            return <img src={rewriteImageSrc ? rewriteImageSrc(src || "") : src} {...props} />
-          },
-
-          // Task list items with native checkboxes
-          input: (props) => {
-            if (props?.type === "checkbox") {
-              return (
-                <TaskListItem checked={props.checked}>
-                  {/* Children rendered by the parent li */}
-                </TaskListItem>
-              )
-            }
-            return <input {...props} />
-          },
-
-          // Standard HTML elements with minimal styling overrides
-          // All base styles come from Tailwind's prose plugin
-        }}
-      >
-        {renderContent}
-      </ReactMarkdown>
+      {h1Sections.sections.length > 0 ? (
+        <>
+          {h1Sections.preamble.trim() && renderMarkdown(h1Sections.preamble)}
+          {h1Sections.sections.map((section, i) => (
+            <CollapsibleSection key={`h1-${i}`} title={section.title} defaultOpen>
+              {section.body.trim() && renderMarkdown(section.body)}
+            </CollapsibleSection>
+          ))}
+        </>
+      ) : (
+        renderMarkdown(renderContent)
+      )}
       {tail && <StreamingFencePlaceholder label={tail} />}
     </div>
   )

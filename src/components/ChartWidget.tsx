@@ -12,7 +12,8 @@
  * Label strategy: category labels are angled (-35°) when there are many
  * points or any long label, so every label renders instead of being dropped
  * (interval={0}) or aggressively truncated. Donuts get a percentage +
- * value legend and the total in the ring centre.
+ * value legend and the total in the ring centre. Multi-series charts
+ * (bar/line/area) get a colour-coded legend under the plot.
  */
 import { memo, useMemo } from "react"
 import {
@@ -21,6 +22,8 @@ import {
   Bar,
   LineChart,
   Line,
+  AreaChart,
+  Area,
   PieChart,
   Pie,
   Cell,
@@ -46,13 +49,24 @@ function truncateLabel(label: string, max = 14): string {
 
 const ChartWidget = memo(function ChartWidget({ spec }: { spec: ChartSpec }) {
   const { type, title, unit } = spec
+  const multi = !!spec.series && spec.series.length > 0
 
-  const data = useMemo(
-    () => spec.labels.map((label, i) => ({ label, value: spec.values[i] })),
-    [spec.labels, spec.values],
-  )
+  // Single series → [{ label, value }]; multi series → [{ label, [seriesName]: v, ... }]
+  const data = useMemo(() => {
+    if (multi) {
+      return spec.labels.map((label, i) => {
+        const row: Record<string, string | number> = { label }
+        for (const s of spec.series!) row[s.name] = s.values[i]
+        return row
+      })
+    }
+    return spec.labels.map((label, i) => ({ label, value: spec.values![i] }))
+  }, [spec.labels, spec.values, spec.series, multi])
 
-  const total = useMemo(() => data.reduce((sum, d) => sum + d.value, 0), [data])
+  const total = useMemo(() => {
+    if (multi) return spec.series!.reduce((sum, s) => sum + s.values.reduce((a, b) => a + b, 0), 0)
+    return (spec.values ?? []).reduce((a, b) => a + b, 0)
+  }, [spec.series, spec.values, multi])
 
   const colors = useMemo(
     () => ({
@@ -76,6 +90,9 @@ const ChartWidget = memo(function ChartWidget({ spec }: { spec: ChartSpec }) {
     color: colors.foreground,
   }
 
+  // Series colour: first series is the theme primary, the rest cycle the palette.
+  const seriesColor = (i: number) => (i === 0 ? colors.primary : DONUT_PALETTE[(i - 1) % DONUT_PALETTE.length])
+
   // Category-axis readability: with >=5 points or any long label, angle the
   // labels so every one renders instead of being dropped or truncated hard.
   const manyPoints = data.length >= 5
@@ -91,8 +108,8 @@ const ChartWidget = memo(function ChartWidget({ spec }: { spec: ChartSpec }) {
     ...(angled ? { angle: -35, textAnchor: "end" as const, height: 48 } : { height: 30 }),
   }
 
-  // Value labels on top of bars only when there's room (few points).
-  const showBarValues = type === "bar" && data.length <= 6
+  // Value labels on top of bars only when there's room (single series, few points).
+  const showBarValues = type === "bar" && !multi && data.length <= 6
 
   // Angled labels extend left of their tick — give the plot area breathing
   // room so the first category's label isn't clipped at the chart edge.
@@ -105,23 +122,40 @@ const ChartWidget = memo(function ChartWidget({ spec }: { spec: ChartSpec }) {
 
   const height = type === "donut" ? 200 : 220
 
-  return (
-    <div className="my-3 rounded-xl border border-border/70 bg-card p-4 shadow-sm">
-      {title && <p className="mb-3 text-sm font-medium text-foreground">{title}</p>}
-      <div className="min-h-[200px]">
-        <ResponsiveContainer width="100%" height={height}>
-          {type === "bar" ? (
-            <BarChart data={data} margin={chartMargin}>
-              <CartesianGrid stroke={colors.grid} vertical={false} />
-              <XAxis dataKey="label" {...categoryProps} />
-              <YAxis
-                tick={axisTick}
-                tickFormatter={(v: number) => fmt(v)}
-                axisLine={false}
-                tickLine={false}
-                width={56}
+  // Shared axes + tooltip for the cartesian chart types.
+  const grid = <CartesianGrid stroke={colors.grid} vertical={false} />
+  const xAxis = <XAxis dataKey="label" {...categoryProps} />
+  const yAxis = (
+    <YAxis
+      tick={axisTick}
+      tickFormatter={(v: number) => fmt(v)}
+      axisLine={false}
+      tickLine={false}
+      width={56}
+    />
+  )
+
+  let plot: React.ReactNode
+  if (type === "bar") {
+    plot = (
+      <BarChart data={data} margin={chartMargin}>
+        {grid}
+        {xAxis}
+        {yAxis}
+        <Tooltip cursor={{ fill: "rgba(148,163,184,0.06)" }} contentStyle={tooltipStyle} formatter={(v, name) => [fmt(Number(v)), multi ? String(name) : unit || "value"]} />
+        {multi
+          ? spec.series!.map((s, i) => (
+              <Bar
+                key={s.name}
+                dataKey={s.name}
+                stackId={spec.stacked ? "stack" : undefined}
+                fill={seriesColor(i)}
+                activeBar={false}
+                radius={spec.stacked ? (i === spec.series!.length - 1 ? [4, 4, 0, 0] : [0, 0, 0, 0]) : [4, 4, 0, 0]}
+                maxBarSize={28}
               />
-              <Tooltip cursor={{ fill: "rgba(148,163,184,0.06)" }} contentStyle={tooltipStyle} formatter={(v) => fmt(Number(v))} />
+            ))
+          : (
               <Bar
                 dataKey="value"
                 fill={colors.primary}
@@ -139,70 +173,139 @@ const ChartWidget = memo(function ChartWidget({ spec }: { spec: ChartSpec }) {
                     : undefined
                 }
               />
-            </BarChart>
-          ) : type === "line" ? (
-            <LineChart data={data} margin={chartMargin}>
-              <CartesianGrid stroke={colors.grid} vertical={false} />
-              <XAxis dataKey="label" {...categoryProps} />
-              <YAxis
-                tick={axisTick}
-                tickFormatter={(v: number) => fmt(v)}
-                axisLine={false}
-                tickLine={false}
-                width={56}
+            )}
+      </BarChart>
+    )
+  } else if (type === "line") {
+    plot = (
+      <LineChart data={data} margin={chartMargin}>
+        {grid}
+        {xAxis}
+        {yAxis}
+        <Tooltip cursor={{ stroke: colors.tick, strokeDasharray: "4 4" }} contentStyle={tooltipStyle} formatter={(v, name) => [fmt(Number(v)), multi ? String(name) : unit || "value"]} />
+        {multi
+          ? spec.series!.map((s, i) => (
+              <Line
+                key={s.name}
+                type="monotone"
+                dataKey={s.name}
+                stroke={seriesColor(i)}
+                strokeWidth={2}
+                dot={{ r: 3, fill: seriesColor(i), strokeWidth: 0 }}
+                activeDot={{ r: 5 }}
               />
-              <Tooltip cursor={{ stroke: colors.tick, strokeDasharray: "4 4" }} contentStyle={tooltipStyle} formatter={(v) => fmt(Number(v))} />
+            ))
+          : (
               <Line type="monotone" dataKey="value" stroke={colors.primary} strokeWidth={2} dot={{ r: 3, fill: colors.primary, strokeWidth: 0 }} activeDot={{ r: 5 }} />
-            </LineChart>
-          ) : (
-            <PieChart>
-              <Pie
-                data={data}
+            )}
+      </LineChart>
+    )
+  } else if (type === "area") {
+    plot = (
+      <AreaChart data={data} margin={chartMargin}>
+        {grid}
+        {xAxis}
+        {yAxis}
+        <Tooltip cursor={{ stroke: colors.tick, strokeDasharray: "4 4" }} contentStyle={tooltipStyle} formatter={(v, name) => [fmt(Number(v)), multi ? String(name) : unit || "value"]} />
+        {multi
+          ? spec.series!.map((s, i) => (
+              <Area
+                key={s.name}
+                type="monotone"
+                dataKey={s.name}
+                stroke={seriesColor(i)}
+                strokeWidth={2}
+                fill={seriesColor(i)}
+                fillOpacity={0.15}
+                dot={{ r: 2, fill: seriesColor(i), strokeWidth: 0 }}
+                activeDot={{ r: 5 }}
+              />
+            ))
+          : (
+              <Area
+                type="monotone"
                 dataKey="value"
-                nameKey="label"
-                innerRadius="55%"
-                outerRadius="82%"
-                paddingAngle={2}
-                strokeWidth={0}
-              >
-                {data.map((_, i) => (
-                  <Cell key={i} fill={i === 0 ? colors.primary : DONUT_PALETTE[(i - 1) % DONUT_PALETTE.length]} />
-                ))}
-              </Pie>
-              <text
-                x="50%"
-                y="50%"
-                textAnchor="middle"
-                dominantBaseline="central"
-                fill={colors.foreground}
-                style={{ fontSize: 16, fontWeight: 600 }}
-              >
-                {fmt(total)}
-              </text>
-              <Tooltip contentStyle={tooltipStyle} formatter={(v) => fmt(Number(v))} />
-            </PieChart>
-          )}
+                stroke={colors.primary}
+                strokeWidth={2}
+                fill={colors.primary}
+                fillOpacity={0.15}
+                dot={{ r: 2, fill: colors.primary, strokeWidth: 0 }}
+                activeDot={{ r: 5 }}
+              />
+            )}
+      </AreaChart>
+    )
+  } else {
+    // donut — single series only (spec validation enforces this)
+    plot = (
+      <PieChart>
+        <Pie
+          data={data}
+          dataKey="value"
+          nameKey="label"
+          innerRadius="55%"
+          outerRadius="82%"
+          paddingAngle={2}
+          strokeWidth={0}
+        >
+          {data.map((_, i) => (
+            <Cell key={i} fill={seriesColor(i)} />
+          ))}
+        </Pie>
+        <text
+          x="50%"
+          y="50%"
+          textAnchor="middle"
+          dominantBaseline="central"
+          fill={colors.foreground}
+          style={{ fontSize: 16, fontWeight: 600 }}
+        >
+          {fmt(total)}
+        </text>
+        <Tooltip contentStyle={tooltipStyle} formatter={(v) => fmt(Number(v))} />
+      </PieChart>
+    )
+  }
+
+  return (
+    <div className="my-3 rounded-xl border border-border/70 bg-card p-4 shadow-sm">
+      {title && <p className="mb-3 text-sm font-medium text-foreground">{title}</p>}
+      <div className="min-h-[200px]">
+        <ResponsiveContainer width="100%" height={height}>
+          {plot}
         </ResponsiveContainer>
       </div>
-      {type === "donut" && (
+      {/* Legend: donuts show every slice; multi-series charts show every series. */}
+      {((type === "donut" && !multi) || multi) && (
         <ul className="mt-3 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-          {data.map((d, i) => {
-            const pct = total > 0 ? (d.value / total) * 100 : 0
-            return (
-              <li key={i} className="flex min-w-0 items-center gap-2 text-xs text-foreground/90">
-                <span
-                  className="size-2.5 shrink-0 rounded-full"
-                  style={{ backgroundColor: i === 0 ? colors.primary : DONUT_PALETTE[(i - 1) % DONUT_PALETTE.length] }}
-                />
-                <span className="truncate" title={d.label}>
-                  {d.label}
-                </span>
-                <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">
-                  {Math.round(pct)}% · {fmt(d.value)}
-                </span>
-              </li>
-            )
-          })}
+          {type === "donut" && !multi
+            ? data.map((d, i) => {
+                const val = Number(d.value)
+                const pct = total > 0 ? (val / total) * 100 : 0
+                return (
+                  <li key={i} className="flex min-w-0 items-center gap-2 text-xs text-foreground/90">
+                    <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: seriesColor(i) }} />
+                    <span className="truncate" title={String(d.label)}>
+                      {String(d.label)}
+                    </span>
+                    <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">
+                      {Math.round(pct)}% · {fmt(val)}
+                    </span>
+                  </li>
+                )
+              })
+            : spec.series!.map((s, i) => {
+                const sum = s.values.reduce((a, b) => a + b, 0)
+                return (
+                  <li key={s.name} className="flex min-w-0 items-center gap-2 text-xs text-foreground/90">
+                    <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: seriesColor(i) }} />
+                    <span className="truncate" title={s.name}>
+                      {s.name}
+                    </span>
+                    <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">{fmt(sum)}</span>
+                  </li>
+                )
+              })}
         </ul>
       )}
     </div>
