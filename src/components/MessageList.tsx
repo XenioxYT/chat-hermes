@@ -33,8 +33,8 @@ import {
 } from "lucide-react"
 import MarkdownRenderer from "./MarkdownRenderer"
 import ReasoningMarkdown from "./ReasoningMarkdown"
-import type { ChatAttachment, ChatInteraction, ChatMessage, ResponseVariant, SubagentRun } from "../api/client"
-import { authedFileUrl, localMediaUrl, mediaFileUrl } from "../api/client"
+import type { ChatAttachment, ChatInteraction, ChatMessage, MessageExtras, ResponseVariant, SubagentRun } from "../api/client"
+import { authedFileUrl, fetchMessageExtras, localMediaUrl, mediaFileUrl } from "../api/client"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Dialog, DialogContent, DialogTrigger, DialogTitle, DialogClose } from "@/components/ui/dialog"
@@ -1326,6 +1326,9 @@ const ThinkingDisclosure = React.memo(function ThinkingDisclosure({
   truncated = false,
   elapsedMs,
   startTimeMs,
+  hasThinking = false,
+  thinkingLoading = false,
+  onOpenThinking,
 }: {
   thinking: string
   streaming: boolean
@@ -1336,6 +1339,11 @@ const ThinkingDisclosure = React.memo(function ThinkingDisclosure({
   elapsedMs?: number
   /** Epoch ms of the turn's start — the persisted user-message timestamp. */
   startTimeMs?: number
+  /** Thinking exists server-side but is not loaded yet (lazy /extras). */
+  hasThinking?: boolean
+  thinkingLoading?: boolean
+  /** Called when the user first opens the disclosure. */
+  onOpenThinking?: () => void
 }) {
   const [open, setOpen] = useState(false)
   // Live ticking clock for the streaming timer. Anchored to the persisted
@@ -1427,6 +1435,7 @@ const ThinkingDisclosure = React.memo(function ThinkingDisclosure({
 
   const hasContent = Boolean(
     thinking.trim() ||
+    hasThinking ||
     interactions?.some((interaction) => interaction.kind === "tool_call") ||
     blocks?.some((block) => block?.type === "text" && block?.content?.trim()),
   )
@@ -1441,7 +1450,12 @@ const ThinkingDisclosure = React.memo(function ThinkingDisclosure({
     <div className="glass glass-edge mb-3 rounded-xl">
       <button
         type="button"
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => {
+          setOpen((value) => {
+            if (!value) onOpenThinking?.()
+            return !value
+          })
+        }}
         className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-muted-foreground transition-colors duration-200 hover:text-foreground"
         aria-expanded={open}
       >
@@ -1488,6 +1502,9 @@ const ThinkingDisclosure = React.memo(function ThinkingDisclosure({
           >
             {formatLiveDuration(nowMs - startTimeMs)}
           </span>
+        )}
+        {thinkingLoading && !thinking && (
+          <Loader2 className="size-4 shrink-0 animate-spin text-muted-foreground/70" />
         )}
         <ChevronDown className={cn("size-4 shrink-0 transition-transform duration-250", open ? "rotate-180" : "-rotate-90")} />
       </button>
@@ -1941,29 +1958,47 @@ function AttachmentList({ attachments }: { attachments?: ChatAttachment[] }) {
 // ---------------------------------------------------------------------------
 
 function ResponseVariantSelector({
+  variantCount,
   variants,
   activeIndex,
   onChange,
+  onFirstOpen,
+  loading = false,
 }: {
-  variants: ResponseVariant[]
+  variantCount: number
+  variants?: ResponseVariant[]
   activeIndex: number
   onChange: (index: number) => void
+  onFirstOpen?: () => void
+  loading?: boolean
 }) {
-  if (variants.length <= 1) return null
+  if (variantCount <= 1) return null
+  const idx = Math.max(0, Math.min(activeIndex, variantCount - 1))
+  const handlePrev = () => {
+    onFirstOpen?.()
+    onChange(Math.max(0, idx - 1))
+  }
+  const handleNext = () => {
+    onFirstOpen?.()
+    onChange(Math.min(variantCount - 1, idx + 1))
+  }
   return (
     <div className="flex items-center gap-1 text-xs text-muted-foreground mt-1">
       <button
-        onClick={() => onChange(Math.max(0, activeIndex - 1))}
-        disabled={activeIndex === 0}
+        onClick={handlePrev}
+        disabled={idx === 0}
         className="p-0.5 rounded hover:bg-accent/50 disabled:opacity-30 disabled:cursor-default"
         aria-label="Previous response"
       >
         <ChevronLeft className="size-3.5" />
       </button>
-      <span className="tabular-nums">{activeIndex + 1}/{variants.length}</span>
+      <span className="tabular-nums flex items-center gap-1">
+        {idx + 1}/{variantCount}
+        {loading && !variants && <Loader2 className="size-3 animate-spin" />}
+      </span>
       <button
-        onClick={() => onChange(Math.min(variants.length - 1, activeIndex + 1))}
-        disabled={activeIndex === variants.length - 1}
+        onClick={handleNext}
+        disabled={idx === variantCount - 1}
         className="p-0.5 rounded hover:bg-accent/50 disabled:opacity-30 disabled:cursor-default"
         aria-label="Next response"
       >
@@ -2028,12 +2063,33 @@ function MessageRow({
       return () => clearTimeout(timer)
     }
   }, [scrollToMessageId, message.id])
-  // Response variant state: defaults to last (latest) variant, user can cycle
+  // Response variant state: defaults to last (latest) variant, user can cycle.
+  // Persisted messages carry only variant_count (bodies lazy-loaded via /extras
+  // on first picker interaction); streaming messages carry responseVariants
+  // inline, which stay in memory and never touch the DB.
   const variants = (message as any).responseVariants as ResponseVariant[] | undefined
+  const variantCount = (message as any).variant_count ?? variants?.length ?? 0
+  // Lazy extras (thinking trace + variant bodies), fetched once and cached.
+  const [extras, setExtras] = useState<MessageExtras | null>(null)
+  const extrasRef = useRef<MessageExtras | null>(null)
+  const [extrasLoading, setExtrasLoading] = useState(false)
+  const loadExtras = useCallback(async () => {
+    if (extrasRef.current || extrasLoading || !sessionId || !message.id) return
+    setExtrasLoading(true)
+    try {
+      const data = await fetchMessageExtras(sessionId, message.id)
+      extrasRef.current = data
+      setExtras(data)
+    } catch {
+      // Leave unloaded; the next interaction retries.
+    } finally {
+      setExtrasLoading(false)
+    }
+  }, [sessionId, message.id, extrasLoading])
   const [variantIndex, setVariantIndex] = useState(() =>
-    variants ? variants.length - 1 : 0
+    variantCount > 1 ? variantCount - 1 : 0
   )
-  // When a new message arrives (variants change), snap to the latest
+  // When a new message arrives (inline variants change), snap to the latest
   useEffect(() => {
     if (variants && variants.length > 0) {
       setVariantIndex(variants.length - 1)
@@ -2044,10 +2100,15 @@ function MessageRow({
   // Reasoning/blocks are kept at the message level because variants split
   // content at tool-call boundaries, but the thinking trace spans the whole
   // turn and should not be truncated to a single segment.
-  const activeVariant = variants && variants.length > 1 ? variants[variantIndex] : null
+  const loadedVariants = extras?.responseVariants ?? variants
+  const activeVariant = loadedVariants && loadedVariants.length > 1 ? loadedVariants[variantIndex] : null
   const displayContent = activeVariant ? activeVariant.content : message.content
-  const displayThinking = message.thinking || ""
-  const displayInteractions = activeVariant ? activeVariant.interactions : message.interactions
+  const displayThinking =
+    message.thinking ?? (message.has_thinking ? extras?.thinking ?? "" : "")
+  const displayInteractions =
+    activeVariant && activeVariant.interactions
+      ? activeVariant.interactions
+      : message.interactions
   const displayBlocks = (message as any).blocks
 
   const parsed = useMemo(
@@ -2134,6 +2195,9 @@ function MessageRow({
             truncated={message.reasoningTruncated}
             elapsedMs={thoughtElapsedMs}
             startTimeMs={startTimeMs}
+            hasThinking={Boolean(message.has_thinking) && !message.thinking}
+            thinkingLoading={extrasLoading}
+            onOpenThinking={loadExtras}
           />
           <AttachmentList attachments={message.attachments} />
           {mediaSegments.length > 0 && mediaSegments.some((s) => s.type === "text" || s.type === "media") ? (
@@ -2149,11 +2213,14 @@ function MessageRow({
                 onArtifactSidebar={onArtifactSidebar}
               />
             ))}
-          {variants && variants.length > 1 && (
+          {variantCount > 1 && (
             <ResponseVariantSelector
-              variants={variants}
+              variantCount={variantCount}
+              variants={loadedVariants}
               activeIndex={variantIndex}
               onChange={setVariantIndex}
+              onFirstOpen={loadExtras}
+              loading={extrasLoading}
             />
           )}
           {/* ── Inline sources panel (per-message) ── */}

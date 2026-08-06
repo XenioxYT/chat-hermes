@@ -25,15 +25,20 @@
  *  each segment is stored as a variant so the user can cycle through them. */
 export interface ResponseVariant {
   content: string
-  thinking: string
-  interactions: ChatInteraction[]
-  blocks: any[]
+  /** Reasoning/blocks/interactions are stored at message level; only
+   *  content is guaranteed on variants loaded from the server. */
+  thinking?: string
+  interactions?: ChatInteraction[]
+  blocks?: any[]
 }
 
 export interface ChatMessage {
   role: "user" | "assistant" | "system"
   content: string
   thinking?: string
+  /** True when a reasoning trace exists server-side but is not in this payload
+   *  (lazy-loaded via fetchMessageExtras on disclosure open). */
+  has_thinking?: boolean
   /** True while this message is still receiving SSE events. UI-only. */
   streaming?: boolean
   attachments?: ChatAttachment[]
@@ -53,6 +58,9 @@ export interface ChatMessage {
   /** Response variants — each segment of model output between tool-call boundaries.
    *  When present with >1 entry, a variant selector is shown. */
   responseVariants?: ResponseVariant[]
+  /** Number of response variants stored server-side; bodies are lazy-loaded
+   *  via fetchMessageExtras when the user opens the picker. */
+  variant_count?: number
   /** True when the streaming reasoning viewport has discarded older content. UI-only. */
   reasoningTruncated?: boolean
   /** Subagent runs attached to this assistant message (delegation activity) */
@@ -948,6 +956,21 @@ export async function fetchMessagePage(
     params.set("after_id", options.after.id)
   }
   return apiRequest<MessagePage>(`/api/sessions/${sessionId}/messages?${params}`)
+}
+
+/** Lazy-loaded per-message extras: reasoning trace + response variants. */
+export interface MessageExtras {
+  thinking: string
+  responseVariants: ResponseVariant[]
+}
+
+export async function fetchMessageExtras(
+  sessionId: string,
+  messageId: string,
+): Promise<MessageExtras> {
+  return apiRequest<MessageExtras>(
+    `/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/extras`,
+  )
 }
 
 /** Compatibility helper for callers that explicitly need every message. */
