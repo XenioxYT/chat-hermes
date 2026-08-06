@@ -14,7 +14,7 @@
  * create a new custom component and add it to the components map below.
  */
 
-import React, { lazy, Suspense, useState, useRef, useCallback, useMemo } from "react"
+import React, { lazy, Suspense, useState, useRef, useCallback } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 import remarkMath from "remark-math"
@@ -593,64 +593,6 @@ function StreamingFencePlaceholder({ label }: { label: string }) {
 }
 
 // ---------------------------------------------------------------------------
-// Collapsible H1 sections — `# Heading` becomes a collapsible section
-// ---------------------------------------------------------------------------
-// The agent writes markdown with H1 headings; each `# Heading` at column 0
-// (outside code fences / blockquotes) starts a section that renders as a
-// CollapsibleSection, so long structured messages can be collapsed to their
-// heading outline. H1 sections default to OPEN — the agent controls
-// collapsed-by-default via the explicit ```section fence.
-
-interface H1Section {
-  title: string
-  body: string
-}
-
-/** Strip markdown formatting from a heading so it reads cleanly as a title. */
-function cleanSectionTitle(line: string): string {
-  return line
-    .replace(/^#+\s*/, "")
-    .replace(/\*\*/g, "")
-    .replace(/`/g, "")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .trim()
-}
-
-/**
- * Split markdown content into H1 sections. Returns { preamble, sections }.
- * The preamble (content before the first H1) is rendered normally; each
- * section's body excludes the `# Heading` line itself.
- */
-function splitH1Sections(content: string): { preamble: string; sections: H1Section[] } {
-  const lines = content.split("\n")
-  const sections: H1Section[] = []
-  const preamble: string[] = []
-  let inFence = false
-  let currentTitle: string | null = null
-  let currentBody: string[] = []
-
-  for (const line of lines) {
-    const trimmed = line.trim()
-    if (trimmed.startsWith("```")) inFence = !inFence
-    const isH1 = !inFence && /^#\s/.test(line)
-    if (isH1) {
-      if (currentTitle !== null) {
-        sections.push({ title: currentTitle, body: currentBody.join("\n") })
-      }
-      currentTitle = cleanSectionTitle(line)
-      currentBody = []
-    } else if (currentTitle !== null) {
-      currentBody.push(line)
-    } else {
-      preamble.push(line)
-    }
-  }
-  if (currentTitle !== null) {
-    sections.push({ title: currentTitle, body: currentBody.join("\n") })
-  }
-  return { preamble: preamble.join("\n"), sections }
-}
-
 // ---------------------------------------------------------------------------
 // ```section fence — agent-specified collapsible section
 // ---------------------------------------------------------------------------
@@ -722,9 +664,6 @@ export default function MarkdownRenderer({
   const { main, tail } = splitStreamingTail(streaming ? content : "")
   const renderContent = streaming ? main : content
 
-  // Split content into collapsible sections at H1 boundaries (fence-aware).
-  const h1Sections = useMemo(() => splitH1Sections(renderContent), [renderContent])
-
   const remarkPlugins: import("unified").PluggableList = [
     remarkGfm,
     [remarkMath, { singleDollarTextMath: false }],
@@ -734,8 +673,8 @@ export default function MarkdownRenderer({
   ]
 
   // Shared components map — used by the main ReactMarkdown AND nested
-  // instances (H1 section bodies, ```section fence bodies) so every fence
-  // works anywhere markdown is rendered.
+  // instances (```section fence bodies) so every fence works anywhere
+  // markdown is rendered.
   const markdownComponents = {
     // Code blocks with syntax highlighting
     code({ className, children, ...props }) {
@@ -823,6 +762,16 @@ export default function MarkdownRenderer({
       )
     },
 
+    // react-markdown wraps every fenced block in <pre><code>. Our custom
+    // renderers (chart, mermaid, callout, section, progress, tree, artifact)
+    // and CodeBlock each draw their own card, so the outer <pre> only
+    // imposed its monospace font on their contents — including SVG text
+    // inside charts. Unwrap it; the inner components handle their own
+    // styling.
+    pre({ children }) {
+      return <>{children}</>
+    },
+
     // Tables with styled borders
     table: Table,
     thead: TableHead,
@@ -869,18 +818,7 @@ export default function MarkdownRenderer({
 
   return (
     <div className="prose prose-sm max-w-none dark:prose-invert prose-pre:m-0 prose-pre:bg-transparent prose-pre:p-0">
-      {h1Sections.sections.length > 0 ? (
-        <>
-          {h1Sections.preamble.trim() && renderMarkdown(h1Sections.preamble)}
-          {h1Sections.sections.map((section, i) => (
-            <CollapsibleSection key={`h1-${i}`} title={section.title} defaultOpen>
-              {section.body.trim() && renderMarkdown(section.body)}
-            </CollapsibleSection>
-          ))}
-        </>
-      ) : (
-        renderMarkdown(renderContent)
-      )}
+      {renderMarkdown(renderContent)}
       {tail && <StreamingFencePlaceholder label={tail} />}
     </div>
   )
