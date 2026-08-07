@@ -3,38 +3,11 @@ import { useState } from "react"
 import { ChevronDown, ExternalLink, Globe, Search } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
-
-interface Source {
-  title?: string
-  url?: string
-  favicon?: string
-  snippet?: string
-}
+import { extractDomain, getFaviconUrl, type Source } from "@/lib/sources"
 
 interface SourcesPanelProps {
   sources: Source[]
   className?: string
-}
-
-function extractDomain(url?: string): string | null {
-  if (!url) return null
-  try {
-    const parsed = new URL(url)
-    return parsed.hostname
-  } catch {
-    return null
-  }
-}
-
-/**
- * Favicon URL that returns PNG with transparency.
- * DuckDuckGo's favicon service handles this well.
- */
-function getFaviconUrl(url?: string): string | undefined {
-  const domain = extractDomain(url)
-  if (!domain) return undefined
-  // DuckDuckGo returns transparent PNG favicons — better than Google's s2
-  return `https://icons.duckduckgo.com/ip3/${domain}.ico`
 }
 
 const cardVariants = {
@@ -121,9 +94,14 @@ export default function SourcesPanel({
         </span>
 
         {/* Favicon strip (visible always — even collapsed) */}
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
           {validSources.slice(0, 5).map((source, i) => (
-            <FaviconThumb key={source.url ?? i} source={source} size="xs" />
+            <div key={source.url ?? i} className="flex flex-col items-center gap-[3px]">
+              <FaviconThumb source={source} size="xs" />
+              <span className="text-[9px] font-semibold leading-none tabular-nums text-muted-foreground/50">
+                {i + 1}
+              </span>
+            </div>
           ))}
         </div>
 
@@ -192,6 +170,9 @@ function SourceCard({
       )}
     >
       {/* Favicon — no white background */}
+      <span className="mt-0.5 w-4 shrink-0 text-right text-[11px] font-semibold leading-none tabular-nums text-muted-foreground/50">
+        {index + 1}
+      </span>
       <div className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-[3px]">
         <FaviconThumb source={source} />
       </div>

@@ -1,19 +1,19 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react"
-import { AlertTriangle, Check, Code2, Copy, Maximize2, PanelRightOpen, Play } from "lucide-react"
+import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react"
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter"
 import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism"
-import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
 type ArtifactKind = "react" | "html"
 
 interface ArtifactRendererProps {
   code: string
   language: string
-  title?: string
-  onSidebar?: (code: string, language: string, title?: string) => void
+  /** Controlled by the host (sidebar header tabs) — the player renders only the active view. */
+  view: "preview" | "source"
+}
+
+export interface ArtifactRendererHandle {
+  requestFullscreen: () => void
 }
 
 function safeScriptLiteral(value: string): string {
@@ -448,7 +448,7 @@ function buildReactSrcdoc(code: string, targetOrigin: string, themeInfo: ThemeIn
   <div id="root">Loading artifact...</div>
   <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone@7/babel.min.js"></script>
   <script src="https://unpkg.com/prop-types@15.8.1/prop-types.min.js"></script>
   <script src="https://unpkg.com/recharts@2.15.4/umd/Recharts.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
@@ -511,7 +511,9 @@ function buildReactSrcdoc(code: string, targetOrigin: string, themeInfo: ThemeIn
         }
         const normalized = normalizeReactSource(SOURCE);
         const transformed = Babel.transform(normalized.code, {
-          presets: ["react", "typescript"],
+          // runtime "classic" required: automatic runtime emits an import from react/jsx-runtime,
+          // which breaks new Function (Cannot use import statement outside a module)
+          presets: [["react", { runtime: "classic" }], "typescript"],
           filename: "artifact.tsx"
         }).code;
         const Component = new Function(
@@ -566,16 +568,17 @@ ${helperScript}
 </html>`
 }
 
-function ArtifactRenderer({ code, language, title, onSidebar }: ArtifactRendererProps) {
+const ArtifactRenderer = forwardRef<ArtifactRendererHandle, ArtifactRendererProps>(function ArtifactRenderer(
+  { code, language, view }: ArtifactRendererProps,
+  ref,
+) {
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const [height, setHeight] = useState(360)
-  const [copied, setCopied] = useState(false)
   const [readyCode, setReadyCode] = useState("")
   const [isPreparing, setIsPreparing] = useState(true)
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const targetOrigin = typeof window === "undefined" ? "*" : window.location.origin
   const kind = normalizeArtifactKind(language)
-  const label = kind === "html" ? "HTML artifact" : "React artifact"
 
   // Mirror the host app's light/dark theme inside the sandbox so artifacts use
   // the same shadcn tokens. Track <html class="dark"> changes live.
@@ -629,92 +632,42 @@ function ArtifactRenderer({ code, language, title, onSidebar }: ArtifactRenderer
       : buildReactSrcdoc(readyCode, targetOrigin, themeInfo)
   }, [readyCode, kind, targetOrigin, theme])
 
-  const handleCopy = async () => {
-    await navigator.clipboard.writeText(code)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1500)
-  }
+  useImperativeHandle(ref, () => ({
+    requestFullscreen: () => iframeRef.current?.requestFullscreen?.(),
+  }))
 
-  return (
-    <Card className="my-4 overflow-hidden border-border/70 bg-card shadow-sm">
-      <CardHeader className="flex-row items-center justify-between space-y-0 border-b border-border/70 bg-muted/20 px-4 py-3">
-        <div className="flex items-center gap-2">
-          <div className="flex size-8 items-center justify-center rounded-md bg-primary/15 text-primary">
-            <Play className="size-4" />
-          </div>
-          <div className="min-w-0">
-            <CardTitle className="truncate text-sm" title={title ?? "Untitled artifact"}>
-              {title ?? "Untitled artifact"}
-            </CardTitle>
-          </div>
-        </div>
-        <div className="flex items-center gap-1">
-          <Button variant="ghost" size="icon-sm" onClick={handleCopy} title="Copy artifact source">
-            {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
-          </Button>
-          <Button variant="ghost" size="icon-sm" onClick={() => iframeRef.current?.requestFullscreen?.()} title="Fullscreen preview">
-            <Maximize2 className="size-4" />
-          </Button>
-          {onSidebar && (
-            <Button variant="ghost" size="icon-sm" onClick={() => onSidebar(code, language, title)} title="Open in sidebar">
-              <PanelRightOpen className="size-4" />
-            </Button>
-          )}
-        </div>
-      </CardHeader>
-      <CardContent className="p-0">
-        {isPreparing ? (
-          <div className="flex flex-col gap-3 p-4">
-            <Skeleton className="h-4 w-3/4" />
-            <Skeleton className="h-4 w-1/2" />
-            <Skeleton className="h-28 w-full rounded-lg" />
-          </div>
-        ) : (
-          <Tabs defaultValue="preview" className="w-full">
-            <div className="flex items-center justify-between border-b border-border/70 px-3 py-2">
-              <TabsList className="h-8">
-                <TabsTrigger value="preview" className="h-6 text-xs">Preview</TabsTrigger>
-                <TabsTrigger value="source" className="h-6 text-xs">Source</TabsTrigger>
-              </TabsList>
-              <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                <Code2 className="size-3" />
-                {label}
-              </div>
-            </div>
-            <TabsContent value="preview" className="m-0">
-              <iframe
-                ref={iframeRef}
-                title="Hermes interactive artifact"
-                className="artifact-frame w-full bg-background"
-                sandbox="allow-scripts"
-                allow="clipboard-write *; fullscreen *"
-                srcDoc={srcDoc}
-                style={{ height }}
-              />
-            </TabsContent>
-            <TabsContent value="source" className="m-0">
-              <div className="max-h-[520px] overflow-auto">
-                <SyntaxHighlighter
-                  style={oneDark}
-                  language={kind === "html" ? "markup" : "tsx"}
-                  PreTag="div"
-                  customStyle={{
-                    margin: 0,
-                    borderRadius: 0,
-                    padding: "1rem",
-                    fontSize: "0.75rem",
-                    lineHeight: "1.5",
-                  }}
-                >
-                  {code}
-                </SyntaxHighlighter>
-              </div>
-            </TabsContent>
-          </Tabs>
-        )}
-      </CardContent>
-    </Card>
+  return isPreparing ? (
+    <div className="flex flex-col gap-3 p-4">
+      <Skeleton className="h-4 w-3/4" />
+      <Skeleton className="h-4 w-1/2" />
+      <Skeleton className="h-28 w-full rounded-lg" />
+    </div>
+  ) : view === "source" ? (
+    <SyntaxHighlighter
+      style={oneDark}
+      language={kind === "html" ? "markup" : "tsx"}
+      PreTag="div"
+      customStyle={{
+        margin: 0,
+        borderRadius: 0,
+        padding: "1rem",
+        fontSize: "0.75rem",
+        lineHeight: "1.5",
+      }}
+    >
+      {code}
+    </SyntaxHighlighter>
+  ) : (
+    <iframe
+      ref={iframeRef}
+      title="Hermes interactive artifact"
+      className="artifact-frame w-full bg-background"
+      sandbox="allow-scripts"
+      allow="clipboard-write *; fullscreen *"
+      srcDoc={srcDoc}
+      style={{ height }}
+    />
   )
-}
+})
 
 export default memo(ArtifactRenderer)

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react"
 import { motion, AnimatePresence } from "framer-motion"
-import { Cable, Palette, X } from "lucide-react"
+import { Bug, Cable, Palette, X } from "lucide-react"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "./ui/tabs"
 import ConnectionsTab from "./connections/ConnectionsTab"
 import AppearanceTab from "./connections/AppearanceTab"
+import DevTab from "./connections/DevTab"
 
 
 interface SettingsPageProps {
@@ -118,6 +119,13 @@ export default function SettingsPage({ open, onClose }: SettingsPageProps) {
                     <Palette className="size-3.5" />
                     Appearance
                   </TabsTrigger>
+                  <TabsTrigger
+                    value="dev"
+                    className="flex items-center gap-1.5 rounded-t-lg rounded-b-none px-4 py-2 text-xs font-medium data-[state=active]:bg-card/40 data-[state=active]:shadow-none border-b-2 border-transparent data-[state=active]:border-primary transition-all"
+                  >
+                    <Bug className="size-3.5" />
+                    Dev
+                  </TabsTrigger>
                 </TabsList>
               </div>
 
@@ -128,6 +136,9 @@ export default function SettingsPage({ open, onClose }: SettingsPageProps) {
                 </TabsContent>
                 <TabsContent value="appearance" className="mt-0">
                   <AppearanceTab onClose={onClose} />
+                </TabsContent>
+                <TabsContent value="dev" className="mt-0">
+                  <DevTab />
                 </TabsContent>
               </div>
             </Tabs>

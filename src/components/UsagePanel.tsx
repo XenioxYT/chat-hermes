@@ -22,6 +22,7 @@ import {
   Brain,
   Clock,
   DollarSign,
+  PoundSterling,
   ExternalLink,
   Info,
   Layers,
@@ -56,17 +57,47 @@ function nextGradId(prefix: string) {
 }
 
 // ── Formatters ───────────────────────────────────────────────────────────────
+type Currency = "USD" | "GBP"
+
+const CURRENCY_SYMBOLS: Record<Currency, { symbol: string; smallSymbol: string }> = {
+  USD: { symbol: "$", smallSymbol: "¢" },
+  GBP: { symbol: "£", smallSymbol: "p" },
+}
+
+const GBP_RATE_KEY = "usageGbpRate"
+const GBP_RATE_TTL_MS = 24 * 3600 * 1000
+// Fallback USD→GBP rate when the FX API is unreachable and no cache exists.
+// Aug 2026; refreshed live from frankfurter.dev whenever the panel opens.
+const GBP_RATE_FALLBACK = 0.74255
+
+function loadCachedGbpRate(): number | null {
+  try {
+    const raw = localStorage.getItem(GBP_RATE_KEY)
+    if (!raw) return null
+    const { rate, ts } = JSON.parse(raw)
+    if (Number.isFinite(rate) && rate > 0 && Date.now() - ts < GBP_RATE_TTL_MS) return rate
+  } catch {
+    /* corrupt cache — ignore */
+  }
+  return null
+}
+
 function fmtTokens(n: number) {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
   return n.toLocaleString()
 }
 
-function fmtCost(c: number, known = false) {
-  if (c >= 1) return `$${c.toFixed(2)}`
-  if (c >= 0.001) return `$${c.toFixed(4)}`
-  if (c > 0) return `¢${(c * 100).toFixed(2)}`
-  return known ? "$0.00" : "—"
+// Build a currency-aware cost formatter. `rate` converts USD→currency (1 for USD).
+function makeFmtCost(currency: Currency, rate: number) {
+  return (c: number, known = false) => {
+    const v = c * rate
+    const { symbol, smallSymbol } = CURRENCY_SYMBOLS[currency]
+    if (v >= 1) return `${symbol}${v.toFixed(2)}`
+    if (v >= 0.001) return `${symbol}${v.toFixed(4)}`
+    if (v > 0) return `${smallSymbol}${(v * 100).toFixed(2)}`
+    return known ? `${symbol}0.00` : "—"
+  }
 }
 
 function fmtMs(ms: number) {
@@ -409,6 +440,8 @@ function ModelRow({
   graphsOpen,
   onToggle,
   onToggleGraphs,
+  fmtCost,
+  currency,
 }: {
   m: ModelUsage
   idx: number
@@ -418,8 +451,11 @@ function ModelRow({
   graphsOpen: boolean
   onToggle: () => void
   onToggleGraphs: () => void
+  fmtCost: (c: number, known?: boolean) => string
+  currency: Currency
 }) {
   const color = modelColor(idx)
+  const CostIcon = currency === "GBP" ? PoundSterling : DollarSign
   const resolvedCost = resolveModelCost(m, modelMeta)
   const modelHistory = useMemo(
     () =>
@@ -556,7 +592,7 @@ function ModelRow({
                         <div className="grid grid-cols-2 gap-3">
                           <div>
                             <div className="text-[10px] text-muted-foreground/50 mb-1 flex items-center gap-1">
-                              <DollarSign className="size-2.5" /> Cost trend
+                              <CostIcon className="size-2.5" /> Cost trend
                             </div>
                             <div className="h-16">
                               <ResponsiveContainer width="100%" height="100%">
@@ -616,10 +652,14 @@ function ModelTable({
   models,
   history,
   modelMeta,
+  fmtCost,
+  currency,
 }: {
   models: ModelUsage[]
   history: ModelHistoryEntry[]
   modelMeta: CostMetadata
+  fmtCost: (c: number, known?: boolean) => string
+  currency: Currency
 }) {
   const [sortKey, setSortKey] = useState<ModelSortKey>("cost")
   const [expandedModel, setExpandedModel] = useState<string | null>(null)
@@ -691,6 +731,8 @@ function ModelTable({
             modelMeta={modelMeta}
             expanded={expandedModel === m.model}
             graphsOpen={graphsOpen && expandedModel === m.model}
+            fmtCost={fmtCost}
+            currency={currency}
             onToggle={() => {
               setExpandedModel((cur) => (cur === m.model ? null : m.model))
               setGraphsOpen(false)
@@ -1119,7 +1161,7 @@ function DailyBarChart({ daily }: { daily: any[] }) {
   )
 }
 
-function DailyCostChart({ daily, history, modelMeta }: { daily: any[]; history: Array<{ model: string; timestamp: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cost: number; models_dev_cost?: number }>; modelMeta: CostMetadata }) {
+function DailyCostChart({ daily, history, modelMeta, fmtCost, currency }: { daily: any[]; history: Array<{ model: string; timestamp: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cost: number; models_dev_cost?: number }>; modelMeta: CostMetadata; fmtCost: (c: number, known?: boolean) => string; currency: Currency }) {
   const dailyCostData = useMemo(() => {
     // Prefer the server-tracked per-day estimate (covers all sources and the
     // full 30-day window). Fall back to the history-based computation for
@@ -1157,11 +1199,13 @@ function DailyCostChart({ daily, history, modelMeta }: { daily: any[]; history: 
     }))
   }, [daily, history, modelMeta])
 
+  const CostIcon = currency === "GBP" ? PoundSterling : DollarSign
+
   if (dailyCostData.length === 0) return null
   return (
     <div className="rounded-lg border border-border/30 bg-card/20 p-4">
       <div className="mb-3 flex items-center gap-2 text-xs text-muted-foreground/70">
-        <DollarSign className="size-3.5 text-pink-400" />
+        <CostIcon className="size-3.5 text-pink-400" />
         Daily usage value (list prices)
       </div>
       <ResponsiveContainer width="100%" height={130}>
@@ -1182,7 +1226,7 @@ function DailyCostChart({ daily, history, modelMeta }: { daily: any[]; history: 
           />
           <YAxis tick={{ fontSize: 9, fill: "#94a3b8" }} axisLine={false} tickLine={false} width={50} />
           <Tooltip content={<ChartTooltip formatter={(v) => fmtCost(v)} />} />
-          <Area type="monotone" dataKey="cost" name="Cost ($)" stroke="#f472b6" strokeWidth={2} dot={false} fill="url(#cost-grad)" />
+          <Area type="monotone" dataKey="cost" name={`Cost (${currency})`} stroke="#f472b6" strokeWidth={2} dot={false} fill="url(#cost-grad)" />
         </AreaChart>
       </ResponsiveContainer>
     </div>
@@ -1256,6 +1300,53 @@ export default function UsagePanel({ onClose, defaultTab = "overview" }: UsagePa
   const paidTotalCost = useMemo(() => Math.max(0, totals?.cost || 0), [totals])
   const hasModelsDevPricing = byModel.some((model) => resolveModelCost(model, modelMeta).source === "models.dev")
 
+  // ── Currency (USD/GBP) ──
+  const [currency, setCurrency] = useState<Currency>(() => {
+    const saved = localStorage.getItem("usageCurrency")
+    return saved === "USD" || saved === "GBP" ? saved : "GBP"
+  })
+  const [gbpRate, setGbpRate] = useState<number>(() => loadCachedGbpRate() ?? GBP_RATE_FALLBACK)
+
+  useEffect(() => {
+    let cancelled = false
+    fetch("https://api.frankfurter.dev/v1/latest?base=USD&symbols=GBP")
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((data) => {
+        const rate = Number(data?.rates?.GBP)
+        if (!cancelled && Number.isFinite(rate) && rate > 0) {
+          setGbpRate(rate)
+          try {
+            localStorage.setItem(GBP_RATE_KEY, JSON.stringify({ rate, ts: Date.now() }))
+          } catch {
+            /* storage unavailable — keep in-memory rate */
+          }
+        }
+      })
+      .catch(() => {
+        /* keep cached or fallback rate */
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const fmtCost = useMemo(
+    () => makeFmtCost(currency, currency === "GBP" ? gbpRate : 1),
+    [currency, gbpRate],
+  )
+  const toggleCurrency = useCallback(() => {
+    setCurrency((cur) => {
+      const next: Currency = cur === "USD" ? "GBP" : "USD"
+      try {
+        localStorage.setItem("usageCurrency", next)
+      } catch {
+        /* ignore */
+      }
+      return next
+    })
+  }, [])
+  const CostIcon = currency === "GBP" ? PoundSterling : DollarSign
+
   const [historyModelFilter, setHistoryModelFilter] = useState("")
 
   return (
@@ -1290,6 +1381,16 @@ export default function UsagePanel({ onClose, defaultTab = "overview" }: UsagePa
             )}
           </div>
           <div className="flex items-center gap-1 shrink-0">
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={toggleCurrency}
+              className="gap-1 px-2 text-[11px]"
+              title={`Toggle between $ and £ (1 USD = £${gbpRate.toFixed(4)})`}
+            >
+              <CostIcon className="h-3.5 w-3.5" />
+              {currency}
+            </Button>
             <Button variant="ghost" size="icon-sm" onClick={loadUsage} disabled={loading}>
               <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} />
             </Button>
@@ -1382,7 +1483,7 @@ export default function UsagePanel({ onClose, defaultTab = "overview" }: UsagePa
                       {/* Cost row — full width below the grid */}
                       <motion.div variants={itemVariants}>
                         <StatRow
-                          icon={<DollarSign className="size-4" />}
+                          icon={<CostIcon className="size-4" />}
                           label="Usage value (list prices)"
                           value={fmtCost(pricedTotalCost, hasModelsDevPricing)}
                           sub={paidTotalCost > 0
@@ -1405,7 +1506,7 @@ export default function UsagePanel({ onClose, defaultTab = "overview" }: UsagePa
                     </motion.div>
                   ) : (
                     <motion.div variants={itemVariants}>
-                      <ModelTable models={byModel} history={history} modelMeta={modelMeta} />
+                      <ModelTable models={byModel} history={history} modelMeta={modelMeta} fmtCost={fmtCost} currency={currency} />
                     </motion.div>
                   )}
                 </TabsContent>
@@ -1447,7 +1548,7 @@ export default function UsagePanel({ onClose, defaultTab = "overview" }: UsagePa
                         </motion.div>
                       )}
                       <motion.div variants={itemVariants}>
-                        <DailyCostChart daily={daily} history={history} modelMeta={modelMeta} />
+                        <DailyCostChart daily={daily} history={history} modelMeta={modelMeta} fmtCost={fmtCost} currency={currency} />
                       </motion.div>
                     </motion.div>
                   )}

@@ -43,6 +43,10 @@ export interface ChatMessage {
   streaming?: boolean
   attachments?: ChatAttachment[]
   interactions?: ChatInteraction[]
+  /** Frozen todo-list snapshot for this message (todo tool state at the end
+   *  of the run). Live streams also carry it; DB-loaded messages derive it
+   *  from the "todos" block. */
+  todos?: TodoItem[]
   reactions?: Record<string, string[]>
   /** Chronologically-ordered blocks for streaming — text + tool_call segments */
   blocks?: any[]
@@ -86,6 +90,14 @@ export interface ChatInteraction {
   disabled?: boolean
   selected?: string
   created_at?: number
+}
+
+export type TodoStatus = "pending" | "in_progress" | "completed" | "cancelled"
+
+export interface TodoItem {
+  id: string
+  content: string
+  status: TodoStatus
 }
 
 export interface ChatAttachment {

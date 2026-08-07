@@ -350,7 +350,7 @@ html.reduce-motion *::after {
   border-radius: 12px;
 }
 
-/* Lighter glass variant for panels sitting on top of the snake glow —
+/* Lighter glass variant for panels sitting on top of the aurora glow —
    .glass's 40% --card mix is too opaque in dark mode and blocks the
    ring behind it; this is the exact transparency/blur from the demo.
    isolation + overflow: hidden let the ring sit inside this panel,
@@ -373,74 +373,38 @@ html.reduce-motion *::after {
   }
 }
 
-/* ---- Snake glow on message input ---- */
-@property --snake-angle {
-  syntax: '<angle>';
-  inherits: false;
-  initial-value: 0deg;
-}
-
+/* ---- Aurora glow on message input (replaces the snake ring) ----
+   A canvas draws light rays into a 7px ring around the input (same
+   padding + XOR-mask technique as the old conic gradient). The canvas
+   renderer lives in src/lib/aurora.ts; this layer only controls the
+   ring geometry, blur and the loading-only opacity. */
 .snake-glow-wrap {
   position: relative;
   border-radius: 16px;
   overflow: hidden;
 }
 
-/* The blurred conic gradient — controls opacity and animation.
-   padding creates the ring; mask clips the center so only the 7px ring
-   shows (no more .snake-glow-mask blocking the backdrop blur). */
-.snake-glow-wrap::before {
-  content: '';
+.aurora-glow {
   position: absolute;
   inset: 0;
-  padding: 7px;
   border-radius: 16px;
-  /* Static colour sweep: the left edge is +60° and the right edge is
-     -60° from the primary hue. Only the conic angle animates. */
-  background: conic-gradient(
-    from var(--snake-angle),
-    transparent 0deg,
-    hsl(from var(--primary) calc(h + 60) s l) 25deg,
-    var(--primary) 45deg,
-    var(--primary) 85deg,
-    hsl(from var(--primary) calc(h - 60) s l) 105deg,
-    transparent 130deg,
-    transparent 360deg
-  );
-  filter: blur(10px);
-  /* Mask clips the center content — only the padding ring is visible */
-  -webkit-mask-image:
-    linear-gradient(black, black),
-    linear-gradient(black, black);
-  -webkit-mask-clip:
-    padding-box,
-    content-box;
-  -webkit-mask-composite: xor;
-  mask-image:
-    linear-gradient(black, black),
-    linear-gradient(black, black);
-  mask-clip:
-    padding-box,
-    content-box;
-  mask-composite: exclude;
+  filter: blur(5px);
+  /* No ring mask: the rays glow through the whole glass panel, brightest at
+     the bottom edge and reaching the top. The input's translucent glass and
+     its 18px backdrop-filter do the blending. Fade in/out is handled by the
+     renderer itself (master alpha), so no CSS opacity transition here. */
   pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.4s ease;
+  /* Behind the glass input so the light reads as emanating from behind the
+     box (the input's backdrop-filter softens it into an aurora). */
   z-index: 0;
 }
 
-/* Gradient visible AND animating when wrap is loading */
-.snake-glow-wrap.active::before {
-  opacity: 1;
-  animation: snake-rotate 6s linear infinite;
-}
-
-@keyframes snake-rotate {
-  to { --snake-angle: 360deg; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .snake-glow-wrap.active::before { animation: none; }
+.aurora-glow canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 /* ------------------------------------------------------------------ */

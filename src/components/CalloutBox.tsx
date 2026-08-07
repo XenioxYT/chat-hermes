@@ -28,35 +28,30 @@ export type CalloutType = "note" | "info" | "warning" | "error" | "passed"
 
 const CALLOUT_STYLES: Record<
   CalloutType,
-  { icon: LucideIcon; label: string; box: string; iconColor: string }
+  { icon: LucideIcon; box: string; iconColor: string }
 > = {
   note: {
     icon: Lightbulb,
-    label: "Note",
     box: "border-violet-500/30 bg-violet-500/10",
     iconColor: "text-violet-400",
   },
   info: {
     icon: Info,
-    label: "Info",
     box: "border-sky-500/30 bg-sky-500/10",
     iconColor: "text-sky-400",
   },
   warning: {
     icon: AlertTriangle,
-    label: "Warning",
     box: "border-amber-500/30 bg-amber-500/10",
     iconColor: "text-amber-400",
   },
   error: {
     icon: XCircle,
-    label: "Error",
     box: "border-red-500/30 bg-red-500/10",
     iconColor: "text-red-400",
   },
   passed: {
     icon: CheckCircle2,
-    label: "Passed",
     box: "border-emerald-500/30 bg-emerald-500/10",
     iconColor: "text-emerald-400",
   },
@@ -103,9 +98,6 @@ export default function CalloutBox({ type, children }: { type: CalloutType; chil
     <div className={cn("my-3 flex items-start gap-2.5 rounded-xl border px-4 py-3", style.box)}>
       <Icon className={cn("mt-0.5 size-4 shrink-0", style.iconColor)} />
       <div className="flex min-w-0 flex-1 items-start gap-2">
-        <span className={cn("mt-0.5 shrink-0 text-xs font-semibold uppercase tracking-wide", style.iconColor)}>
-          {style.label}
-        </span>
         <div className="min-w-0 flex-1 text-sm text-foreground/90">
           <ReactMarkdown
             remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: false }]]}

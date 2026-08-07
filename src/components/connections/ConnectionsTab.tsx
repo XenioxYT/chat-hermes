@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react"
 import { AnimatePresence, motion } from "framer-motion"
-import { Bot, Check, Cable, Unplug, Globe, Mail, Calendar, Cloud, CheckSquare, Github, Music, Image, FileText, Youtube, Sparkles, AlertCircle, Link, Settings2, Eye, EyeOff, ExternalLink, ChevronDown, Database, Users, Gamepad2, MessageCircle, RefreshCw, Clock, AlertTriangle } from "lucide-react"
+import { Bot, Check, Cable, Unplug, Globe, Mail, Calendar, Cloud, CheckSquare, GitBranch, Music, Image, FileText, TvMinimalPlay, Sparkles, AlertCircle, Link, Settings2, Eye, EyeOff, ExternalLink, ChevronDown, Database, Users, Gamepad2, MessageCircle, RefreshCw, Clock, AlertTriangle } from "lucide-react"
 import { Card } from "../ui/card"
 import { Button } from "../ui/button"
 import { Badge } from "../ui/badge"
@@ -31,11 +31,11 @@ const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   calendar: Calendar,
   cloud: Cloud,
   "check-square": CheckSquare,
-  github: Github,
+  github: GitBranch,
   globe: Globe,
   music: Music,
   image: Image,
-  youtube: Youtube,
+  youtube: TvMinimalPlay,
   "file-text": FileText,
   database: Database,
   users: Users,

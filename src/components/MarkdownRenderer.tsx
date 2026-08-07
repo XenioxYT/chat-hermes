@@ -14,7 +14,7 @@
  * create a new custom component and add it to the components map below.
  */
 
-import React, { lazy, Suspense, useState, useRef, useCallback } from "react"
+import React, { lazy, Suspense, useCallback, useMemo, useRef, useState } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 import remarkMath from "remark-math"
@@ -29,6 +29,8 @@ import CollapsibleSection from "./CollapsibleSection"
 import CalloutBox, { parseCalloutType } from "./CalloutBox"
 import ProgressBar, { parseProgressSpec } from "./ProgressBar"
 import FileTree from "./FileTree"
+import CitationChip from "./CitationChip"
+import type { Source } from "@/lib/sources"
 
 const MermaidRenderer = lazy(() => import("./MermaidRenderer"))
 const ChartWidget = lazy(() => import("./ChartWidget"))
@@ -54,6 +56,9 @@ interface MarkdownRendererProps {
   rewriteImageSrc?: (src: string) => string
   /** Called when a ```suggestions chip is clicked — fills the composer */
   onSuggestionClick?: (text: string) => void
+  /** The message's source list — enables [n](url) citations to render as
+   * favicon chips with hover previews. Absent → citations render as plain links. */
+  sources?: Source[]
 }
 
 function normalizeFenceLanguage(className?: string): string {
@@ -374,14 +379,39 @@ function TableCell({
 // Link component (opens in new tab)
 // ---------------------------------------------------------------------------
 
+/**
+ * Detect a citation-style link: visible text is a bare 1–2 digit number,
+ * e.g. `[1](https://example.com)`. These render as favicon chips instead of
+ * plain links. Anything else (real labels, headings, anchors) renders normally.
+ */
+function citationIndexFromChildren(children?: React.ReactNode): number | null {
+  const text =
+    typeof children === "string"
+      ? children
+      : Array.isArray(children) && children.length === 1 && typeof children[0] === "string"
+        ? children[0]
+        : null
+  if (text === null) return null
+  const trimmed = text.trim()
+  if (!/^\d{1,2}$/.test(trimmed)) return null
+  const n = parseInt(trimmed, 10)
+  return n >= 1 && n <= 99 ? n : null
+}
+
 function Link({
   href,
   children,
+  sources,
   ...props
 }: {
   href?: string
   children?: React.ReactNode
+  sources?: Source[]
 }) {
+  const citationIndex = citationIndexFromChildren(children)
+  if (citationIndex !== null && href && /^https?:\/\//i.test(href)) {
+    return <CitationChip href={href} index={citationIndex} sources={sources} />
+  }
   return (
     <a
       href={href}
@@ -658,24 +688,40 @@ export default function MarkdownRenderer({
   onArtifactSidebar,
   rewriteImageSrc,
   onSuggestionClick,
+  sources,
 }: MarkdownRendererProps) {
   // While streaming, cut any unterminated fence out of the markdown so the
   // raw JSON/DSL doesn't flash as a code block; render a placeholder instead.
   const { main, tail } = splitStreamingTail(streaming ? content : "")
   const renderContent = streaming ? main : content
 
-  const remarkPlugins: import("unified").PluggableList = [
-    remarkGfm,
-    [remarkMath, { singleDollarTextMath: false }],
-  ]
-  const rehypePlugins: import("unified").PluggableList = [
-    [rehypeKatex, { throwOnError: false, strict: false }],
-  ]
+  // Plugin lists are static — memoize them so the components map below keeps
+  // a stable identity across streaming deltas (see note there).
+  const remarkPlugins: import("unified").PluggableList = useMemo(
+    () => [remarkGfm, [remarkMath, { singleDollarTextMath: false }]],
+    [],
+  )
+  const rehypePlugins: import("unified").PluggableList = useMemo(
+    () => [[rehypeKatex, { throwOnError: false, strict: false }]],
+    [],
+  )
+
+  // Live streaming flag via ref: the components map is memoized below so that
+  // every custom component function keeps a stable identity between streaming
+  // deltas. If the map were recreated per render (new function identities),
+  // ReactMarkdown would treat each custom block's component as a *different
+  // element type* and unmount/remount its whole subtree on every delta — the
+  // mermaid card then tore down and re-parsed ~40× per stream (the flash).
+  // Mutating a ref keeps the fresh value readable inside the render without
+  // making the memo depend on it (which would recreate the map — and remount
+  // every block — at stream start/end).
+  const streamingRef = useRef(streaming)
+  streamingRef.current = streaming
 
   // Shared components map — used by the main ReactMarkdown AND nested
   // instances (```section fence bodies) so every fence works anywhere
   // markdown is rendered.
-  const markdownComponents = {
+  const markdownComponents = useMemo(() => ({
     // Code blocks with syntax highlighting
     code({ className, children, ...props }) {
       const language = normalizeFenceLanguage(className)
@@ -707,7 +753,7 @@ export default function MarkdownRenderer({
       if (["mermaid", "flowchart", "diagram"].includes(language)) {
         return (
           <Suspense fallback={<StreamingFencePlaceholder label="diagram" />}>
-            <MermaidRenderer code={code} />
+            <MermaidRenderer code={code} streaming={streamingRef.current} />
           </Suspense>
         )
       }
@@ -779,8 +825,8 @@ export default function MarkdownRenderer({
     th: (props) => <TableCell isHeader {...props} />,
     td: (props) => <TableCell {...props} />,
 
-    // Links open in new tab
-    a: Link,
+    // Links open in new tab; [n](url) citations render as favicon chips
+    a: (props) => <Link {...props} sources={sources} />,
 
     // Images — optionally rewrite the src (e.g. resolving relative
     // paths against the previewed file's directory).
@@ -802,7 +848,14 @@ export default function MarkdownRenderer({
 
     // Standard HTML elements with minimal styling overrides
     // All base styles come from Tailwind's prose plugin
-  }
+  }), [
+    onSuggestionClick,
+    onArtifactSidebar,
+    sources,
+    rewriteImageSrc,
+    remarkPlugins,
+    rehypePlugins,
+  ])
 
   const renderMarkdown = (text: string) => (
     <ReactMarkdown

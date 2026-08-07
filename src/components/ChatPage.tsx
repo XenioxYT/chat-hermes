@@ -1,13 +1,13 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { motion, AnimatePresence } from "framer-motion"
-import { ArrowDownCircle, Bot, LogOut, Moon, Menu, PanelLeftClose, PanelRightClose, Plus, Search, Settings, Star, Sun, X, Pencil, AlertCircle, Check, Info } from "lucide-react"
+import { ArrowDownCircle, Bot, Check, Copy, Info, LogOut, Maximize2, Menu, Moon, PanelLeftClose, Pencil, Play, Plus, Search, Settings, Star, Sun, X, AlertCircle } from "lucide-react"
 import { cn } from "@/lib/utils"
 import SessionSidebar from "./SessionSidebar"
 import MessageList from "./MessageList"
 import MessageInput from "./MessageInput"
 import SlashCommandMenu from "./SlashCommandMenu"
 import { useAutoScroll } from "../hooks/useAutoScroll"
-import type { ChatInteraction, ChatMessage, ConversationMessage, MessageCursor, ResponseVariant, Session, StreamEvent, SubagentRun, SubagentTimelineEntry } from "../api/client"
+import type { ChatInteraction, ChatMessage, ConversationMessage, MessageCursor, ResponseVariant, Session, StreamEvent, SubagentRun, SubagentTimelineEntry, TodoItem } from "../api/client"
 import {
   sendMessage,
   streamSession,
@@ -36,6 +36,7 @@ import { useThemeSettings } from "./theme/ThemeProvider"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import UserManagementDialog from "./UserManagementDialog"
 import UsagePanel from "./UsagePanel"
 import FilePreviewPanel from "./FilePreviewPanel"
@@ -43,13 +44,14 @@ import type { PreviewFile } from "./FilePreviewPanel"
 import { BarChart3, Users } from "lucide-react"
 
 const ArtifactRenderer = lazy(() => import("./ArtifactRenderer"))
+import type { ArtifactRendererHandle } from "./ArtifactRenderer"
 
 // ── Artifact sidebar resize state ─────────────────────────────────────────
 
 const ARTIFACT_SIDEBAR_WIDTH_KEY = "webchat_artifact_sidebar_width"
 const ARTIFACT_SIDEBAR_MIN = 320
 const ARTIFACT_SIDEBAR_MAX = 760
-const ARTIFACT_SIDEBAR_DEFAULT = 480
+const ARTIFACT_SIDEBAR_DEFAULT = 576 // 20% wider than the original 480 default
 
 function clampArtifactSidebarWidth(n: number): number {
   if (!Number.isFinite(n)) return ARTIFACT_SIDEBAR_DEFAULT
@@ -217,6 +219,9 @@ export default function ChatPage({
   const streamingSourcesRef = useRef<any[]>([])
   const streamingTokenUsageRef = useRef<any>({})
   const [streamingToolCalls, setStreamingToolCalls] = useState<ChatInteraction[]>([])
+  // ── Todo streaming state — todo tool snapshots for the live message ──
+  const streamingTodosRef = useRef<TodoItem[]>([])
+  const [streamingTodos, setStreamingTodos] = useState<TodoItem[]>([])
   // ── Subagent streaming state ──
   const streamingSubagentsRef = useRef<Map<string, SubagentRun>>(new Map())
   const [streamingSubagents, setStreamingSubagents] = useState<SubagentRun[]>([])
@@ -249,6 +254,9 @@ export default function ChatPage({
   }, [])
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const [sidebarArtifact, setSidebarArtifact] = useState<{ code: string; language: string; title?: string } | null>(null)
+  const artifactPlayerRef = useRef<ArtifactRendererHandle>(null)
+  const [artifactCopied, setArtifactCopied] = useState(false)
+  const [artifactView, setArtifactView] = useState<"preview" | "source">("preview")
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
     try {
       return clampArtifactSidebarWidth(parseInt(localStorage.getItem(ARTIFACT_SIDEBAR_WIDTH_KEY) || "", 10))
@@ -325,6 +333,7 @@ export default function ChatPage({
     setStreamingReasoningTruncated(false)
     streamingInteractionsRef.current = []
     streamingToolCallsRef.current = []
+    streamingTodosRef.current = []
     streamingBlocksRef.current = []
     streamingVariantsRef.current = []
     streamingMessageIdRef.current = ""
@@ -337,6 +346,7 @@ export default function ChatPage({
     setStreamingThinking("")
     setStreamingInteractions([])
     setStreamingToolCalls([])
+    setStreamingTodos([])
     setStreamingBlocks([])
   }, [])
 
@@ -910,6 +920,12 @@ export default function ChatPage({
           }
         }
         break
+      case "todos":
+        if (Array.isArray(event.todos)) {
+          streamingTodosRef.current = event.todos
+          setStreamingTodos([...event.todos])
+        }
+        break
       case "status":
         // Legacy status event — no longer injected into thinking.
         // Processing/thinking indicators are now handled via system_toast.
@@ -1074,6 +1090,7 @@ export default function ChatPage({
               content: finalContent,
               thinking: finalThinking,
               interactions: finalInteractions,
+              todos: streamingTodosRef.current.length > 0 ? streamingTodosRef.current : undefined,
               blocks: finalBlocks,
               id: assistantId,
               timestamp: new Date().toISOString(),
@@ -1336,6 +1353,7 @@ export default function ChatPage({
           content: finalContent,
           thinking: finalThinking,
           interactions: streamingInteractionsRef.current,
+          todos: streamingTodosRef.current.length > 0 ? streamingTodosRef.current : undefined,
           blocks: streamingBlocksRef.current,
           id: streamingMessageIdRef.current || generateMessageId(),
           timestamp: new Date().toISOString(),
@@ -1796,7 +1814,15 @@ export default function ChatPage({
     setSidebarArtifact((prev) =>
       prev?.code === code && prev?.language === language ? null : { code, language, title }
     )
+    setArtifactView("preview")
   }, [])
+
+  const handleSidebarCopy = useCallback(async () => {
+    if (!sidebarArtifact) return
+    await navigator.clipboard.writeText(sidebarArtifact.code)
+    setArtifactCopied(true)
+    setTimeout(() => setArtifactCopied(false), 1500)
+  }, [sidebarArtifact])
 
   const applySidebarWidth = useCallback((n: number) => {
     const c = clampArtifactSidebarWidth(n)
@@ -1875,6 +1901,7 @@ export default function ChatPage({
         thinking: streamingThinking,
         streaming: true,
         interactions: streamingInteractions,
+        todos: streamingTodos.length > 0 ? streamingTodos : undefined,
         blocks: streamingBlocks,
         subagents: streamingSubagents.length > 0 ? streamingSubagents : undefined,
         reasoningTruncated: streamingReasoningTruncated,
@@ -2331,26 +2358,61 @@ export default function ChatPage({
                 )}
                 title="Drag to resize"
               />
-              <div className="flex items-center justify-between border-b border-border/70 px-4 py-3">
-                <div className="flex items-center gap-2 text-sm font-medium">
-                  <PanelRightClose className="size-4 text-muted-foreground" />
-                  Artifact sidebar
+              <div className="flex items-center justify-between gap-2 border-b border-border/70 px-4 py-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Play className="size-4 shrink-0 text-primary" />
+                  <span
+                    className="truncate text-sm font-medium text-foreground"
+                    title={sidebarArtifact.title ?? "Untitled artifact"}
+                  >
+                    {sidebarArtifact.title ?? "Untitled artifact"}
+                  </span>
                 </div>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={() => setSidebarArtifact(null)}
-                  title="Close sidebar"
-                >
-                  <X className="size-4" />
-                </Button>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Tabs
+                    value={artifactView}
+                    onValueChange={(v) => setArtifactView(v as "preview" | "source")}
+                  >
+                    <TabsList className="h-8">
+                      <TabsTrigger value="preview" className="h-6 px-2.5 text-xs">Preview</TabsTrigger>
+                      <TabsTrigger value="source" className="h-6 px-2.5 text-xs">Source</TabsTrigger>
+                    </TabsList>
+                  </Tabs>
+                  <div className="flex items-center gap-1">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={handleSidebarCopy}
+                      title="Copy artifact source"
+                    >
+                      {artifactCopied ? <Check className="size-4" /> : <Copy className="size-4" />}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={() => artifactPlayerRef.current?.requestFullscreen()}
+                      title="Fullscreen preview"
+                    >
+                      <Maximize2 className="size-4" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={() => setSidebarArtifact(null)}
+                      title="Close sidebar"
+                    >
+                      <X className="size-4" />
+                    </Button>
+                  </div>
+                </div>
               </div>
               <div className="flex-1 overflow-y-auto">
                 <Suspense fallback={<div className="p-4 text-sm text-muted-foreground">Loading artifact…</div>}>
                   <ArtifactRenderer
+                    ref={artifactPlayerRef}
                     code={sidebarArtifact.code}
                     language={sidebarArtifact.language}
-                    title={sidebarArtifact.title}
+                    view={artifactView}
                   />
                 </Suspense>
               </div>

@@ -3,6 +3,8 @@ import { FileUp, Loader2, SendHorizontal, Sparkles, X, Square } from "lucide-rea
 import { AnimatePresence, motion } from "framer-motion"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
+import { createAuroraRenderer } from "@/lib/aurora"
+import { isAuroraDebug } from "./connections/DevTab"
 import { ModelPicker } from "./ModelPicker"
 
 export interface ModelProvider {
@@ -49,6 +51,10 @@ export default function MessageInput({
   const [files, setFiles] = useState<File[]>([])
   const [isDragging, setIsDragging] = useState(false)
   const dragCounterRef = useRef(0)
+  const auroraRef = useRef<HTMLCanvasElement>(null)
+  const auroraApiRef = useRef<ReturnType<typeof createAuroraRenderer> | null>(null)
+  // Dev setting: permanently display the aurora rays (Settings → Dev).
+  const [auroraDebug, setAuroraDebug] = useState(isAuroraDebug)
 
   // Drag-and-drop file handling
   const handleDragOver = (e: DragEvent) => {
@@ -135,6 +141,29 @@ export default function MessageInput({
     }
   }, [value])
 
+  // Aurora border glow renderer (replaces the old snake ring)
+  useEffect(() => {
+    if (!auroraRef.current) return
+    auroraApiRef.current = createAuroraRenderer(auroraRef.current)
+    return () => {
+      auroraApiRef.current?.destroy()
+      auroraApiRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    const onDebug = (e: Event) => setAuroraDebug((e as CustomEvent<boolean>).detail)
+    window.addEventListener("webchat:aurora-debug", onDebug)
+    return () => window.removeEventListener("webchat:aurora-debug", onDebug)
+  }, [])
+
+  const showAurora = loading || auroraDebug
+
+  useEffect(() => {
+    if (showAurora) auroraApiRef.current?.start()
+    else auroraApiRef.current?.stop()
+  }, [showAurora])
+
   const handleSend = () => {
     if (!canSend) return
     onSend(files)
@@ -180,7 +209,10 @@ export default function MessageInput({
         </div>
       )}
       <div className="mx-auto max-w-3xl relative">
-        <div className={cn("snake-glow-wrap", loading && "active")}>
+        <div className={cn("snake-glow-wrap", showAurora && "active")}>
+          <div className="aurora-glow" aria-hidden="true">
+            <canvas ref={auroraRef} />
+          </div>
           <div className={cn(
             "glass-input rounded-2xl px-3 py-2.5 shadow-2xl shadow-black/20 transition-all duration-300",
             "focus-within:glow-border",

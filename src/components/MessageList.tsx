@@ -30,10 +30,18 @@ import {
   ThumbsUp,
   ThumbsDown,
   Loader2,
+  Square,
+  SquareCheckBig,
+  SquarePen,
+  SquareOff,
+  ListChecks,
+  ListTodo,
 } from "lucide-react"
 import MarkdownRenderer from "./MarkdownRenderer"
+import type { Source } from "@/lib/sources"
+import { orderSourcesByCitations } from "@/lib/sources"
 import ReasoningMarkdown from "./ReasoningMarkdown"
-import type { ChatAttachment, ChatInteraction, ChatMessage, MessageExtras, ResponseVariant, SubagentRun } from "../api/client"
+import type { ChatAttachment, ChatInteraction, ChatMessage, MessageExtras, ResponseVariant, SubagentRun, TodoItem } from "../api/client"
 import { authedFileUrl, fetchMessageExtras, localMediaUrl, mediaFileUrl } from "../api/client"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -47,6 +55,10 @@ import { isPreviewableFile, type PreviewFile } from "./FilePreviewPanel"
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
+
+// User messages longer than this many characters render collapsed with a
+// "Show full message" toggle.
+const USER_MESSAGE_COLLAPSE_CHARS = 500
 
 interface MessageListProps {
   messages: ChatMessage[]
@@ -1525,6 +1537,183 @@ const ThinkingDisclosure = React.memo(function ThinkingDisclosure({
 })
 
 // ---------------------------------------------------------------------------
+// TodoDisclosure — collapsible todo list tied to the assistant message
+// ---------------------------------------------------------------------------
+// The todo tool writes the FULL list on every call, so each snapshot is
+// complete. During streaming the label follows the current todo (first
+// pending/in_progress item); when the displayed item flips to completed or
+// cancelled it is held briefly with its terminal icon, then the label
+// transitions to the next todo (same animation as the reasoning label).
+// Once the message has completed, the label shows a summary and the frozen
+// snapshot never changes again.
+
+const TODO_HOLD_MS = 1200
+
+const TODO_STATUS_ICONS = {
+  pending: Square,
+  in_progress: SquarePen,
+  completed: SquareCheckBig,
+  cancelled: SquareOff,
+} as const
+
+/** Live messages carry `message.todos`; DB-loaded messages derive the frozen
+ *  snapshot from the "todos" block the adapter persists on the message. */
+function extractTodos(message: ChatMessage, blocks: any[]): TodoItem[] {
+  if (Array.isArray(message.todos) && message.todos.length > 0) return message.todos
+  const block = (blocks || []).find((b) => b && b.type === "todos")
+  return Array.isArray(block?.todos) ? block.todos : []
+}
+
+const TodoDisclosure = React.memo(function TodoDisclosure({
+  todos,
+  streaming,
+}: {
+  todos: TodoItem[]
+  streaming: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const [labelTodo, setLabelTodo] = useState<TodoItem | null>(null)
+  const holdTimerRef = useRef<number | null>(null)
+
+  const currentTodo = useMemo(
+    () => todos.find((t) => t.status === "pending" || t.status === "in_progress") || null,
+    [todos],
+  )
+  const allDone = useMemo(
+    () =>
+      todos.length > 0 &&
+      todos.every((t) => t.status === "completed" || t.status === "cancelled"),
+    [todos],
+  )
+
+  useEffect(() => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current)
+      holdTimerRef.current = null
+    }
+    // Completed message (or stream with everything finished): summary label.
+    if (!streaming || !currentTodo) {
+      setLabelTodo(null)
+      return
+    }
+    if (labelTodo && labelTodo.id !== currentTodo.id) {
+      // Displayed item changed. If the previous one just became terminal,
+      // hold it with its terminal icon so the finished state is visible,
+      // then transition to the new current todo.
+      const prev = todos.find((t) => t.id === labelTodo.id)
+      if (prev && (prev.status === "completed" || prev.status === "cancelled")) {
+        holdTimerRef.current = window.setTimeout(() => {
+          holdTimerRef.current = null
+          setLabelTodo(currentTodo)
+        }, TODO_HOLD_MS)
+        return
+      }
+    }
+    setLabelTodo(currentTodo)
+  }, [todos, streaming, currentTodo, labelTodo])
+
+  useEffect(
+    () => () => {
+      if (holdTimerRef.current !== null) window.clearTimeout(holdTimerRef.current)
+    },
+    [],
+  )
+
+  if (todos.length === 0) return null
+
+  const summaryMode: "allDone" | "partial" | null = !streaming
+    ? allDone
+      ? "allDone"
+      : "partial"
+    : !currentTodo
+      ? "allDone"
+      : null
+  const showSummary = summaryMode !== null
+  const LabelIcon = showSummary
+    ? summaryMode === "allDone"
+      ? ListChecks
+      : ListTodo
+    : labelTodo
+      ? TODO_STATUS_ICONS[labelTodo.status]
+      : SquarePen
+  const labelText = showSummary
+    ? summaryMode === "allDone"
+      ? "All to-dos done"
+      : "To-dos partially completed"
+    : labelTodo?.content ?? ""
+  const labelKey = showSummary ? summaryMode : labelTodo?.id ?? "todo"
+
+  return (
+    <div className="glass glass-edge mb-3 rounded-xl">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-muted-foreground transition-colors duration-200 hover:text-foreground"
+        aria-expanded={open}
+      >
+        <span
+          className="relative min-w-0 flex-1 overflow-hidden"
+          aria-live="polite"
+          aria-atomic="true"
+        >
+          <AnimatePresence initial={false} mode="wait">
+            <motion.span
+              key={labelKey}
+              className="flex min-w-0 items-center gap-2"
+              initial={{ opacity: 0, y: 5, filter: "blur(3px)" }}
+              animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+              exit={{ opacity: 0, y: -5, filter: "blur(3px)" }}
+              transition={{ duration: 0.22, ease: [0.4, 0, 0.2, 1] }}
+            >
+              <LabelIcon
+                aria-hidden="true"
+                className={cn("size-4 shrink-0", streaming && "text-primary")}
+              />
+              <span className={cn("min-w-0 truncate", streaming && "thinking-gradient")}>
+                {labelText}
+              </span>
+            </motion.span>
+          </AnimatePresence>
+        </span>
+        <ChevronDown className={cn("size-4 shrink-0 transition-transform duration-250", open ? "rotate-180" : "-rotate-90")} />
+      </button>
+      <div className={cn("grid transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]", open ? "grid-rows-[1fr]" : "grid-rows-[0fr]")}>
+        <div className="min-h-0 overflow-hidden">
+          <div className="border-t border-border/60 px-3 py-2">
+            <ul className="space-y-1.5">
+              {todos.map((t) => {
+                const ItemIcon = TODO_STATUS_ICONS[t.status] ?? Square
+                const terminal = t.status === "completed" || t.status === "cancelled"
+                return (
+                  <li
+                    key={t.id}
+                    className={cn(
+                      "flex items-start gap-2 text-sm",
+                      terminal ? "text-muted-foreground/60" : "text-foreground",
+                    )}
+                  >
+                    <ItemIcon
+                      aria-hidden="true"
+                      className={cn(
+                        "mt-0.5 size-4 shrink-0",
+                        t.status === "in_progress" && "text-primary",
+                      )}
+                    />
+                    <span className={cn("min-w-0", t.status === "cancelled" && "line-through")}>
+                      {t.content}
+                    </span>
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+})
+
+// ---------------------------------------------------------------------------
 // InlineMediaRenderer — renders MEDIA: markers inline in the text flow
 // ---------------------------------------------------------------------------
 // InlineMediaRenderer — renders MEDIA: markers inline in the text flow
@@ -1534,19 +1723,21 @@ const InlineMediaRenderer = React.memo(function InlineMediaRenderer({
   onPreviewFile,
   onSuggestionClick,
   streaming,
+  sources,
 }: {
   segments: MediaSegment[]
   onArtifactSidebar?: (code: string, language: string, title?: string) => void
   onPreviewFile?: (file: PreviewFile) => void
   onSuggestionClick?: (text: string) => void
   streaming?: boolean
+  sources?: Source[]
 }) {
   return (
     <>
       {segments.map((seg, idx) => {
         if (seg.type === "text") {
           return (
-            <MarkdownRenderer key={`text-${idx}`} content={seg.content} streaming={streaming} onArtifactSidebar={onArtifactSidebar} onSuggestionClick={onSuggestionClick} />
+            <MarkdownRenderer key={`text-${idx}`} content={seg.content} streaming={streaming} onArtifactSidebar={onArtifactSidebar} onSuggestionClick={onSuggestionClick} sources={sources} />
           )
         }
         const path = seg.path || ""
@@ -2047,6 +2238,16 @@ function MessageRow({
 }) {
   const isUser = message.role === "user"
   const isStreaming = message.streaming === true
+  // Long user messages (>500 chars) collapse by default with an expand toggle.
+  const contentText = message.content ?? ""
+  const isLongUserMessage = isUser && contentText.length > USER_MESSAGE_COLLAPSE_CHARS
+  const [userMessageExpanded, setUserMessageExpanded] = useState(false)
+  const userBodyText = useMemo(() => {
+    if (!isLongUserMessage || userMessageExpanded) return contentText
+    const sliced = contentText.slice(0, USER_MESSAGE_COLLAPSE_CHARS)
+    const cut = sliced.lastIndexOf(" ")
+    return (cut > 0 ? sliced.slice(0, cut) : sliced).trimEnd() + " …"
+  }, [contentText, isLongUserMessage, userMessageExpanded])
   // When a message transitions from streaming placeholder to committed message,
   // suppress the enter animation so it appears in place rather than popping in.
   const justStreamed = (message as any).justStreamed === true
@@ -2144,6 +2345,16 @@ function MessageRow({
     [parsed.content],
   )
 
+  // Sources reordered so the panel numbering matches the [n](url) citations in
+  // the text (cited sources first, by citation number; uncited after). Kept
+  // raw while streaming — citation set isn't final until the message commits,
+  // and the panel only renders when streaming finishes anyway.
+  const rawSources = (message as any).sources as Source[] | undefined
+  const orderedSources = useMemo(() => {
+    if (isStreaming || !rawSources?.length) return rawSources
+    return orderSourcesByCitations(rawSources, textOnlyContent)
+  }, [rawSources, isStreaming, textOnlyContent])
+
   if (isUser) {
     return (
       <motion.article
@@ -2156,7 +2367,22 @@ function MessageRow({
       <div className="flex max-w-[85%] flex-col items-end gap-2 sm:max-w-[72%]">
         <div className="rounded-2xl rounded-br-md bg-primary px-4 py-3 text-sm leading-6 text-primary-foreground shadow-sm">
           <AttachmentList attachments={message.attachments} />
-          <p className="message-content whitespace-pre-wrap break-words">{message.content}</p>
+          <p className="message-content whitespace-pre-wrap break-words">{userBodyText}</p>
+          {isLongUserMessage && (
+            <button
+              type="button"
+              onClick={() => setUserMessageExpanded((v) => !v)}
+              className="mt-1.5 flex items-center gap-1 text-xs font-medium text-primary-foreground/70 transition-colors hover:text-primary-foreground"
+            >
+              <ChevronDown
+                className={cn(
+                  "size-3.5 transition-transform",
+                  userMessageExpanded && "rotate-180",
+                )}
+              />
+              {userMessageExpanded ? "Show less" : "Show full message"}
+            </button>
+          )}
         </div>
         <div className="flex items-center gap-2 pr-1 text-xs text-muted-foreground">
           <span>{formatTime(message.timestamp)}</span>
@@ -2199,9 +2425,13 @@ function MessageRow({
             thinkingLoading={extrasLoading}
             onOpenThinking={loadExtras}
           />
+          <TodoDisclosure
+            todos={extractTodos(message, displayBlocks)}
+            streaming={isStreaming}
+          />
           <AttachmentList attachments={message.attachments} />
           {mediaSegments.length > 0 && mediaSegments.some((s) => s.type === "text" || s.type === "media") ? (
-            <InlineMediaRenderer segments={mediaSegments} streaming={isStreaming} onArtifactSidebar={onArtifactSidebar} onPreviewFile={onPreviewFile} onSuggestionClick={onSuggestionClick} />
+            <InlineMediaRenderer segments={mediaSegments} streaming={isStreaming} onArtifactSidebar={onArtifactSidebar} onPreviewFile={onPreviewFile} onSuggestionClick={onSuggestionClick} sources={orderedSources} />
           ) : null}
           {displayInteractions
             ?.filter((i) => i.kind !== "tool_call")
@@ -2224,9 +2454,9 @@ function MessageRow({
             />
           )}
           {/* ── Inline sources panel (per-message) ── */}
-          {!isStreaming && (message as any).sources?.length > 0 && (
+          {!isStreaming && orderedSources && orderedSources.length > 0 && (
             <div className="mt-3">
-              <SourcesPanel sources={(message as any).sources} />
+              <SourcesPanel sources={orderedSources} />
             </div>
           )}
           {/* ── Subagent activity panel ── */}
