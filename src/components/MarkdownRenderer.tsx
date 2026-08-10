@@ -14,19 +14,20 @@
  * create a new custom component and add it to the components map below.
  */
 
-import React, { lazy, Suspense, useCallback, useMemo, useRef, useState } from "react"
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 import remarkMath from "remark-math"
 import rehypeKatex from "rehype-katex"
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter"
 import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism"
-import { Copy, Check, ChevronDown, ChevronUp, PanelRightOpen, CornerDownRight } from "lucide-react"
+import { ArrowUpDown, Check, ChevronDown, ChevronUp, Copy, CornerDownRight, PanelRightOpen, Search, X } from "lucide-react"
 import { motion } from "framer-motion"
 import { cn } from "@/lib/utils"
 import { parseChartSpec } from "@/lib/chartSpec"
 import CollapsibleSection from "./CollapsibleSection"
 import CalloutBox, { parseCalloutType } from "./CalloutBox"
+import QuoteCard, { parseQuoteSpec } from "./QuoteCard"
 import ProgressBar, { parseProgressSpec } from "./ProgressBar"
 import FileTree from "./FileTree"
 import CitationChip from "./CitationChip"
@@ -252,126 +253,377 @@ function InlineCode(props: { children?: React.ReactNode }) {
 }
 
 // ---------------------------------------------------------------------------
-// Table components with copy-markdown button and improved readability
+// Interactive table — sortable columns, live row filtering with match
+// highlighting, sticky header on long tables, and copy-as-markdown.
 // ---------------------------------------------------------------------------
 
-function Table({ children }: { children?: React.ReactNode }) {
-  const [copied, setCopied] = useState(false)
-  const tableRef = useRef<HTMLDivElement>(null)
+/** Recursively extract the plain text of a React node (used for sorting/filtering). */
+function nodeToText(node: React.ReactNode): string {
+  if (node == null || typeof node === "boolean") return ""
+  if (typeof node === "string" || typeof node === "number") return String(node)
+  if (Array.isArray(node)) return node.map(nodeToText).join("")
+  if (React.isValidElement(node)) {
+    const props = node.props as { children?: React.ReactNode }
+    return nodeToText(props.children)
+  }
+  return ""
+}
 
-  const handleCopyMarkdown = useCallback(() => {
-    const el = tableRef.current?.querySelector("table")
-    if (!el) return
+interface ParsedTable {
+  headers: React.ReactNode[]
+  /** Per-column alignment from the markdown (GFM `:--:` etc.), if any. */
+  headerAligns: (string | undefined)[]
+  rows: React.ReactNode[][]
+}
 
-    const rows = el.querySelectorAll("tr")
-    if (rows.length === 0) return
+/**
+ * Walk the react-markdown table element tree (table > thead > tr > th and
+ * table > tbody > tr > td) and flatten it into header + row cell arrays,
+ * preserving the original React nodes so rich content (links, inline code,
+ * bold) survives sorting and filtering.
+ */
+function parseTableChildren(children?: React.ReactNode): ParsedTable {
+  const headers: React.ReactNode[] = []
+  const headerAligns: (string | undefined)[] = []
+  const rows: React.ReactNode[][] = []
 
-    const lines: string[] = []
-    let columnCount = 0
+  const isTag = (node: React.ReactNode, tag: string): node is React.ReactElement =>
+    React.isValidElement(node) && (node.type as string | undefined) === tag
 
-    rows.forEach((row, rowIdx) => {
-      const cells = row.querySelectorAll("th, td")
-      const cellTexts: string[] = []
-      cells.forEach((cell) => {
-        // Get text content, clean up whitespace
-        const text = (cell.textContent || "")
-          .replace(/\s+/g, " ")
-          .trim()
-        cellTexts.push(text)
-      })
-      columnCount = Math.max(columnCount, cellTexts.length)
+  const collectCells = (row: React.ReactElement) => {
+    const cells: React.ReactNode[] = []
+    const aligns: (string | undefined)[] = []
+    React.Children.forEach(row.props.children, (cell) => {
+      if (!React.isValidElement(cell)) return
+      const tag = cell.type as string | undefined
+      if (tag !== "th" && tag !== "td") return
+      const props = cell.props as {
+        align?: string
+        style?: { textAlign?: string }
+        children?: React.ReactNode
+      }
+      aligns.push(props.align ?? props.style?.textAlign ?? undefined)
+      cells.push(props.children ?? "")
+    })
+    return { cells, aligns }
+  }
 
-      if (rowIdx === 0) {
-        // Header row
-        lines.push("| " + cellTexts.join(" | ") + " |")
-        // Separator row
-        lines.push(
-          "|" +
-            cellTexts
-              .map(() => " --- ")
-              .join("|") +
-            "|",
-        )
+  React.Children.forEach(children, (section) => {
+    if (!isTag(section, "thead") && !isTag(section, "tbody")) return
+    const isHead = (section.type as string) === "thead"
+    React.Children.forEach(section.props.children, (row) => {
+      if (!isTag(row, "tr")) return
+      const { cells, aligns } = collectCells(row)
+      if (isHead && headers.length === 0) {
+        headers.push(...cells)
+        headerAligns.push(...aligns)
       } else {
-        lines.push("| " + cellTexts.join(" | ") + " |")
+        rows.push(cells)
       }
     })
+  })
 
-    const markdown = lines.join("\n")
-    navigator.clipboard.writeText(markdown).then(() => {
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    }).catch(() => {
-      // Clipboard not available
+  return { headers, headerAligns, rows }
+}
+
+/**
+ * Wrap substrings matching `q` (case-insensitive) in <mark>. Recurses into
+ * element children so bold/links/code highlight too; skips elements that own
+ * their HTML (katex) or use dangerouslySetInnerHTML.
+ */
+function highlightMatches(node: React.ReactNode, q: string): React.ReactNode {
+  if (!q) return node
+  if (typeof node === "string") {
+    const needle = q.toLowerCase()
+    const lower = node.toLowerCase()
+    const parts: React.ReactNode[] = []
+    let cursor = 0
+    let idx = lower.indexOf(needle, cursor)
+    let k = 0
+    while (idx !== -1) {
+      if (idx > cursor) parts.push(node.slice(cursor, idx))
+      parts.push(
+        <mark key={k++} className="rounded-[3px] bg-primary/25 px-0.5 text-inherit">
+          {node.slice(idx, idx + needle.length)}
+        </mark>,
+      )
+      cursor = idx + needle.length
+      idx = lower.indexOf(needle, cursor)
+    }
+    if (cursor < node.length) parts.push(node.slice(cursor))
+    return parts.length > 0 ? parts : node
+  }
+  if (Array.isArray(node)) {
+    return node.map((child, i) => (
+      <React.Fragment key={i}>{highlightMatches(child, q)}</React.Fragment>
+    ))
+  }
+  if (React.isValidElement(node)) {
+    const props = node.props as {
+      className?: unknown
+      dangerouslySetInnerHTML?: unknown
+      children?: React.ReactNode
+    }
+    if (props.dangerouslySetInnerHTML) return node
+    if (typeof props.className === "string" && /katex/i.test(props.className)) return node
+    if (props.children == null) return node
+    return React.cloneElement(node, { children: highlightMatches(props.children, q) })
+  }
+  return node
+}
+
+function Table({ children }: { children?: React.ReactNode }) {
+  const { headers, headerAligns, rows } = useMemo(() => parseTableChildren(children), [children])
+  const colCount = useMemo(
+    () => Math.max(headers.length, ...rows.map((r) => r.length), 0),
+    [headers, rows],
+  )
+
+  const [sortKey, setSortKey] = useState<number | null>(null)
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc")
+  const [query, setQuery] = useState("")
+  const [copied, setCopied] = useState(false)
+
+  // If the table's column structure changes (e.g. a new column streams in),
+  // the old sort index / filter are meaningless — reset them.
+  useEffect(() => {
+    setSortKey(null)
+    setSortDir("asc")
+    setQuery("")
+  }, [colCount])
+
+  /** Columns whose non-empty cells all look numeric (numbers, optional
+   * currency prefix, optional % or signed value). */
+  const numericCols = useMemo(() => {
+    const clean = (t: string) =>
+      t.replace(/,/g, "").replace(/^[£$€]/, "").replace(/%$/, "").trim()
+    const isNumericText = (t: string) => {
+      const cleaned = clean(t)
+      return cleaned !== "" && /^[+-]?\d+(\.\d+)?$/.test(cleaned)
+    }
+    return Array.from({ length: colCount }, (_, c) => {
+      const texts = rows
+        .map((r) => nodeToText(r[c] ?? "").trim())
+        .filter((t) => t !== "")
+      if (texts.length < 2) return false
+      return texts.every(isNumericText)
     })
-  }, [])
+  }, [rows, colCount])
+
+  const numericValue = (t: string): number => {
+    const cleaned = t.replace(/,/g, "").replace(/^[£$€]/, "").replace(/%$/, "").trim()
+    const n = parseFloat(cleaned)
+    return isNaN(n) ? 0 : n
+  }
+
+  const sortedRows = useMemo(() => {
+    if (sortKey == null) return rows
+    const numeric = numericCols[sortKey] ?? false
+    const dir = sortDir === "asc" ? 1 : -1
+    return [...rows].sort((a, b) => {
+      const ta = nodeToText(a[sortKey] ?? "").trim()
+      const tb = nodeToText(b[sortKey] ?? "").trim()
+      if (numeric) {
+        return (numericValue(ta) - numericValue(tb)) * dir
+      }
+      return ta.localeCompare(tb, undefined, { numeric: true, sensitivity: "base" }) * dir
+    })
+  }, [rows, sortKey, sortDir, numericCols])
+
+  const visibleRows = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return sortedRows
+    return sortedRows.filter((row) =>
+      row.some((cell) => nodeToText(cell ?? "").toLowerCase().includes(q)),
+    )
+  }, [sortedRows, query])
+
+  const handleSortClick = (c: number) => {
+    if (sortKey === c) {
+      setSortDir((d) => (d === "asc" ? "desc" : "asc"))
+    } else {
+      setSortKey(c)
+      setSortDir(numericCols[c] ? "desc" : "asc")
+    }
+  }
+
+  const handleCopy = useCallback(() => {
+    if (headers.length === 0) return
+    const lines: string[] = []
+    lines.push("| " + headers.map(nodeToText).join(" | ") + " |")
+    lines.push("|" + headers.map(() => " --- ").join("|") + "|")
+    visibleRows.forEach((row) => {
+      const cells = Array.from({ length: headers.length }, (_, c) =>
+        nodeToText(row[c] ?? "").replace(/\|/g, "\\|"),
+      )
+      lines.push("| " + cells.join(" | ") + " |")
+    })
+    navigator.clipboard
+      .writeText(lines.join("\n"))
+      .then(() => {
+        setCopied(true)
+        setTimeout(() => setCopied(false), 2000)
+      })
+      .catch(() => {
+        // Clipboard unavailable
+      })
+  }, [headers, visibleRows])
+
+  /** Body cell alignment: explicit markdown alignment wins, else right-align numeric columns. */
+  const cellAlign = (c: number): React.CSSProperties | undefined => {
+    const explicit = headerAligns[c]
+    if (explicit) return { textAlign: explicit as React.CSSProperties["textAlign"] }
+    if (numericCols[c]) return { textAlign: "right" }
+    return undefined
+  }
+
+  /** Header button justification: match the column's data alignment so the
+   * label sits over the edge it describes (right for numeric/right-aligned,
+   * centre for GFM-centred columns). */
+  const headerJustify = (c: number): string => {
+    if (headerAligns[c] === "center") return "justify-center"
+    if (headerAligns[c] === "right" || numericCols[c]) return "justify-end"
+    return "justify-start"
+  }
 
   return (
-    <div className="group relative my-4">
-      <div ref={tableRef} className="overflow-x-auto rounded-xl border border-border/70 bg-card shadow-sm">
-        <table className="w-full border-collapse text-sm" role="table">
-          {children}
-        </table>
+    <div className="my-4">
+      <div className="overflow-hidden rounded-xl border border-border/70 bg-card shadow-sm">
+        {/* Toolbar: row count + live filter + copy */}
+        <div className="flex items-center justify-between gap-3 border-b border-border/40 bg-muted/5 px-3 py-1.5">
+          <span className="min-w-0 truncate text-xs text-muted-foreground/70">
+            {query.trim() ? (
+              `${visibleRows.length} of ${rows.length} row${rows.length === 1 ? "" : "s"}`
+            ) : (
+              <>
+                {rows.length} row{rows.length === 1 ? "" : "s"}
+                {rows.length >= 2 && (
+                  <span className="ml-2 hidden text-muted-foreground/40 sm:inline">
+                    · click a header to sort
+                  </span>
+                )}
+              </>
+            )}
+          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground/60" />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Filter rows…"
+                aria-label="Filter table rows"
+                className="w-28 rounded-md border border-border/50 bg-background/50 py-1 pl-6 pr-6 text-xs text-foreground outline-none transition-all placeholder:text-muted-foreground/50 focus:w-40 focus:border-primary/50"
+              />
+              {query && (
+                <button
+                  onClick={() => setQuery("")}
+                  title="Clear filter"
+                  aria-label="Clear filter"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground/60 hover:text-foreground"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+            <button
+              onClick={handleCopy}
+              title="Copy table as markdown"
+              className="flex items-center gap-1 rounded-md border border-border/50 bg-background/50 px-2 py-1 text-xs text-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
+            >
+              {copied ? <Check className="h-3 w-3 text-green-500" /> : <Copy className="h-3 w-3" />}
+              <span className={copied ? "text-green-500" : undefined}>
+                {copied ? "Copied!" : "Copy"}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* Table area: horizontal scroll outer, vertical scroll + sticky header inner */}
+        <div className="overflow-x-auto">
+          <div className="max-h-[420px] overflow-y-auto pr-1">
+            <table
+              className="w-full border-separate border-spacing-0 text-sm"
+              role="table"
+            >
+              <thead>
+                <tr>
+                  {headers.map((cell, c) => (
+                    <th
+                      key={c}
+                      className={cn(
+                        "group sticky top-0 z-10 whitespace-nowrap border-b border-border/60 bg-[color-mix(in_oklch,var(--muted)_40%,var(--card))] p-0",
+                        c > 0 && "border-l border-border/20",
+                      )}
+                    >
+                      <button
+                        onClick={() => handleSortClick(c)}
+                        title={
+                          sortKey === c
+                            ? `Sorted ${sortDir === "asc" ? "ascending" : "descending"} — click to reverse`
+                            : `Sort by ${nodeToText(cell)}`
+                        }
+                        className={cn(
+                          "flex w-full items-center gap-1.5 px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wider transition-colors hover:bg-muted/30",
+                          headerJustify(c),
+                          sortKey === c
+                            ? "text-foreground"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        <span className="min-w-0">{cell}</span>
+                        {sortKey === c ? (
+                          sortDir === "asc" ? (
+                            <ChevronUp className="h-3 w-3 shrink-0 text-primary" />
+                          ) : (
+                            <ChevronDown className="h-3 w-3 shrink-0 text-primary" />
+                          )
+                        ) : (
+                          <ArrowUpDown className="h-3 w-3 shrink-0 text-muted-foreground/50 opacity-0 transition-opacity group-hover:opacity-100" />
+                        )}
+                      </button>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {visibleRows.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={Math.max(headers.length, 1)}
+                      className="px-4 py-8 text-center text-xs text-muted-foreground/60"
+                    >
+                      {rows.length === 0 ? "Empty table" : `No rows match “${query.trim()}”`}
+                    </td>
+                  </tr>
+                ) : (
+                  visibleRows.map((row, r) => (
+                    <tr
+                      key={r}
+                      className="border-b border-border/40 transition-colors last:border-b-0 even:bg-muted/15 hover:bg-muted/25"
+                    >
+                      {Array.from({ length: colCount }, (_, c) => (
+                        <td
+                          key={c}
+                          className={cn(
+                            "px-4 py-2.5 align-top text-sm leading-relaxed text-foreground/90",
+                            c > 0 && "border-l border-border/20",
+                            numericCols[c] && "text-right tabular-nums",
+                          )}
+                          style={cellAlign(c)}
+                        >
+                          {highlightMatches(row[c] ?? "", query)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
-      <button
-        onClick={handleCopyMarkdown}
-        className={cn(
-          "absolute right-2 top-2 flex items-center gap-1 rounded-md px-2 py-1 text-xs",
-          "opacity-0 transition-opacity group-hover:opacity-100",
-          "border border-border/50 bg-background/50 backdrop-blur",
-          "hover:bg-accent",
-        )}
-        title="Copy table as markdown"
-      >
-        {copied ? (
-          <>
-            <Check className="h-3 w-3 text-green-500" />
-            <span className="text-green-500">Copied!</span>
-          </>
-        ) : (
-          <>
-            <Copy className="h-3 w-3" />
-            <span>Copy markdown</span>
-          </>
-        )}
-      </button>
     </div>
-  )
-}
-
-function TableHead(props: { children?: React.ReactNode }) {
-  return (
-    <thead className="bg-muted/40">{props.children}</thead>
-  )
-}
-
-function TableRow(props: { children?: React.ReactNode }) {
-  return (
-    <tr className="border-b border-border/40 transition-colors hover:bg-muted/20" {...props} />
-  )
-}
-
-function TableCell({
-  isHeader,
-  children,
-  ...props
-}: {
-  isHeader?: boolean
-  children?: React.ReactNode
-}) {
-  const Tag = isHeader ? "th" : "td"
-  return (
-    <Tag
-      className={cn(
-        "px-4 py-3 text-left",
-        isHeader
-          ? "text-xs font-semibold uppercase tracking-wider text-muted-foreground"
-          : "text-sm leading-relaxed text-foreground/90",
-      )}
-      {...props}
-    >
-      {children}
-    </Tag>
   )
 }
 
@@ -567,6 +819,9 @@ const STREAMING_FENCE_LABELS: Record<string, string> = {
   artifact: "artifact",
   "artifact-react": "artifact",
   "artifact-html": "artifact",
+  "quote-email": "quote",
+  "quote-whatsapp": "quote",
+  "quote-file": "quote",
 }
 
 // Placeholder heights per fence label (roughly the final element's height,
@@ -577,6 +832,7 @@ const PLACEHOLDER_HEIGHTS: Record<string, string> = {
   callout: "h-12",
   progress: "h-16",
   artifact: "h-24",
+  quote: "h-24",
 }
 
 function splitStreamingTail(content: string): { main: string; tail: string | null } {
@@ -680,6 +936,9 @@ function parseSectionSpec(code: string): SectionSpec | null {
  *   ```progress      → labelled progress bar
  *   ```tree          → file tree
  *   ```artifact-*    → sandboxed artifact launcher card
+ *   ```quote-email   → live email quote card (fetches full email, highlights snippet)
+ *   ```quote-whatsapp → embedded WhatsApp message card
+ *   ```quote-file    → file card with download/preview via /api/media
  */
 
 export default function MarkdownRenderer({
@@ -798,6 +1057,13 @@ export default function MarkdownRenderer({
       if (artifactInfo) {
         return <ArtifactCard code={code} language={artifactInfo.language} title={artifactInfo.title} onOpen={onArtifactSidebar} />
       }
+      // ```quote-email / ```quote-whatsapp / ```quote-file → live quote card
+      if (language === "quote-email" || language === "quote-whatsapp" || language === "quote-file") {
+        const quoteSpec = parseQuoteSpec(code)
+        if (quoteSpec) {
+          return <QuoteCard kind={language.replace("quote-", "") as "email" | "whatsapp" | "file"} spec={quoteSpec} />
+        }
+      }
       // Fenced code blocks have a className; inline code doesn't
       return language ? (
         <CodeBlock className={className} {...props}>
@@ -818,12 +1084,8 @@ export default function MarkdownRenderer({
       return <>{children}</>
     },
 
-    // Tables with styled borders
+    // Interactive tables (sortable columns + row filtering)
     table: Table,
-    thead: TableHead,
-    tr: TableRow,
-    th: (props) => <TableCell isHeader {...props} />,
-    td: (props) => <TableCell {...props} />,
 
     // Links open in new tab; [n](url) citations render as favicon chips
     a: (props) => <Link {...props} sources={sources} />,
