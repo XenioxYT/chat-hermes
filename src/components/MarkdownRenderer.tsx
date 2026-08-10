@@ -382,7 +382,10 @@ function Table({ children }: { children?: React.ReactNode }) {
   const [sortKey, setSortKey] = useState<number | null>(null)
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc")
   const [query, setQuery] = useState("")
+  const [filterOpen, setFilterOpen] = useState(false)
   const [copied, setCopied] = useState(false)
+  const theadRef = useRef<HTMLTableSectionElement>(null)
+  const [headerHeight, setHeaderHeight] = useState(37)
 
   // If the table's column structure changes (e.g. a new column streams in),
   // the old sort index / filter are meaningless — reset them.
@@ -390,7 +393,14 @@ function Table({ children }: { children?: React.ReactNode }) {
     setSortKey(null)
     setSortDir("asc")
     setQuery("")
+    setFilterOpen(false)
   }, [colCount])
+
+  // Measure the header row so the sticky filter strip can sit directly below it.
+  useEffect(() => {
+    const el = theadRef.current
+    if (el) setHeaderHeight(el.offsetHeight)
+  }, [colCount, headers])
 
   /** Columns whose non-empty cells all look numeric (numbers, optional
    * currency prefix, optional % or signed value). */
@@ -489,64 +499,42 @@ function Table({ children }: { children?: React.ReactNode }) {
   return (
     <div className="my-4">
       <div className="overflow-hidden rounded-xl border border-border/70 bg-card shadow-sm">
-        {/* Toolbar: row count + live filter + copy */}
-        <div className="flex items-center justify-between gap-3 border-b border-border/40 bg-muted/5 px-3 py-1.5">
-          <span className="min-w-0 truncate text-xs text-muted-foreground/70">
-            {query.trim() ? (
-              `${visibleRows.length} of ${rows.length} row${rows.length === 1 ? "" : "s"}`
-            ) : (
-              <>
-                {rows.length} row{rows.length === 1 ? "" : "s"}
-                {rows.length >= 2 && (
-                  <span className="ml-2 hidden text-muted-foreground/40 sm:inline">
-                    · click a header to sort
-                  </span>
-                )}
-              </>
-            )}
-          </span>
-          <div className="flex shrink-0 items-center gap-1.5">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground/60" />
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Filter rows…"
-                aria-label="Filter table rows"
-                className="w-28 rounded-md border border-border/50 bg-background/50 py-1 pl-6 pr-6 text-xs text-foreground outline-none transition-all placeholder:text-muted-foreground/50 focus:w-40 focus:border-primary/50"
-              />
-              {query && (
-                <button
-                  onClick={() => setQuery("")}
-                  title="Clear filter"
-                  aria-label="Clear filter"
-                  className="absolute right-1 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground/60 hover:text-foreground"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              )}
-            </div>
-            <button
-              onClick={handleCopy}
-              title="Copy table as markdown"
-              className="flex items-center gap-1 rounded-md border border-border/50 bg-background/50 px-2 py-1 text-xs text-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
-            >
-              {copied ? <Check className="h-3 w-3 text-green-500" /> : <Copy className="h-3 w-3" />}
-              <span className={copied ? "text-green-500" : undefined}>
-                {copied ? "Copied!" : "Copy"}
-              </span>
-            </button>
-          </div>
-        </div>
-
         {/* Table area: horizontal scroll outer, vertical scroll + sticky header inner */}
         <div className="overflow-x-auto">
           <div className="max-h-[420px] overflow-y-auto pr-1">
+            {(filterOpen || query !== "") && (
+              <div
+                className="sticky z-10 border-b border-border/40 bg-[color-mix(in_oklch,var(--muted)_40%,var(--card))] px-3 py-1.5"
+                style={{ top: headerHeight }}
+              >
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground/60" />
+                  <input
+                    autoFocus
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Filter rows…"
+                    aria-label="Filter table rows"
+                    className="w-full rounded-md border border-border/50 bg-background/60 py-1 pl-7 pr-6 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground/50 focus:border-primary/50"
+                  />
+                  {query !== "" && (
+                    <button
+                      onClick={() => setQuery("")}
+                      title="Clear filter"
+                      aria-label="Clear filter"
+                      className="absolute right-1 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground/60 hover:text-foreground"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
             <table
               className="w-full border-separate border-spacing-0 text-sm"
               role="table"
             >
-              <thead>
+              <thead ref={theadRef}>
                 <tr>
                   {headers.map((cell, c) => (
                     <th
@@ -556,32 +544,61 @@ function Table({ children }: { children?: React.ReactNode }) {
                         c > 0 && "border-l border-border/20",
                       )}
                     >
-                      <button
-                        onClick={() => handleSortClick(c)}
-                        title={
-                          sortKey === c
-                            ? `Sorted ${sortDir === "asc" ? "ascending" : "descending"} — click to reverse`
-                            : `Sort by ${nodeToText(cell)}`
-                        }
-                        className={cn(
-                          "flex w-full items-center gap-1.5 px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wider transition-colors hover:bg-muted/30",
-                          headerJustify(c),
-                          sortKey === c
-                            ? "text-foreground"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        <span className="min-w-0">{cell}</span>
-                        {sortKey === c ? (
-                          sortDir === "asc" ? (
-                            <ChevronUp className="h-3 w-3 shrink-0 text-primary" />
+                      <div className="flex items-center">
+                        <button
+                          onClick={() => handleSortClick(c)}
+                          title={
+                            sortKey === c
+                              ? `Sorted ${sortDir === "asc" ? "ascending" : "descending"} — click to reverse`
+                              : `Sort by ${nodeToText(cell)}`
+                          }
+                          className={cn(
+                            "flex w-full min-w-0 items-center gap-1.5 px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wider transition-colors hover:bg-muted/30",
+                            headerJustify(c),
+                            sortKey === c
+                              ? "text-foreground"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          <span className="min-w-0 truncate">{cell}</span>
+                          {sortKey === c ? (
+                            sortDir === "asc" ? (
+                              <ChevronUp className="h-3 w-3 shrink-0 text-primary" />
+                            ) : (
+                              <ChevronDown className="h-3 w-3 shrink-0 text-primary" />
+                            )
                           ) : (
-                            <ChevronDown className="h-3 w-3 shrink-0 text-primary" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="h-3 w-3 shrink-0 text-muted-foreground/50 opacity-0 transition-opacity group-hover:opacity-100" />
+                            <ArrowUpDown className="h-3 w-3 shrink-0 text-muted-foreground/50 opacity-0 transition-opacity group-hover:opacity-100" />
+                          )}
+                        </button>
+                        {c === colCount - 1 && (
+                          <>
+                            <button
+                              onClick={() => setFilterOpen((v) => !v)}
+                              title={filterOpen || query !== "" ? "Hide filter" : "Filter rows"}
+                              aria-label={filterOpen || query !== "" ? "Hide filter" : "Filter rows"}
+                              className={cn(
+                                "shrink-0 rounded-md p-1.5 text-muted-foreground/60 transition-colors hover:bg-muted/30 hover:text-foreground",
+                                (filterOpen || query !== "") && "text-primary hover:text-primary",
+                              )}
+                            >
+                              <Search className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              onClick={handleCopy}
+                              title="Copy table as markdown"
+                              aria-label="Copy table as markdown"
+                              className="shrink-0 rounded-md p-1.5 pr-2.5 text-muted-foreground/60 transition-colors hover:bg-muted/30 hover:text-foreground"
+                            >
+                              {copied ? (
+                                <Check className="h-3.5 w-3.5 text-green-500" />
+                              ) : (
+                                <Copy className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                          </>
                         )}
-                      </button>
+                      </div>
                     </th>
                   ))}
                 </tr>
