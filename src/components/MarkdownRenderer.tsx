@@ -579,8 +579,8 @@ function Table({ children }: { children?: React.ReactNode }) {
               </thead>
               <tbody>
                 {(filterOpen || query !== "") && (
-                  <tr className="border-b border-border/40 bg-muted/20">
-                    <td colSpan={Math.max(headers.length, 1)} className="px-2 py-1.5">
+                  <tr className="bg-muted/20">
+                    <td colSpan={Math.max(headers.length, 1)} className="border-b border-border/60 px-2 py-1.5">
                       <div className="relative">
                         <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground/60" />
                         <input
@@ -618,14 +618,15 @@ function Table({ children }: { children?: React.ReactNode }) {
                   displayRows.map((row, r) => (
                     <tr
                       key={r}
-                      className="border-b border-border/40 transition-colors last:border-b-0 even:bg-muted/15 hover:bg-muted/25"
+                      className="transition-colors hover:bg-muted/25"
                     >
                       {Array.from({ length: colCount }, (_, c) => (
                         <td
                           key={c}
                           className={cn(
-                            "px-4 py-2.5 align-top text-sm leading-relaxed text-foreground/90",
+                            "border-b border-border/60 px-4 py-2.5 align-top text-sm leading-relaxed text-foreground/90",
                             c > 0 && "border-l border-border/20",
+                            r === displayRows.length - 1 && "border-b-0",
                             numericCols[c] && "text-right tabular-nums",
                           )}
                           style={cellAlign(c)}
