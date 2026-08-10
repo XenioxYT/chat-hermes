@@ -114,6 +114,8 @@ function parseArtifactInfo(className?: string, meta?: unknown): ArtifactInfo | n
  */
 const LONG_CODE_THRESHOLD = 50
 const PREVIEW_LINES = 15
+/** Tables: collapse to this many rows when longer, with a show-all toggle (mirrors code blocks). */
+const PREVIEW_ROWS = 8
 
 function CodeBlock({
   className,
@@ -384,8 +386,7 @@ function Table({ children }: { children?: React.ReactNode }) {
   const [query, setQuery] = useState("")
   const [filterOpen, setFilterOpen] = useState(false)
   const [copied, setCopied] = useState(false)
-  const theadRef = useRef<HTMLTableSectionElement>(null)
-  const [headerHeight, setHeaderHeight] = useState(37)
+  const [tableCollapsed, setTableCollapsed] = useState(true)
 
   // If the table's column structure changes (e.g. a new column streams in),
   // the old sort index / filter are meaningless — reset them.
@@ -394,13 +395,8 @@ function Table({ children }: { children?: React.ReactNode }) {
     setSortDir("asc")
     setQuery("")
     setFilterOpen(false)
+    setTableCollapsed(true)
   }, [colCount])
-
-  // Measure the header row so the sticky filter strip can sit directly below it.
-  useEffect(() => {
-    const el = theadRef.current
-    if (el) setHeaderHeight(el.offsetHeight)
-  }, [colCount, headers])
 
   /** Columns whose non-empty cells all look numeric (numbers, optional
    * currency prefix, optional % or signed value). */
@@ -447,6 +443,12 @@ function Table({ children }: { children?: React.ReactNode }) {
       row.some((cell) => nodeToText(cell ?? "").toLowerCase().includes(q)),
     )
   }, [sortedRows, query])
+
+  /** Big tables collapse to a preview like code blocks — the toggle shows all rows. */
+  const isLongTable = visibleRows.length > PREVIEW_ROWS
+  const displayRows = isLongTable && tableCollapsed
+    ? visibleRows.slice(0, PREVIEW_ROWS)
+    : visibleRows
 
   const handleSortClick = (c: number) => {
     if (sortKey === c) {
@@ -499,48 +501,44 @@ function Table({ children }: { children?: React.ReactNode }) {
   return (
     <div className="my-4">
       <div className="overflow-hidden rounded-xl border border-border/70 bg-card shadow-sm">
-        {/* Table area: horizontal scroll outer, vertical scroll + sticky header inner */}
+        {(filterOpen || query !== "") && (
+          <div className="border-b border-border/40 bg-[color-mix(in_oklch,var(--muted)_40%,var(--card))] px-3 py-1.5">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground/60" />
+              <input
+                autoFocus
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Filter rows…"
+                aria-label="Filter table rows"
+                className="w-full rounded-md border border-border/50 bg-background/60 py-1 pl-7 pr-6 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground/50 focus:border-primary/50"
+              />
+              {query !== "" && (
+                <button
+                  onClick={() => setQuery("")}
+                  title="Clear filter"
+                  aria-label="Clear filter"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground/60 hover:text-foreground"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+        {/* Table area: horizontal scroll only — full content height, no internal scroll */}
         <div className="overflow-x-auto">
-          <div className="max-h-[420px] overflow-y-auto pr-1">
-            {(filterOpen || query !== "") && (
-              <div
-                className="sticky z-10 border-b border-border/40 bg-[color-mix(in_oklch,var(--muted)_40%,var(--card))] px-3 py-1.5"
-                style={{ top: headerHeight }}
-              >
-                <div className="relative">
-                  <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground/60" />
-                  <input
-                    autoFocus
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Filter rows…"
-                    aria-label="Filter table rows"
-                    className="w-full rounded-md border border-border/50 bg-background/60 py-1 pl-7 pr-6 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground/50 focus:border-primary/50"
-                  />
-                  {query !== "" && (
-                    <button
-                      onClick={() => setQuery("")}
-                      title="Clear filter"
-                      aria-label="Clear filter"
-                      className="absolute right-1 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground/60 hover:text-foreground"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-            <table
-              className="w-full border-separate border-spacing-0 text-sm"
-              role="table"
-            >
-              <thead ref={theadRef}>
+          <table
+            className="w-full border-separate border-spacing-0 text-sm"
+            role="table"
+          >
+            <thead>
                 <tr>
                   {headers.map((cell, c) => (
                     <th
                       key={c}
                       className={cn(
-                        "group sticky top-0 z-10 whitespace-nowrap border-b border-border/60 bg-[color-mix(in_oklch,var(--muted)_40%,var(--card))] p-0",
+                        "group whitespace-nowrap border-b border-border/60 bg-[color-mix(in_oklch,var(--muted)_40%,var(--card))] p-0",
                         c > 0 && "border-l border-border/20",
                       )}
                     >
@@ -614,7 +612,7 @@ function Table({ children }: { children?: React.ReactNode }) {
                     </td>
                   </tr>
                 ) : (
-                  visibleRows.map((row, r) => (
+                  displayRows.map((row, r) => (
                     <tr
                       key={r}
                       className="border-b border-border/40 transition-colors last:border-b-0 even:bg-muted/15 hover:bg-muted/25"
@@ -637,8 +635,32 @@ function Table({ children }: { children?: React.ReactNode }) {
                 )}
               </tbody>
             </table>
-          </div>
         </div>
+        {/* Expand/collapse toggle for long tables (mirrors code blocks) */}
+        {isLongTable && (
+          <motion.div
+            className="flex justify-center border-t border-border/50 bg-muted/20"
+            layout
+            transition={{ duration: 0.3, ease: "easeInOut" }}
+          >
+            <button
+              onClick={() => setTableCollapsed((v) => !v)}
+              className="flex items-center gap-1.5 rounded-md px-4 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
+            >
+              {tableCollapsed ? (
+                <>
+                  <ChevronDown className="h-3.5 w-3.5" />
+                  <span>Show all {visibleRows.length} rows</span>
+                </>
+              ) : (
+                <>
+                  <ChevronUp className="h-3.5 w-3.5" />
+                  <span>Show less</span>
+                </>
+              )}
+            </button>
+          </motion.div>
+        )}
       </div>
     </div>
   )
