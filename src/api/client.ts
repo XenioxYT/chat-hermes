@@ -1758,12 +1758,37 @@ export async function fetchProviders(): Promise<ProviderDef[]> {
 /**
  * Initiate an OAuth connection for a service.
  * Returns the auth URL to open in a new browser tab.
+ * When connectionId is given (re-auth of an existing failed connection),
+ * the backend reuses that row instead of creating a duplicate.
  */
 export async function connectService(
   serviceId: string,
+  connectionId?: string,
 ): Promise<ConnectResponse> {
   return apiRequest<ConnectResponse>(
     `/api/connections/${encodeURIComponent(serviceId)}/connect`,
+    {
+      method: "POST",
+      body: JSON.stringify(connectionId ? { connection_id: connectionId } : {}),
+    },
+  )
+}
+
+/**
+ * Fetch bulk re-auth flows for every broken/expired connection.
+ * Returns one flow per affected provider (each is a bulk-connect URL
+ * covering all of that provider's services).
+ */
+export interface ReauthFlow {
+  provider_id: string
+  provider_name: string
+  auth_url: string
+  state: string
+}
+
+export async function reauthAll(): Promise<{ flows: ReauthFlow[] }> {
+  return apiRequest<{ flows: ReauthFlow[] }>(
+    "/api/connections/reauth-all",
     { method: "POST" },
   )
 }

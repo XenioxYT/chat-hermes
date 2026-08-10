@@ -52,12 +52,13 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background p-4">
-      <Card className="w-full max-w-sm border-border/80 shadow-xl">
+      <div className="flex w-full max-w-sm flex-col items-center">
+        <Card className="w-full border-border/80 shadow-xl">
         <CardHeader className="text-center">
           <div className="mx-auto mb-3 flex size-14 items-center justify-center rounded-3xl border border-border bg-primary/20 text-primary">
             <Bot className="size-6" />
           </div>
-          <CardTitle className="text-2xl">Hermes Web Chat</CardTitle>
+          <CardTitle className="text-2xl">Hermes Chat</CardTitle>
           <CardDescription>Sign in to message your local agent.</CardDescription>
         </CardHeader>
         <CardContent>
@@ -110,6 +111,13 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
           </form>
         </CardContent>
       </Card>
+
+      <p className="mt-6 text-center text-xs text-muted-foreground">
+        <a href="/privacy" className="hover:text-foreground transition-colors">Privacy Policy</a>
+        <span className="mx-2">·</span>
+        <a href="/terms" className="hover:text-foreground transition-colors">Terms of Service</a>
+      </p>
+      </div>
     </div>
   )
 }

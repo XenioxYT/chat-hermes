@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "framer-motion"
 import LoginPage from "./components/LoginPage"
 import ChatPage from "./components/ChatPage"
 import SettingsPage from "./components/SettingsPage"
+import LegalPage from "./components/LegalPage"
 import { isLoggedIn } from "./api/client"
 import { useModelMetaInit } from "./api/modelsDev"
 
@@ -38,6 +39,13 @@ export default function App() {
   const handleSessionOpened = useCallback(() => {
     setPendingSessionId(null)
   }, [])
+
+  // Public legal pages — served by the adapter's SPA fallback (no auth needed).
+  // Checked last so all hooks above run unconditionally (Rules of Hooks).
+  const pathname = window.location.pathname
+  if (pathname === "/privacy" || pathname === "/terms") {
+    return <LegalPage kind={pathname === "/privacy" ? "privacy" : "terms"} />
+  }
 
   if (!loggedIn) {
     return <LoginPage onLoginSuccess={handleAuthChange} />

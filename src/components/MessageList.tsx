@@ -563,7 +563,9 @@ function ImageViewer({
 // ToolCallBubble — compact inline pill for tool calls
 // ---------------------------------------------------------------------------
 
-function ToolCallBubble({ interaction }: { interaction: ChatInteraction }) {
+function ToolCallBubble({ interaction }: { interaction?: ChatInteraction }) {
+  // Defensive: a malformed block must never crash the reasoning panel.
+  if (!interaction) return null
   const [expanded, setExpanded] = useState(false)
 
   // Build a short arg preview from content (truncated JSON or text)
@@ -1319,11 +1321,18 @@ const ThinkingBody = React.memo(function ThinkingBody({
               />
             )
           }
-          return (
-            <div key={`tc-${index}`} className="mx-0">
-              <ToolCallBubble interaction={segment.interaction} />
-            </div>
-          )
+          // Only render tool_call blocks that carry a real interaction.
+          // Other block types (e.g. "todos", rendered by TodoDisclosure at
+          // message level) are skipped — never fall through to ToolCallBubble
+          // with an undefined interaction (crashes on interaction.content).
+          if (segment.type === "tool_call" && segment.interaction) {
+            return (
+              <div key={`tc-${index}`} className="mx-0">
+                <ToolCallBubble interaction={segment.interaction} />
+              </div>
+            )
+          }
+          return null
         })
       })()}
     </div>
@@ -1557,10 +1566,14 @@ const TODO_STATUS_ICONS = {
 } as const
 
 /** Live messages carry `message.todos`; DB-loaded messages derive the frozen
- *  snapshot from the "todos" block the adapter persists on the message. */
+ *  snapshot from the "todos" block the adapter persists on the message.
+ *  Blocks accumulate one snapshot per todo update, so the LAST todos block
+ *  is the final state — never the first (that would show a stale early
+ *  snapshot after refresh). */
 function extractTodos(message: ChatMessage, blocks: any[]): TodoItem[] {
   if (Array.isArray(message.todos) && message.todos.length > 0) return message.todos
-  const block = (blocks || []).find((b) => b && b.type === "todos")
+  const todosBlocks = (blocks || []).filter((b) => b && b.type === "todos")
+  const block = todosBlocks[todosBlocks.length - 1]
   return Array.isArray(block?.todos) ? block.todos : []
 }
 

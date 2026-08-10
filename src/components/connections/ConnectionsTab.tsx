@@ -15,6 +15,7 @@ import {
 import {
   ProviderDef,
   UserConnection,
+  ReauthFlow,
   fetchProviders,
   fetchConnections,
   connectService,
@@ -23,6 +24,7 @@ import {
   getProviderCredentials,
   setProviderCredentials,
   linkAllServices,
+  reauthAll,
 } from "../../api/client"
 
 const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -321,11 +323,19 @@ export default function ConnectionsTab() {
     const params = new URLSearchParams(window.location.search)
     const connResult = params.get("connection")
     if (connResult === "success") {
+      // If we're mid-way through a "Reauth all" sequence, advance to the
+      // next provider's OAuth flow instead of stopping at the first one.
+      if (continueReauthQueue()) {
+        setActionLoading(null)
+        return
+      }
       const provider = params.get("provider") || "unknown"
       setToast({ type: "success", message: `Connected to ${provider}!` })
       window.history.replaceState(null, "", window.location.pathname)
       setTimeout(() => loadData(), 500)
     } else if (connResult === "error") {
+      // Abort any in-progress reauth sequence on failure
+      sessionStorage.removeItem("webchat_reauth_queue")
       const service = params.get("service") || "unknown"
       setToast({ type: "error", message: `Connection failed: ${service}` })
       window.history.replaceState(null, "", window.location.pathname)
@@ -372,7 +382,7 @@ export default function ConnectionsTab() {
     return "available"
   }
 
-  const handleConnect = async (serviceId: string, provider: ProviderDef) => {
+  const handleConnect = async (serviceId: string, provider: ProviderDef, connectionId?: string) => {
     const needsCreds = SELF_HOSTED_PROVIDERS.has(provider.id)
     const hasCreds = credentials[provider.id]?.configured
 
@@ -390,9 +400,9 @@ export default function ConnectionsTab() {
       return
     }
 
-    setActionLoading(serviceId)
+    setActionLoading(connectionId || serviceId)
     try {
-      const result = await connectService(serviceId)
+      const result = await connectService(serviceId, connectionId)
       if (result.auth_url && result.auth_url.startsWith("http")) {
         window.location.href = result.auth_url
       } else {
@@ -415,6 +425,56 @@ export default function ConnectionsTab() {
       setActionLoading(null)
     }
     setActionLoading(null)
+  }
+
+  // ── Re-auth all: walk the user through one bulk OAuth flow per broken provider ──
+  const handleReauthAll = async () => {
+    setActionLoading("reauth-all")
+    try {
+      const { flows } = await reauthAll()
+      const realFlows = (flows || []).filter(
+        (f) => f.auth_url && f.auth_url.startsWith("http"),
+      )
+      if (realFlows.length === 0) {
+        setToast({ type: "success", message: "No connections need re-auth" })
+        setActionLoading(null)
+        return
+      }
+      // Stash the queue in sessionStorage; the callback handler advances it.
+      sessionStorage.setItem("webchat_reauth_queue", JSON.stringify(realFlows))
+      window.location.href = realFlows[0].auth_url
+    } catch {
+      setActionLoading(null)
+      setToast({ type: "error", message: "Could not start re-auth" })
+    }
+  }
+
+  const continueReauthQueue = () => {
+    const raw = sessionStorage.getItem("webchat_reauth_queue")
+    if (!raw) return false
+    try {
+      const queue: ReauthFlow[] = JSON.parse(raw)
+      if (queue.length === 0) {
+        sessionStorage.removeItem("webchat_reauth_queue")
+        return false
+      }
+      const [done, ...rest] = queue
+      if (rest.length === 0) {
+        // This was the last provider — finish
+        sessionStorage.removeItem("webchat_reauth_queue")
+        setToast({ type: "success", message: `All connections re-authed (${done.provider_name} done)` })
+        window.history.replaceState(null, "", window.location.pathname)
+        setTimeout(() => loadData(), 500)
+        return true
+      }
+      // Move to the next provider's OAuth flow
+      sessionStorage.setItem("webchat_reauth_queue", JSON.stringify(rest))
+      window.location.href = rest[0].auth_url
+      return true
+    } catch {
+      sessionStorage.removeItem("webchat_reauth_queue")
+      return false
+    }
   }
 
   const handleDisconnect = async (connectionId: string) => {
@@ -554,6 +614,23 @@ export default function ConnectionsTab() {
                 </span>
               </div>
             )}
+            {(errorConns.length + expiredNow.length) > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 text-xs gap-1 border-red-400/30 text-red-400 hover:text-red-300"
+                onClick={handleReauthAll}
+                disabled={actionLoading === "reauth-all"}
+                title="Re-authenticate every broken connection (one consent screen per provider)"
+              >
+                {actionLoading === "reauth-all" ? (
+                  <span className="size-3 rounded-full border-2 border-current border-t-transparent animate-spin" />
+                ) : (
+                  <RefreshCw className="size-3" />
+                )}
+                Reauth all
+              </Button>
+            )}
           </div>
         </div>
       </motion.div>
@@ -616,6 +693,23 @@ export default function ConnectionsTab() {
                           All connected
                         </Badge>
                       </motion.div>
+                    )}
+                    {allConnected && !["steam", "discord", "whatsapp"].includes(provider.id) && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 text-xs gap-1 text-primary/70 hover:text-primary"
+                        onClick={(e) => { e.stopPropagation(); handleLinkAll(provider.id) }}
+                        disabled={actionLoading === `link-all-${provider.id}`}
+                        title="Connect all services again with another account"
+                      >
+                        {actionLoading === `link-all-${provider.id}` ? (
+                          <span className="size-3 rounded-full border-2 border-current border-t-transparent animate-spin" />
+                        ) : (
+                          <Users className="size-3" />
+                        )}
+                        Link another account
+                      </Button>
                     )}
                     {!allConnected && provider.services.length > 1 && (
                       <Button
@@ -739,8 +833,8 @@ export default function ConnectionsTab() {
                                           size="sm"
                                           variant="outline"
                                           className="h-7 text-xs gap-1 border-destructive/30 text-destructive"
-                                          onClick={() => handleConnect(svc.id, provider)}
-                                          disabled={actionLoading === svc.id}
+                                          onClick={() => handleConnect(svc.id, provider, erroredConnsHere[0]?.id)}
+                                          disabled={actionLoading === svc.id || actionLoading === erroredConnsHere[0]?.id}
                                         >
                                           Retry
                                         </Button>
@@ -842,7 +936,7 @@ export default function ConnectionsTab() {
                                         size="sm"
                                         variant="outline"
                                         className="h-6 text-[10px] gap-1 border-destructive/30 text-destructive"
-                                        onClick={() => handleConnect(svc.id, provider)}
+                                        onClick={() => handleConnect(svc.id, provider, conn.id)}
                                         disabled={actionLoading === conn.id}
                                       >
                                         <RefreshCw className="size-2.5" />

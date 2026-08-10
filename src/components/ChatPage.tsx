@@ -1,10 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { motion, AnimatePresence } from "framer-motion"
-import { ArrowDownCircle, Bot, Check, Copy, Info, LogOut, Maximize2, Menu, Moon, PanelLeftClose, Pencil, Play, Plus, Search, Settings, Star, Sun, X, AlertCircle } from "lucide-react"
+import { ArrowDownCircle, Check, Copy, Info, LogOut, Maximize2, Menu, Moon, PanelLeftClose, Pencil, Play, Plus, Search, Settings, Star, Sun, X, AlertCircle } from "lucide-react"
 import { cn } from "@/lib/utils"
 import SessionSidebar from "./SessionSidebar"
 import MessageList from "./MessageList"
 import MessageInput from "./MessageInput"
+import AuroraLogo from "./AuroraLogo"
 import SlashCommandMenu from "./SlashCommandMenu"
 import { useAutoScroll } from "../hooks/useAutoScroll"
 import type { ChatInteraction, ChatMessage, ConversationMessage, MessageCursor, ResponseVariant, Session, StreamEvent, SubagentRun, SubagentTimelineEntry, TodoItem } from "../api/client"
@@ -193,6 +194,12 @@ export default function ChatPage({
     ? messagesBySession.get(activeSessionId) || []
     : []
 
+  // ── Home state: no active session → centred hero + composer. The composer
+  // snaps between the centred position and the bottom of the chat area when
+  // the home state flips (send starts a conversation, new chat / delete
+  // returns). The snap is driven by the outer flex class flip below.
+  const isHome = !activeSessionId && !loading
+
   // Thought-timer start for the streaming placeholder: the persisted timestamp
   // of the last user message (not a browser-local clock), so the live elapsed
   // is correct in every tab and survives refresh/reopen mid-stream.
@@ -244,11 +251,17 @@ export default function ChatPage({
   const isStreamingRef = useRef(false)
   const resumingStreamsRef = useRef<Set<string>>(new Set())
   const sendT0Ref = useRef(0)
+  // Session that owns the currently running stream (set when a send/resume
+  // starts, cleared when the stream ends). Lets the user start a new chat or
+  // switch sessions mid-stream: the streaming placeholder only renders in
+  // the owner session, and steer/stop stay routed to the right conversation.
+  const streamingSessionIdRef = useRef<string | null>(null)
   // Keep the ref in sync with the React state for re-render-triggering checks
   const updateStreamingState = useCallback((val: boolean) => {
     isStreamingRef.current = val
     setIsStreaming(val)
     if (!val) {
+      streamingSessionIdRef.current = null
       streamingEndedAtRef.current = performance.now()
     }
   }, [])
@@ -700,7 +713,6 @@ export default function ChatPage({
   }, [activeSessionId, loadNewerMessages])
 
   const handleSelectSession = (sessionId: string) => {
-    if (isStreamingRef.current) return
     setActiveSessionId(sessionId)
     setError(null)
     if (!messagesBySession.has(sessionId)) {
@@ -713,7 +725,6 @@ export default function ChatPage({
   }
 
   const handleNewSession = () => {
-    if (isStreamingRef.current) return
     setActiveSessionId(null)
     setInput("")
     setError(null)
@@ -1058,6 +1069,7 @@ export default function ChatPage({
     resetStreamingBuffers()
     setLoading(true)
     updateStreamingState(true)
+    streamingSessionIdRef.current = sessionId
 
     try {
       console.log(`[RESUME] calling streamSession at t=${performance.now().toFixed(0)}ms`)
@@ -1154,7 +1166,17 @@ export default function ChatPage({
       if (!text) return
 
       const currentSessionId = activeSessionId
-      if (!currentSessionId) return
+      if (!currentSessionId || currentSessionId !== streamingSessionIdRef.current) {
+        // The running response belongs to another conversation (or the user
+        // has switched to a fresh chat). A second concurrent stream would
+        // corrupt the single streaming buffer, so block with feedback and
+        // keep the typed text.
+        setToast({
+          text: "A response is still running in the other conversation — wait for it to finish or press Stop",
+          variant: "info",
+        })
+        return
+      }
 
       const steerText = `/steer ${text}`
       setInput("")
@@ -1257,6 +1279,7 @@ export default function ChatPage({
       // Update URL immediately so the conversation is navigable before the response starts
       window.history.replaceState(null, "", `#session=${currentSessionId.slice(0, 12)}`)
     }
+    streamingSessionIdRef.current = currentSessionId
 
     const existingMessages = messagesBySession.get(currentSessionId) || []
     messagesBySession.set(currentSessionId, [...existingMessages, userMessage])
@@ -1454,7 +1477,7 @@ export default function ChatPage({
   }, [input, loading, activeSessionId, forceUpdate, resetStreamingBuffers, recordCompletedTurn])
 
   const handleStop = useCallback(async () => {
-    const sessionId = activeSessionId
+    const sessionId = streamingSessionIdRef.current || activeSessionId
     if (!sessionId || !isStreamingRef.current) {
       return
     }
@@ -1894,7 +1917,11 @@ export default function ChatPage({
 
   // Keep the committed conversation array referentially stable during a live
   // response. Only this one standalone row changes as SSE events arrive.
-  const streamingMessage: ChatMessage | null = (isStreamingRef.current || loading)
+  // Gated on the owner session: if the user starts a new chat or switches
+  // sessions mid-stream, the placeholder stays with the conversation that
+  // owns the stream instead of leaking into the one on screen.
+  const streamingMessage: ChatMessage | null = ((isStreamingRef.current || loading) &&
+    streamingSessionIdRef.current === activeSessionId)
     ? {
         role: "assistant" as const,
         content: streamingDisplay,
@@ -2151,29 +2178,6 @@ export default function ChatPage({
 
         <main ref={scrollContainerRef} className="scroll-container chat-messages flex-1 overflow-y-auto pb-36">
           <div className="mx-auto w-full max-w-3xl">
-            {!activeSessionId && !loading && (
-              <motion.div
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.3, ease: "easeOut" }}
-                className="flex flex-col items-center justify-center px-6 py-32 text-center"
-              >
-                <motion.div
-                  initial={{ scale: 0.6, opacity: 0 }}
-                  animate={{ scale: 1, opacity: 1 }}
-                  transition={{ delay: 0.1, type: "spring", stiffness: 200 }}
-                  className="mb-5 flex size-16 items-center justify-center rounded-3xl border border-border/60 bg-card shadow-sm"
-                >
-                  <Bot className="size-7 text-primary" />
-                </motion.div>
-                <h1 className="text-2xl font-semibold tracking-tight">Hermes Web Chat</h1>
-                <p className="mt-2 max-w-md text-sm leading-6 text-muted-foreground/80">
-                  Ask your agent anything. Markdown, math, code blocks, streaming replies,
-                  and sandboxed interactive artifacts are rendered inline.
-                </p>
-              </motion.div>
-            )}
-
             {activeSessionId && (
               <>
                 {loadingOlderMessages && (
@@ -2273,7 +2277,10 @@ export default function ChatPage({
         />
 
         {/* Floating message input — sits directly over scroll content so backdrop-filter sees messages */}
-        <div ref={inputContainerRef} className="message-input-container pointer-events-none absolute bottom-0 left-0 right-0 z-10">
+        <div
+          ref={inputContainerRef}
+          className="message-input-container pointer-events-none absolute inset-x-0 bottom-0 top-14 z-10 flex flex-col justify-end"
+        >
           {/* ── System toast (transient status notifications) ── */}
           <AnimatePresence>
             {toast && (
@@ -2318,21 +2325,57 @@ export default function ChatPage({
             </div>
           )}
 
-          <MessageInput
-            value={input}
-            onChange={handleSlashInput}
-            onSend={handleSend}
-            loading={loading}
-            isStreaming={isStreaming}
-            onStop={handleStop}
-            currentModel={currentModel}
-            currentProvider={currentProvider}
-            providers={providers}
-            onModelChange={handleModelChange}
-            modelChanging={modelChanging}
-            modelLoading={modelLoading}
-            modelsReady={!modelLoading && !!currentModel}
-          />
+          {/* Composer unit — hero + input centred on the home screen, input
+              pinned to the bottom once a conversation is active. The input
+              snaps between the two positions when the home state flips. */}
+          <motion.div
+            className={cn(
+              "pointer-events-none flex min-h-0 flex-col items-center",
+              isHome ? "flex-1 justify-center" : "justify-end",
+            )}
+          >
+            <AnimatePresence>
+              {isHome && (
+                <motion.div
+                  initial={{ opacity: 0, y: 16 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -20, transition: { duration: 0.4, ease: "easeInOut" } }}
+                  transition={{ duration: 0.3, ease: "easeOut" }}
+                  className="relative flex flex-col items-center px-6 pb-8 text-center"
+                >
+                  {/* Halo: large soft radial glow centred behind the heading */}
+                  <AuroraLogo
+                    variant="radial"
+                    glowStyle={{
+                      filter: "blur(18px)",
+                      maskImage: "radial-gradient(circle, black 45%, transparent 80%)",
+                      WebkitMaskImage: "radial-gradient(circle, black 45%, transparent 80%)",
+                    }}
+                    className="absolute left-1/2 top-1/2 size-64 -translate-x-1/2 -translate-y-1/2"
+                  />
+                  <h1 className="relative text-2xl font-semibold tracking-tight">How can I help?</h1>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            <div className="w-full">
+              <MessageInput
+                value={input}
+                onChange={handleSlashInput}
+                onSend={handleSend}
+                loading={loading}
+                isStreaming={isStreaming}
+                onStop={handleStop}
+                currentModel={currentModel}
+                currentProvider={currentProvider}
+                providers={providers}
+                onModelChange={handleModelChange}
+                modelChanging={modelChanging}
+                modelLoading={modelLoading}
+                modelsReady={!modelLoading && !!currentModel}
+              />
+            </div>
+          </motion.div>
         </div>
       </div>
 

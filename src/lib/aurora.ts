@@ -119,13 +119,25 @@ interface AuroraRay {
   sweep: number
 }
 
+export type AuroraMode = "rays" | "radial"
+
 export interface AuroraRenderer {
   start: () => void
   stop: () => void
   destroy: () => void
 }
 
-export function createAuroraRenderer(canvas: HTMLCanvasElement): AuroraRenderer {
+/**
+ * `mode: "rays"` (default) draws parallel vertical rays — the message input
+ * glow. `mode: "radial"` draws rays as annular wedges radiating from the
+ * canvas centre — a sunburst/starburst mark. Both share the same palette,
+ * envelope, flicker and sweep logic.
+ */
+export function createAuroraRenderer(
+  canvas: HTMLCanvasElement,
+  opts: { mode?: AuroraMode } = {},
+): AuroraRenderer {
+  const mode = opts.mode ?? "rays"
   const ctx = canvas.getContext("2d")
   if (!ctx) return { start: () => {}, stop: () => {}, destroy: () => {} }
 
@@ -165,6 +177,7 @@ export function createAuroraRenderer(canvas: HTMLCanvasElement): AuroraRenderer 
   const spawn = (i: number, born: number): AuroraRay => {
     const isBlend = rnd() < 0.25
     const tierRoll = rnd()
+    const radial = mode === "radial"
     return {
       xJitter: (rnd() * 2 - 1) * 0.35,
       isBlend,
@@ -172,8 +185,16 @@ export function createAuroraRenderer(canvas: HTMLCanvasElement): AuroraRenderer 
       off: isBlend ? (rnd() < 0.5 ? -1 : 1) * (20 + rnd() * 20) : 0,
       sat: 85 + rnd() * 12,
       lightJitter: (rnd() * 2 - 1) * 8,
-      /* Broad aurora swathes (primary 44-80px, blends 54-88px). */
-      bw: isBlend ? 54 + rnd() * 34 : 44 + rnd() * 36,
+      /* Broad aurora swathes (primary 44-80px, blends 54-88px). In radial
+         mode `bw` is an angular width in degrees (primary 8-18deg, blends
+         10-22deg) so the sunburst rays read individually with small gaps. */
+      bw: radial
+        ? isBlend
+          ? 10 + rnd() * 12
+          : 8 + rnd() * 10
+        : isBlend
+          ? 54 + rnd() * 34
+          : 44 + rnd() * 36,
       tier: tierRoll < 0.25 ? 1.15 : tierRoll < 0.75 ? 1.0 : 0.6,
       s1: 0.8 + rnd() * 2.6,
       p1: rnd() * Math.PI * 2,
@@ -194,8 +215,13 @@ export function createAuroraRenderer(canvas: HTMLCanvasElement): AuroraRenderer 
   }
 
   const build = () => {
-    const n = Math.max(12, Math.round(w / 62))
-    spacing = w / n
+    // Radial: ~26 rays evenly spaced around the circle; spacing is in degrees.
+    // Vertical: rays spaced roughly every 62px across the box width.
+    const n =
+      mode === "radial"
+        ? Math.max(16, Math.round(360 / 14))
+        : Math.max(12, Math.round(w / 62))
+    spacing = mode === "radial" ? 360 / n : w / n
     rays = []
     for (let i = 0; i < n; i++) {
       const r = spawn(i, 0)
@@ -220,8 +246,9 @@ export function createAuroraRenderer(canvas: HTMLCanvasElement): AuroraRenderer 
       // Non-destructive resize: every ray's identity, phases and birth time
       // survive; only the spacing changes. Rays store position as a slot
       // index + spacing fraction, so this is purely geometric — the
-      // animation carries on instead of restarting.
-      spacing = w / rays.length
+      // animation carries on instead of restarting. NB: radial mode spaces
+      // rays in DEGREES around the circle, not pixels across the width.
+      spacing = mode === "radial" ? 360 / rays.length : w / rays.length
     }
   }
   resize()
@@ -238,6 +265,63 @@ export function createAuroraRenderer(canvas: HTMLCanvasElement): AuroraRenderer 
   const draw = (t: number) => {
     ctx.clearRect(0, 0, w, h)
     ctx.globalCompositeOperation = composite
+
+    // ── Radial mode: annular wedges radiating from the canvas centre ──
+    if (mode === "radial") {
+      const cx = w / 2
+      const cy = h / 2
+      const r = Math.hypot(w, h) / 2
+      // Wedges start slightly out from the centre (the logo's core dot sits
+      // there) so the additive composite doesn't blow out the middle.
+      const r0 = Math.max(1, r * 0.12)
+      for (let i = 0; i < rays.length; i++) {
+        const ray = rays[i]
+        const age = t - ray.born
+        if (age >= ray.lifetime) {
+          rays[i] = spawn(i, t)
+          continue
+        }
+        const env = envelope(ray, age)
+        if (env <= 0.004) continue
+        const flick =
+          ray.base + ray.amp * (0.5 + 0.5 * Math.sin(t * ray.s1 + ray.p1)) * (0.6 + 0.4 * Math.sin(t * ray.s2 + ray.p2))
+        const alpha =
+          Math.min(1, flick * ray.tier) * dim * 0.65 * (ray.isBlend ? 0.85 : 1.0) * env * fade
+        // Angular position: base slot + jitter + lifetime drift (sweep) + wobbles.
+        const lifeProgress = age / ray.lifetime
+        const angDeg =
+          (i + 0.5) * spacing +
+          ray.xJitter * spacing +
+          (lifeProgress - 0.5) * ray.sweep * spacing +
+          Math.sin(t * ray.s3 + ray.p3) * spacing * 0.3 +
+          Math.sin(t * ray.s1 * 0.45 + ray.p1) * spacing * 0.25 +
+          Math.sin(t * 0.18 * (1 + ray.s2 * 0.1) + ray.p2) * spacing * 0.35
+        const a0 = ((angDeg - ray.bw / 2) * Math.PI) / 180
+        const a1 = ((angDeg + ray.bw / 2) * Math.PI) / 180
+        const grad = ctx.createRadialGradient(cx, cy, r0, cx, cy, r)
+        if (ray.isBlend) {
+          const hue = (baseHue + ray.off + 360) % 360
+          const light = (dark ? 68 : 42) + ray.lightJitter
+          grad.addColorStop(0, `hsla(${hue},${ray.sat}%,${light}%,${alpha * 0.35})`)
+          grad.addColorStop(0.7, `hsla(${hue},${ray.sat}%,${light}%,${alpha * 0.65})`)
+          grad.addColorStop(1, `hsla(${hue},${ray.sat}%,${light}%,${alpha})`)
+        } else {
+          grad.addColorStop(0, `rgba(${pr},${pg},${pb},${alpha * 0.35})`)
+          grad.addColorStop(0.7, `rgba(${pr},${pg},${pb},${alpha * 0.65})`)
+          grad.addColorStop(1, `rgba(${pr},${pg},${pb},${alpha})`)
+        }
+        ctx.fillStyle = grad
+        ctx.beginPath()
+        ctx.moveTo(cx + r0 * Math.cos(a0), cy + r0 * Math.sin(a0))
+        ctx.arc(cx, cy, r, a0, a1)
+        ctx.lineTo(cx + r0 * Math.cos(a1), cy + r0 * Math.sin(a1))
+        ctx.arc(cx, cy, r0, a1, a0, true)
+        ctx.closePath()
+        ctx.fill()
+      }
+      return
+    }
+
     for (let i = 0; i < rays.length; i++) {
       const r = rays[i]
       const age = t - r.born

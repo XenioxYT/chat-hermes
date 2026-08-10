@@ -4,7 +4,6 @@ import { AnimatePresence, motion } from "framer-motion"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { createAuroraRenderer } from "@/lib/aurora"
-import { isAuroraDebug } from "./connections/DevTab"
 import { ModelPicker } from "./ModelPicker"
 
 export interface ModelProvider {
@@ -53,8 +52,6 @@ export default function MessageInput({
   const dragCounterRef = useRef(0)
   const auroraRef = useRef<HTMLCanvasElement>(null)
   const auroraApiRef = useRef<ReturnType<typeof createAuroraRenderer> | null>(null)
-  // Dev setting: permanently display the aurora rays (Settings → Dev).
-  const [auroraDebug, setAuroraDebug] = useState(isAuroraDebug)
 
   // Drag-and-drop file handling
   const handleDragOver = (e: DragEvent) => {
@@ -151,13 +148,10 @@ export default function MessageInput({
     }
   }, [])
 
-  useEffect(() => {
-    const onDebug = (e: Event) => setAuroraDebug((e as CustomEvent<boolean>).detail)
-    window.addEventListener("webchat:aurora-debug", onDebug)
-    return () => window.removeEventListener("webchat:aurora-debug", onDebug)
-  }, [])
-
-  const showAurora = loading || auroraDebug
+  // Rays must be visible whenever the stop button is. The stop button is
+  // gated on `isStreaming`; gate the rays on the same flag (plus the brief
+  // pre-first-token `loading` window) so the two can never drift apart.
+  const showAurora = loading || isStreaming
 
   useEffect(() => {
     if (showAurora) auroraApiRef.current?.start()
@@ -317,7 +311,7 @@ export default function MessageInput({
                       <Button
                         onClick={onStop}
                         size="icon-sm"
-                        className="rounded-lg bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                        className="rounded-lg bg-red-600 text-white hover:bg-red-700"
                         title="Stop"
                       >
                         <Square className="size-3.5 fill-current" />
@@ -334,7 +328,7 @@ export default function MessageInput({
                       <Button
                         onClick={onStop}
                         size="icon-sm"
-                        className="rounded-lg bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                        className="rounded-lg bg-red-600 text-white hover:bg-red-700"
                         title="Stop"
                       >
                         <Square className="size-3.5 fill-current" />
