@@ -554,8 +554,15 @@ export default function ConnectionsTab() {
   }
 
   // ── Health summary ──
-  const connectedConns = connections.filter((c) => c.status === "connected")
-  const errorConns = connections.filter((c) => c.status === "error")
+  // Only count connections for services that still exist in the provider
+  // definitions. Orphaned rows (service removed from the adapter config)
+  // have no UI row and no re-auth path, so they must not inflate counts.
+  const knownServiceKeys = new Set(
+    providers.flatMap((p) => p.services.map((s) => `${p.id}/${s.id}`)),
+  )
+  const visibleConns = connections.filter((c) => knownServiceKeys.has(`${c.provider_id}/${c.service_id}`))
+  const connectedConns = visibleConns.filter((c) => c.status === "connected")
+  const errorConns = visibleConns.filter((c) => c.status === "error")
   const expiringSoon = connectedConns.filter((c) => {
     const auto = AUTO_REFRESH_PROVIDERS.has(c.provider_id) && c.token_expiry > 0
     const f = formatExpiry(c.token_expiry, now, auto)
@@ -655,7 +662,7 @@ export default function ConnectionsTab() {
           const hasCreds = credentials[provider.id]?.configured
           const allConnected = connectedCount === provider.services.length
           const isExpanded = expanded.has(provider.id)
-          const providerConns = connections.filter((c) => c.provider_id === provider.id)
+          const providerConns = visibleConns.filter((c) => c.provider_id === provider.id)
           const providerNeedsAttention = providerConns.some((c) => {
             if (c.status === "error") return true
             if (c.status === "connected") {
