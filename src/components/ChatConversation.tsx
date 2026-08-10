@@ -1143,7 +1143,7 @@ export default function ChatConversation() {
                   <Bot className="size-7 text-primary" />
                 </motion.div>
                 <h1 className="text-2xl font-semibold tracking-tight">
-                  Hermes Chat
+                  Xeniox Chat
                 </h1>
                 <p className="mt-2 max-w-md text-sm leading-6 text-muted-foreground/80">
                   Ask your agent anything. Sessions time out naturally, but

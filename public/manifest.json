@@ -1,6 +1,6 @@
 {
-  "name": "Hermes Chat",
-  "short_name": "Hermes",
+  "name": "Xeniox Chat",
+  "short_name": "Xeniox",
   "description": "Chat with your local AI agent",
   "start_url": "/",
   "display": "standalone",

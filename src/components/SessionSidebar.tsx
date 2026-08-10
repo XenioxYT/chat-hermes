@@ -633,7 +633,7 @@ export default function SessionSidebar({
       <div className="shrink-0 border-b border-sidebar-border px-3 py-2.5">
         <div className="mb-2.5 flex items-center justify-between">
           <div>
-            <p className="text-sm font-semibold tracking-tight">Hermes</p>
+            <p className="text-sm font-semibold tracking-tight">Xeniox Chat</p>
             <p className="text-[10px] text-muted-foreground/60">Web conversations</p>
           </div>
           <Badge

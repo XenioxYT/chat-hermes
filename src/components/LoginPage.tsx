@@ -57,7 +57,7 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
           <div className="mx-auto mb-3 flex size-14 items-center justify-center rounded-3xl border border-border bg-primary/20 text-primary">
             <Bot className="size-6" />
           </div>
-          <h1 className="text-2xl font-semibold leading-none tracking-tight">Hermes Chat</h1>
+          <h1 className="text-2xl font-semibold leading-none tracking-tight">Xeniox Chat</h1>
           <CardDescription>Sign in to message your local agent.</CardDescription>
         </CardHeader>
         <CardContent>

@@ -20,7 +20,7 @@ export const legalContent: Record<LegalKind, LegalDoc> = {
       {
         heading: "Overview",
         paragraphs: [
-          "Hermes Chat is a personal, self-hosted AI chat application operated by Tom Lockwood. This policy explains what data the service handles, why, and what you can do about it.",
+          "Xeniox Chat is a personal, self-hosted AI chat application operated by Tom Lockwood. This policy explains what data the service handles, why, and what you can do about it.",
           "The service is hosted on private infrastructure and is intended for use by the owner and invited users. We keep data collection to the minimum needed to run the service.",
         ],
       },
@@ -82,13 +82,13 @@ export const legalContent: Record<LegalKind, LegalDoc> = {
       {
         heading: "Acceptance of terms",
         paragraphs: [
-          "By accessing or using Hermes Chat, you agree to these terms. If you do not agree, do not use the service.",
+          "By accessing or using Xeniox Chat, you agree to these terms. If you do not agree, do not use the service.",
         ],
       },
       {
         heading: "The service",
         paragraphs: [
-          "Hermes Chat is a personal AI chat application provided by Tom Lockwood. It lets users have conversations with an AI agent, manage chat history, and optionally connect third-party services.",
+          "Xeniox Chat is a personal AI chat application provided by Tom Lockwood. It lets users have conversations with an AI agent, manage chat history, and optionally connect third-party services.",
           "The service is provided for personal, non-commercial use by the owner and invited users.",
         ],
       },

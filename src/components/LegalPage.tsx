@@ -16,7 +16,7 @@ export default function LegalPage({ kind }: LegalPageProps) {
         <div className="mb-8 flex items-center justify-between">
           <a href="/" className="flex items-center gap-2 text-sm font-semibold text-muted-foreground hover:text-foreground transition-colors">
             <Bot className="size-4" />
-            Hermes Chat
+            Xeniox Chat
           </a>
           <a href="/" className="text-sm font-medium text-primary hover:underline">
             Back to chat
@@ -50,7 +50,7 @@ export default function LegalPage({ kind }: LegalPageProps) {
             ))}
 
             <div className="mt-10 border-t border-border/60 pt-6 text-xs text-muted-foreground">
-              <a href="/" className="text-primary hover:underline">Return to Hermes Chat</a>
+              <a href="/" className="text-primary hover:underline">Return to Xeniox Chat</a>
             </div>
           </CardContent>
         </Card>
