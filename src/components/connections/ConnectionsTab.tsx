@@ -132,11 +132,15 @@ function ProviderIcon({ providerId, color }: { providerId: string; color: string
   )
 }
 
-/** Format a token expiry timestamp as a human countdown with a tone. */
-function formatExpiry(ts: number, now: number): { label: string; tone: "ok" | "warn" | "urgent" | "expired" | "none" } {
+/** Format a token expiry timestamp as a human countdown with a tone.
+ *  For providers auto-refreshed by the background loop (google/microsoft/spotify),
+ *  the access-token lifetime (~1h) is not a real expiry — pass autoRefresh=true
+ *  so the UI reports it as managed rather than counting down. */
+function formatExpiry(ts: number, now: number, autoRefresh = false): { label: string; tone: "ok" | "warn" | "urgent" | "expired" | "none" } {
   if (!ts || ts <= 0) return { label: "No expiry", tone: "none" }
   const diff = ts - now
   if (diff <= 0) return { label: "Expired — re-auth needed", tone: "expired" }
+  if (autoRefresh) return { label: "Auto-refresh", tone: "ok" }
   const d = Math.floor(diff / 86400)
   const h = Math.floor((diff % 86400) / 3600)
   const m = Math.floor((diff % 3600) / 60)
@@ -494,7 +498,8 @@ export default function ConnectionsTab() {
     setActionLoading(conn.id)
     try {
       const updated = await refreshConnection(conn.id)
-      setToast({ type: "success", message: `Token refreshed — valid for ${formatExpiry(updated.token_expiry, Date.now() / 1000).label}` })
+      const auto = AUTO_REFRESH_PROVIDERS.has(conn.provider_id) && updated.token_expiry > 0
+      setToast({ type: "success", message: `Token refreshed — valid for ${formatExpiry(updated.token_expiry, Date.now() / 1000, auto).label}` })
       await loadData()
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : "Token refresh failed"
@@ -552,10 +557,14 @@ export default function ConnectionsTab() {
   const connectedConns = connections.filter((c) => c.status === "connected")
   const errorConns = connections.filter((c) => c.status === "error")
   const expiringSoon = connectedConns.filter((c) => {
-    const f = formatExpiry(c.token_expiry, now)
+    const auto = AUTO_REFRESH_PROVIDERS.has(c.provider_id) && c.token_expiry > 0
+    const f = formatExpiry(c.token_expiry, now, auto)
     return f.tone === "warn" || f.tone === "urgent"
   })
-  const expiredNow = connectedConns.filter((c) => formatExpiry(c.token_expiry, now).tone === "expired")
+  const expiredNow = connectedConns.filter((c) => {
+    const auto = AUTO_REFRESH_PROVIDERS.has(c.provider_id) && c.token_expiry > 0
+    return formatExpiry(c.token_expiry, now, auto).tone === "expired"
+  })
 
   if (loading) {
     return (
@@ -650,7 +659,8 @@ export default function ConnectionsTab() {
           const providerNeedsAttention = providerConns.some((c) => {
             if (c.status === "error") return true
             if (c.status === "connected") {
-              const t = formatExpiry(c.token_expiry, now).tone
+              const auto = AUTO_REFRESH_PROVIDERS.has(c.provider_id) && c.token_expiry > 0
+              const t = formatExpiry(c.token_expiry, now, auto).tone
               return t === "warn" || t === "urgent" || t === "expired"
             }
             return false
@@ -845,9 +855,9 @@ export default function ConnectionsTab() {
 
                                 {/* ── Connected account sub-rows: email, token health, actions ── */}
                                 {connectedConnsHere.map((conn) => {
-                                  const expiry = formatExpiry(conn.token_expiry, now)
-                                  const tone = EXPIRY_TONES[expiry.tone]
                                   const autoRefreshes = AUTO_REFRESH_PROVIDERS.has(provider.id) && conn.token_expiry > 0
+                                  const expiry = formatExpiry(conn.token_expiry, now, autoRefreshes)
+                                  const tone = EXPIRY_TONES[expiry.tone]
                                   return (
                                     <div
                                       key={conn.id}
@@ -863,7 +873,11 @@ export default function ConnectionsTab() {
                                             {/* Expiry / regen countdown */}
                                             <span
                                               className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-px text-[10px] font-medium ${tone.ring} ${tone.text}`}
-                                              title={`Token regenerates ${expiry.tone === "none" ? "automatically" : `in ${expiry.label}`}`}
+                                              title={
+                                                autoRefreshes
+                                                  ? "Auto-refreshed by the background loop"
+                                                  : `Token regenerates ${expiry.tone === "none" ? "automatically" : `in ${expiry.label}`}`
+                                              }
                                             >
                                               <span className={`size-1.5 rounded-full ${tone.dot}`} />
                                               {expiry.label}
