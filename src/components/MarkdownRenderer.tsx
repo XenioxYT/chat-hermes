@@ -499,46 +499,22 @@ function Table({ children }: { children?: React.ReactNode }) {
   }
 
   return (
-    <div className="my-4">
-      <div className="overflow-hidden rounded-xl border border-border/70 bg-card shadow-sm">
-        {(filterOpen || query !== "") && (
-          <div className="border-b border-border/40 bg-[color-mix(in_oklch,var(--muted)_40%,var(--card))] px-3 py-1.5">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground/60" />
-              <input
-                autoFocus
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Filter rows…"
-                aria-label="Filter table rows"
-                className="w-full rounded-md border border-border/50 bg-background/60 py-1 pl-7 pr-6 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground/50 focus:border-primary/50"
-              />
-              {query !== "" && (
-                <button
-                  onClick={() => setQuery("")}
-                  title="Clear filter"
-                  aria-label="Clear filter"
-                  className="absolute right-1 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground/60 hover:text-foreground"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-        {/* Table area: horizontal scroll only — full content height, no internal scroll */}
-        <div className="overflow-x-auto">
-          <table
-            className="w-full border-separate border-spacing-0 text-sm"
-            role="table"
-          >
-            <thead>
+    <div className="my-4 not-prose">
+      {/* Bare table in the text flow — no card box. Prose's 2em table margins
+          were the historical "gap inside the box"; not-prose neutralises them
+          and my-4 matches the surrounding paragraph spacing. */}
+      <div className="overflow-x-auto">
+        <table
+          className="w-full border-separate border-spacing-0 text-sm"
+          role="table"
+        >
+          <thead>
                 <tr>
                   {headers.map((cell, c) => (
                     <th
                       key={c}
                       className={cn(
-                        "group whitespace-nowrap border-b border-border/60 bg-[color-mix(in_oklch,var(--muted)_40%,var(--card))] p-0",
+                        "group whitespace-nowrap border-b-2 border-border/60 bg-muted/20 p-0",
                         c > 0 && "border-l border-border/20",
                       )}
                     >
@@ -602,6 +578,33 @@ function Table({ children }: { children?: React.ReactNode }) {
                 </tr>
               </thead>
               <tbody>
+                {(filterOpen || query !== "") && (
+                  <tr className="border-b border-border/40 bg-muted/20">
+                    <td colSpan={Math.max(headers.length, 1)} className="px-2 py-1.5">
+                      <div className="relative">
+                        <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground/60" />
+                        <input
+                          autoFocus
+                          value={query}
+                          onChange={(e) => setQuery(e.target.value)}
+                          placeholder="Filter rows…"
+                          aria-label="Filter table rows"
+                          className="w-full rounded-md border border-border/50 bg-background/80 py-1 pl-7 pr-6 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground/50 focus:border-primary/50"
+                        />
+                        {query !== "" && (
+                          <button
+                            onClick={() => setQuery("")}
+                            title="Clear filter"
+                            aria-label="Clear filter"
+                            className="absolute right-1 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground/60 hover:text-foreground"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                )}
                 {visibleRows.length === 0 ? (
                   <tr>
                     <td
@@ -634,18 +637,14 @@ function Table({ children }: { children?: React.ReactNode }) {
                   ))
                 )}
               </tbody>
-            </table>
+          </table>
         </div>
         {/* Expand/collapse toggle for long tables (mirrors code blocks) */}
         {isLongTable && (
-          <motion.div
-            className="flex justify-center border-t border-border/50 bg-muted/20"
-            layout
-            transition={{ duration: 0.3, ease: "easeInOut" }}
-          >
+          <div className="flex justify-center pt-1">
             <button
               onClick={() => setTableCollapsed((v) => !v)}
-              className="flex items-center gap-1.5 rounded-md px-4 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
+              className="flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/30 hover:text-foreground"
             >
               {tableCollapsed ? (
                 <>
@@ -659,9 +658,8 @@ function Table({ children }: { children?: React.ReactNode }) {
                 </>
               )}
             </button>
-          </motion.div>
+          </div>
         )}
-      </div>
     </div>
   )
 }
