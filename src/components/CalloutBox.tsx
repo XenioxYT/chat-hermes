@@ -127,7 +127,7 @@ export default function CalloutBox({ type, children }: { type: CalloutType; chil
                   )
                 }
                 return (
-                  <code className="rounded-md border border-border/60 bg-muted/50 px-1.5 py-0.5 text-[0.9em] font-mono text-foreground/90">
+                  <code className="rounded-[0.375em] border border-border/60 bg-card px-[0.45em] py-[0.15em] text-[0.9em] font-mono font-normal text-foreground/90">
                     {text}
                   </code>
                 )

@@ -68,7 +68,7 @@ export default function ReasoningMarkdown({ content }: { content: string }) {
             }
             return (
               <code
-                className="rounded bg-muted/60 px-1 py-0.5 text-xs"
+                className="rounded-[0.375em] border border-border/50 bg-card px-[0.4em] py-[0.15em] text-xs font-normal"
                 {...props}
               >
                 {children}

@@ -247,7 +247,7 @@ function InlineCode(props: { children?: React.ReactNode }) {
   const cleaned = text.replace(/^`+/, "").replace(/`+$/, "")
   return (
     <code
-      className="rounded-md border border-border/60 bg-muted/50 px-1.5 py-0.5 text-[0.9em] font-mono text-foreground/90"
+      className="rounded-[0.375em] border border-border/60 bg-card px-[0.45em] py-[0.15em] text-[0.9em] font-mono font-normal text-foreground/90"
     >
       {cleaned}
     </code>
@@ -1170,7 +1170,7 @@ export default function MarkdownRenderer({
   )
 
   return (
-    <div className="prose prose-sm max-w-none dark:prose-invert prose-pre:m-0 prose-pre:bg-transparent prose-pre:p-0">
+    <div className="prose prose-sm max-w-none dark:prose-invert prose-pre:m-0 prose-pre:bg-transparent prose-pre:p-0 prose-code:before:content-none prose-code:after:content-none">
       {renderMarkdown(renderContent)}
       {tail && <StreamingFencePlaceholder label={tail} />}
     </div>
