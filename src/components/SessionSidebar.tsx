@@ -10,9 +10,14 @@ import {
   MoreHorizontal,
   Edit2,
   Clock,
+  Loader2,
+  FileSearch,
+  Bot,
+  User,
 } from "lucide-react"
 import { motion, AnimatePresence } from "framer-motion"
 import type { Session } from "../api/client"
+import { globalSearch, type SearchResult } from "../api/client"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
@@ -56,6 +61,119 @@ function groupSessionsByDate(sessions: Session[]): DateGroup[] {
   return result
 }
 
+function ftsRelativeTime(ts?: number): string {
+  if (!ts) return ""
+  const diff = Date.now() - ts * 1000
+  if (diff < 60000) return "now"
+  if (diff < 3600000) return `${Math.floor(diff / 60000)}m`
+  if (diff < 86400000) return `${Math.floor(diff / 3600000)}h`
+  return new Date(ts * 1000).toLocaleDateString()
+}
+
+/** Strip the FTS5 snippet markers and split out the bolded match span. */
+function renderSnippet(snip: string): { text: string; bold: string } {
+  const parts = snip.split("[")
+  if (parts.length < 2) return { text: snip, bold: "" }
+  const before = parts[0]
+  const rest = parts.slice(1).join("[")
+  const m = /^([^\]]+)\]/.exec(rest)
+  if (!m) return { text: snip, bold: "" }
+  return { text: before, bold: m[1] }
+}
+
+function groupFtsBySession(results: SearchResult[]): Map<string, SearchResult[]> {
+  const groups = new Map<string, SearchResult[]>()
+  for (const r of results) {
+    const list = groups.get(r.session_id) || []
+    list.push(r)
+    groups.set(r.session_id, list)
+  }
+  return groups
+}
+
+interface FtsResultsProps {
+  query: string
+  results: SearchResult[]
+  loading: boolean
+  error: string | null
+  staged: boolean
+  searched: boolean
+  onJump?: (sessionId: string, messageId: string) => void
+}
+
+function FtsResults({ query, results, loading, error, staged, searched, onJump }: FtsResultsProps) {
+  if (staged) {
+    return (
+      <div className="mx-2 rounded-[6px] border border-dashed border-sidebar-border/60 p-4 text-center">
+        <p className="text-xs text-muted-foreground/60">
+          Full-text search is being enabled — it activates after the next gateway restart. Ask Hermes in chat to search
+          in the meantime.
+        </p>
+      </div>
+    )
+  }
+  if (error) {
+    return (
+      <div className="mx-2 rounded-[6px] border border-dashed border-sidebar-border/60 p-4 text-center">
+        <p className="text-xs text-muted-foreground/60">Search failed: {error}</p>
+      </div>
+    )
+  }
+  if (loading || !searched) {
+    return (
+      <div className="flex items-center justify-center gap-2 p-6 text-xs text-muted-foreground/60">
+        <Loader2 className="size-3.5 animate-spin" /> Searching…
+      </div>
+    )
+  }
+  if (results.length === 0) {
+    return (
+      <div className="mx-2 rounded-[6px] border border-dashed border-sidebar-border/60 p-4 text-center">
+        <FileSearch className="mx-auto mb-2 size-5 text-muted-foreground/40" />
+        <p className="text-xs text-muted-foreground/60">No results for “{query}”.</p>
+      </div>
+    )
+  }
+
+  const groups = groupFtsBySession(results)
+  return (
+    <div className="space-y-2">
+      {[...groups.entries()].map(([sessionId, msgs]) => (
+        <div key={sessionId} className="overflow-hidden rounded-[6px] border border-sidebar-border/60">
+          <div className="border-b border-sidebar-border/50 bg-sidebar-accent/60 px-2 py-1 text-[10px] font-semibold text-sidebar-foreground/90">
+            {msgs[0].title || sessionId.slice(0, 12)}
+          </div>
+          <div className="space-y-0.5 p-1">
+            {msgs.slice(0, 3).map((r) => {
+              const { text, bold } = renderSnippet(r.snip || r.content.slice(0, 120))
+              return (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => onJump?.(r.session_id, r.id)}
+                  className="flex w-full items-start gap-1.5 rounded-[5px] px-1.5 py-1 text-left transition-colors hover:bg-sidebar-accent"
+                  title={r.content.slice(0, 200)}
+                >
+                  {r.role === "user" ? (
+                    <User className="mt-0.5 size-2.5 shrink-0 text-muted-foreground/50" />
+                  ) : (
+                    <Bot className="mt-0.5 size-2.5 shrink-0 text-primary/60" />
+                  )}
+                  <span className="min-w-0 flex-1 text-[10px] leading-relaxed text-sidebar-foreground/80">
+                    {text}
+                    {bold && <mark className="rounded bg-yellow-400/30 px-0.5">{bold}</mark>}
+                  </span>
+                  <span className="shrink-0 text-[9px] text-muted-foreground/40">{ftsRelativeTime(r.created_at)}</span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 interface SessionSidebarProps {
   sessions: Session[]
   activeSessionId: string | null
@@ -67,6 +185,7 @@ interface SessionSidebarProps {
   onToggleArchive?: (sessionId: string) => void
   onLoadMore?: () => void
   onSearch?: (query: string) => void
+  onFtsJump?: (sessionId: string, messageId: string) => void
   hasMore?: boolean
   isLoadingMore?: boolean
   totalSessionCount?: number
@@ -106,6 +225,7 @@ export default function SessionSidebar({
   onToggleArchive,
   onLoadMore,
   onSearch,
+  onFtsJump,
   hasMore = false,
   isLoadingMore = false,
   totalSessionCount,
@@ -114,6 +234,18 @@ export default function SessionSidebar({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
   const [debouncedSearch, setDebouncedSearch] = useState("")
+  // "titles" = server-side session title filter (default). "fts" = full-text
+  // message search via /api/search.
+  const [searchMode, setSearchMode] = useState<"titles" | "fts">("titles")
+  const [ftsResults, setFtsResults] = useState<SearchResult[]>([])
+  const [ftsLoading, setFtsLoading] = useState(false)
+  const [ftsError, setFtsError] = useState<string | null>(null)
+  const [ftsStaged, setFtsStaged] = useState(false)
+  // True once a query has actually completed a search (success or error).
+  // Prevents the "No results" flash during the debounce window.
+  const [ftsSearched, setFtsSearched] = useState(false)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const ftsDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [contextMenuSessionId, setContextMenuSessionId] = useState<string | null>(null)
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState("")
@@ -136,14 +268,63 @@ export default function SessionSidebar({
 
   // Ask the parent to replace the current page when the user changes search.
   // The initial empty query is already loaded by ChatPage, so do not issue a
-  // duplicate request on mount.
+  // duplicate request on mount. FTS mode searches messages instead of titles.
   useEffect(() => {
+    if (searchMode !== "titles") return
     if (!initialSearchRef.current) {
       initialSearchRef.current = true
       return
     }
     onSearch?.(debouncedSearch.trim())
-  }, [debouncedSearch, onSearch])
+  }, [debouncedSearch, onSearch, searchMode])
+
+  // FTS: debounced /api/search over message content.
+  useEffect(() => {
+    if (searchMode !== "fts") return
+    if (ftsDebounceRef.current) clearTimeout(ftsDebounceRef.current)
+    const q = searchQuery.trim()
+    if (!q) {
+      setFtsResults([])
+      setFtsError(null)
+      setFtsStaged(false)
+      setFtsSearched(false)
+      return
+    }
+    ftsDebounceRef.current = setTimeout(async () => {
+      setFtsLoading(true)
+      setFtsError(null)
+      setFtsStaged(false)
+      try {
+        const data = await globalSearch(q, 50)
+        setFtsResults(data.results)
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Search failed"
+        if (msg.includes("404") || msg.includes("not found")) {
+          setFtsStaged(true)
+          setFtsResults([])
+        } else {
+          setFtsError(msg)
+          setFtsResults([])
+        }
+      } finally {
+        setFtsSearched(true)
+        setFtsLoading(false)
+      }
+    }, 300)
+    return () => {
+      if (ftsDebounceRef.current) clearTimeout(ftsDebounceRef.current)
+    }
+  }, [searchQuery, searchMode])
+
+  // Ctrl+K / header action → open the sidebar and focus the search input in FTS mode.
+  useEffect(() => {
+    const onFocusSearch = () => {
+      setSearchMode("fts")
+      setTimeout(() => searchInputRef.current?.focus(), 120)
+    }
+    window.addEventListener("hermes:focus-sidebar-search", onFocusSearch)
+    return () => window.removeEventListener("hermes:focus-sidebar-search", onFocusSearch)
+  }, [])
 
   // Keep the virtual viewport height in sync with the drawer.
   useEffect(() => {
@@ -663,12 +844,41 @@ export default function SessionSidebar({
               <div className="relative">
                 <Search className="absolute left-2.5 top-1/2 size-3 -translate-y-1/2 text-muted-foreground/60" />
                 <Input
-                  placeholder="Search conversations..."
+                  ref={searchInputRef}
+                  placeholder={searchMode === "fts" ? "Search message contents…" : "Search conversations…"}
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="h-8 rounded-[6px] border-sidebar-border pl-7 text-xs text-sidebar-foreground placeholder:text-muted-foreground/50"
+                  className="h-8 rounded-[6px] border-sidebar-border pl-7 pr-14 text-xs text-sidebar-foreground placeholder:text-muted-foreground/50"
                   style={{ background: "color-mix(in srgb, var(--sidebar-accent) 50%, transparent)" }}
                 />
+                <div className="absolute right-1 top-1/2 flex -translate-y-1/2 overflow-hidden rounded-[4px] border border-sidebar-border/70">
+                  <button
+                    type="button"
+                    title="Search conversation titles"
+                    onClick={() => { setSearchMode("titles"); setSearchQuery("") }}
+                    className={cn(
+                      "px-1.5 py-0.5 text-[9px] font-medium transition-colors",
+                      searchMode === "titles"
+                        ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                        : "text-muted-foreground/50 hover:text-muted-foreground",
+                    )}
+                  >
+                    Titles
+                  </button>
+                  <button
+                    type="button"
+                    title="Full-text search of message contents"
+                    onClick={() => { setSearchMode("fts"); setSearchQuery("") }}
+                    className={cn(
+                      "flex items-center gap-0.5 px-1.5 py-0.5 text-[9px] font-medium transition-colors",
+                      searchMode === "fts"
+                        ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                        : "text-muted-foreground/50 hover:text-muted-foreground",
+                    )}
+                  >
+                    <FileSearch className="size-2.5" /> FTS
+                  </button>
+                </div>
               </div>
             </div>
           </motion.div>
@@ -680,7 +890,17 @@ export default function SessionSidebar({
         onScroll={handleSidebarScroll}
         className="flex-1 overflow-y-auto overscroll-contain px-1.5 py-1.5"
       >
-        {!hasAnySessions && isLoadingMore ? (
+        {searchMode === "fts" && searchQuery.trim() ? (
+          <FtsResults
+            query={searchQuery.trim()}
+            results={ftsResults}
+            loading={ftsLoading}
+            error={ftsError}
+            staged={ftsStaged}
+            searched={ftsSearched}
+            onJump={onFtsJump}
+          />
+        ) : !hasAnySessions && isLoadingMore ? (
           <div className="mx-2 rounded-[6px] border border-dashed border-sidebar-border/60 p-4 text-center">
             <p className="text-xs text-muted-foreground/60">Loading conversations…</p>
           </div>

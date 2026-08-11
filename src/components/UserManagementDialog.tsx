@@ -17,17 +17,11 @@ import {
   type ManagedUser,
 } from "../api/client"
 
-interface UserManagementDialogProps {
-  open: boolean
-  onOpenChange: (open: boolean) => void
+interface UserManagementBodyProps {
   currentUserId: string
 }
 
-export default function UserManagementDialog({
-  open,
-  onOpenChange,
-  currentUserId,
-}: UserManagementDialogProps) {
+export function UserManagementBody({ currentUserId }: UserManagementBodyProps) {
   const [users, setUsers] = useState<ManagedUser[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -55,8 +49,8 @@ export default function UserManagementDialog({
   }, [])
 
   useEffect(() => {
-    if (open) load()
-  }, [open, load])
+    load()
+  }, [load])
 
   const handleCreate = async () => {
     const username = newUsername.trim()
@@ -114,14 +108,8 @@ export default function UserManagementDialog({
     "h-9 w-full rounded-lg border border-input bg-transparent px-3 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring placeholder:text-muted-foreground/50"
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
-        <DialogTitle className="flex items-center gap-2 text-base font-semibold">
-          <ShieldCheck className="size-4 text-primary" />
-          Manage users
-        </DialogTitle>
-
-        {/* Create new user */}
+    <>
+      {/* Create new user */}
         <div className="rounded-xl border border-border/60 bg-muted/20 p-3">
           <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
             <UserPlus className="size-3.5" />
@@ -249,6 +237,29 @@ export default function UserManagementDialog({
           )}
         </div>
 
+    </>
+  )
+}
+
+interface UserManagementDialogProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  currentUserId: string
+}
+
+export default function UserManagementDialog({
+  open,
+  onOpenChange,
+  currentUserId,
+}: UserManagementDialogProps) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-lg">
+        <DialogTitle className="flex items-center gap-2 text-base font-semibold">
+          <ShieldCheck className="size-4 text-primary" />
+          Manage users
+        </DialogTitle>
+        <UserManagementBody currentUserId={currentUserId} />
         <div className="flex justify-end">
           <DialogClose asChild>
             <Button variant="outline" size="sm">

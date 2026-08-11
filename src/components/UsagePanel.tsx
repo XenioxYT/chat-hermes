@@ -160,6 +160,14 @@ function LatestTtftBadge() {
 
   if (!timing) return null
 
+  // TTFT = time to the first token the model emitted. Reasoning models emit
+  // thinking first, so prefer first_reasoning when present; fall back to
+  // first_response for non-reasoning models.
+  const ttftMs =
+    timing.ttft_first_reasoning_ms >= 0
+      ? timing.ttft_first_reasoning_ms
+      : timing.ttft_first_response_ms
+
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border/20 bg-card/30 px-3 py-2 text-xs">
       <span className="flex items-center gap-1.5 text-muted-foreground">
@@ -170,7 +178,7 @@ function LatestTtftBadge() {
         <Clock className="size-3 text-primary/60" />
         TTFT{" "}
         <span className="font-mono font-semibold text-primary/60">
-          {fmtMs(timing.ttft_first_response_ms)}
+          {fmtMs(ttftMs)}
         </span>
       </span>
       <span className="flex items-center gap-1">
@@ -1247,9 +1255,11 @@ const itemVariants = {
 interface UsagePanelProps {
   onClose: () => void
   defaultTab?: string
+  /** Render inline inside a parent container instead of as a full-screen overlay. */
+  embedded?: boolean
 }
 
-export default function UsagePanel({ onClose, defaultTab = "overview" }: UsagePanelProps) {
+export default function UsagePanel({ onClose, defaultTab = "overview", embedded = false }: UsagePanelProps) {
   useModelMetaInit()
   const modelMeta = useModelMeta()
   const [usage, setUsage] = useState<UsageStats | null>(null)
@@ -1349,26 +1359,19 @@ export default function UsagePanel({ onClose, defaultTab = "overview" }: UsagePa
 
   const [historyModelFilter, setHistoryModelFilter] = useState("")
 
-  return (
+  const panel = (
     <motion.div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/30 pt-12 sm:pt-16"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.15 }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose()
-      }}
+      className={cn(
+        "relative w-full text-card-foreground",
+        !embedded && "glass-heavy glass-edge max-w-5xl mx-3 my-4 sm:mx-6",
+      )}
+      initial={embedded ? false : { opacity: 0, y: 24, scale: 0.97 }}
+      animate={embedded ? undefined : { opacity: 1, y: 0, scale: 1 }}
+      exit={embedded ? undefined : { opacity: 0, y: 24, scale: 0.97 }}
+      transition={{ duration: 0.25, ease: "easeOut" }}
+      onClick={(e) => e.stopPropagation()}
+      style={{ borderRadius: "var(--radius)" }}
     >
-      <motion.div
-        className="glass-heavy glass-edge relative w-full max-w-5xl mx-3 my-4 sm:mx-6 text-card-foreground"
-        initial={{ opacity: 0, y: 24, scale: 0.97 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        exit={{ opacity: 0, y: 24, scale: 0.97 }}
-        transition={{ duration: 0.25, ease: "easeOut" }}
-        onClick={(e) => e.stopPropagation()}
-        style={{ borderRadius: "var(--radius)" }}
-      >
         {/* Header — cleaner */}
         <div className="flex items-center justify-between border-b border-border/30 px-4 py-2.5 sm:px-5">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -1394,9 +1397,11 @@ export default function UsagePanel({ onClose, defaultTab = "overview" }: UsagePa
             <Button variant="ghost" size="icon-sm" onClick={loadUsage} disabled={loading}>
               <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} />
             </Button>
-            <Button variant="ghost" size="icon-sm" onClick={onClose}>
-              <X className="h-4 w-4" />
-            </Button>
+            {!embedded && (
+              <Button variant="ghost" size="icon-sm" onClick={onClose}>
+                <X className="h-4 w-4" />
+              </Button>
+            )}
           </div>
         </div>
 
@@ -1567,6 +1572,24 @@ export default function UsagePanel({ onClose, defaultTab = "overview" }: UsagePa
           )}
         </motion.div>
       </motion.div>
-    </motion.div>
-  )
+    )
+
+    if (embedded) {
+      return panel
+    }
+
+    return (
+      <motion.div
+        className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/30 pt-12 sm:pt-16"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: 0.15 }}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose()
+        }}
+      >
+        {panel}
+      </motion.div>
+    )
 }

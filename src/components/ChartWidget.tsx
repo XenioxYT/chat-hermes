@@ -80,7 +80,13 @@ const ChartWidget = memo(function ChartWidget({ spec }: { spec: ChartSpec }) {
     [],
   )
 
-  const fmt = (v: number) => (unit ? `${v} ${unit}` : String(v))
+  // Format numbers for display: max 2 decimals + thousands grouping. Raw
+  // String(v) leaks float noise (350.78+50.15+... === 444.61999999999995)
+  // which overflows the donut centre and overlaps the ring.
+  const fmt = (v: number) => {
+    const s = v.toLocaleString("en-GB", { maximumFractionDigits: 2 })
+    return unit ? `${s} ${unit}` : s
+  }
 
   const tooltipStyle = {
     backgroundColor: colors.card,
@@ -258,7 +264,7 @@ const ChartWidget = memo(function ChartWidget({ spec }: { spec: ChartSpec }) {
           textAnchor="middle"
           dominantBaseline="central"
           fill={colors.foreground}
-          style={{ fontSize: 16, fontWeight: 600 }}
+          style={{ fontSize: fmt(total).length > 12 ? 12 : 16, fontWeight: 600 }}
         >
           {fmt(total)}
         </text>

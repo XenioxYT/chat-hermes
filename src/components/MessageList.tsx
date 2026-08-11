@@ -21,7 +21,6 @@ import {
   Terminal,
   User,
   Wrench,
-  X,
   Eye,
   Star,
   MoreHorizontal,
@@ -45,9 +44,9 @@ import type { ChatAttachment, ChatInteraction, ChatMessage, MessageExtras, Respo
 import { authedFileUrl, fetchMessageExtras, localMediaUrl, mediaFileUrl } from "../api/client"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { Dialog, DialogContent, DialogTrigger, DialogTitle, DialogClose } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
 import SourcesPanel from "./SourcesPanel"
+import LightboxViewer from "./LightboxViewer"
 import SubagentPanel from "./SubagentPanel"
 import { isPreviewableFile, type PreviewFile } from "./FilePreviewPanel"
 
@@ -425,55 +424,10 @@ function ImageViewer({
   alt: string
   title?: string
 }) {
-  const [open, setOpen] = useState(false)
-  const [zoom, setZoom] = useState(1)
-  const [pan, setPan] = useState({ x: 0, y: 0 })
-  const [isPanning, setIsPanning] = useState(false)
-  const panStart = useRef({ x: 0, y: 0 })
-  const containerRef = useRef<HTMLDivElement>(null)
-
-  // Reset zoom when dialog opens
-  useEffect(() => {
-    if (open) {
-      setZoom(1)
-      setPan({ x: 0, y: 0 })
-    }
-  }, [open])
-
-  const handleWheel = useCallback((e: React.WheelEvent) => {
-    e.preventDefault()
-    const delta = e.deltaY > 0 ? -0.1 : 0.1
-    setZoom((z) => Math.min(Math.max(z + delta, 1), 5))
-  }, [])
-
-  const handlePointerDown = useCallback((e: React.PointerEvent) => {
-    if (zoom > 1) {
-      setIsPanning(true)
-      panStart.current = { x: e.clientX - pan.x, y: e.clientY - pan.y }
-      ;(e.target as HTMLElement).setPointerCapture(e.pointerId)
-    }
-  }, [zoom, pan])
-
-  const handlePointerMove = useCallback((e: React.PointerEvent) => {
-    if (isPanning) {
-      setPan({
-        x: e.clientX - panStart.current.x,
-        y: e.clientY - panStart.current.y,
-      })
-    }
-  }, [isPanning])
-
-  const handlePointerUp = useCallback(() => {
-    setIsPanning(false)
-  }, [])
-
-  const handleDoubleClick = useCallback(() => {
-    setZoom((z) => (z > 1 ? 1 : 2))
-  }, [])
-
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
+    <LightboxViewer
+      title={title || alt || "Image viewer"}
+      trigger={
         <button type="button" className="group relative inline-block cursor-pointer overflow-hidden rounded-xl">
           <div className="overflow-hidden rounded-xl">
             <img
@@ -486,76 +440,20 @@ function ImageViewer({
             <Eye className="size-6 text-white opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
           </div>
         </button>
-      </DialogTrigger>
-      <DialogContent
-        className="max-w-[95vw] border-0 bg-transparent p-0 shadow-none sm:max-w-[90vw]"
-        onOpenAutoFocus={(e) => e.preventDefault()}
-        hideDefaultClose
-      >
-        <DialogTitle className="sr-only">{title || alt || "Image viewer"}</DialogTitle>
-        <div
-          ref={containerRef}
-          className="relative flex h-[90vh] w-[90vw] cursor-zoom-in items-center justify-center overflow-hidden bg-black/80"
-          onWheel={handleWheel}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onDoubleClick={handleDoubleClick}
+      }
+      toolbar={
+        <a
+          href={src}
+          download={title || alt || "image"}
+          className="flex size-8 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur transition-colors hover:bg-black/70"
+          title="Download image"
         >
-          <div className="flex h-[90vh] w-[90vw] items-center justify-center">
-            <img
-              src={src}
-              alt={alt}
-              className="max-h-[85vh] max-w-[85vw] object-contain"
-              style={{
-                transform: `scale(${zoom}) translate(${pan.x / zoom}px, ${pan.y / zoom}px)`,
-                transformOrigin: "center center",
-                transition: "transform 0.35s cubic-bezier(0.25, 0.1, 0.25, 1)",
-                userSelect: "none",
-              }}
-            />
-          </div>
-          <div className="absolute right-3 top-3 flex gap-2">
-            <button
-              type="button"
-              onClick={() => setZoom((z) => Math.min(z + 0.5, 5))}
-              className="flex size-8 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur transition-colors hover:bg-black/70"
-              title="Zoom in"
-            >
-              <span className="text-lg font-bold leading-none">+</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setZoom(1)
-                setPan({ x: 0, y: 0 })
-              }}
-              className="flex size-8 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur transition-colors hover:bg-black/70"
-              title="Reset zoom"
-            >
-              <span className="text-xs font-bold leading-none">1:1</span>
-            </button>
-            <a
-              href={src}
-              download={title || alt || "image"}
-              className="flex size-8 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur transition-colors hover:bg-black/70"
-              title="Download image"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <Download className="size-4" />
-            </a>
-            <DialogClose className="flex size-8 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur transition-colors hover:bg-black/70">
-              <X className="size-4" />
-            </DialogClose>
-          </div>
-          {zoom > 1 && (
-            <div className="absolute bottom-3 left-3 rounded-full bg-black/50 px-2 py-1 text-xs text-white backdrop-blur">
-              {Math.round(zoom * 100)}%
-            </div>
-          )}
-        </div>
-      </DialogContent>
-    </Dialog>
+          <Download className="size-4" />
+        </a>
+      }
+    >
+      <img src={src} alt={alt} className="max-h-[85vh] max-w-[85vw] object-contain" />
+    </LightboxViewer>
   )
 }
 
@@ -1852,8 +1750,12 @@ function MessageActions({
           const outputTok = tu.output_tokens || tu.output || 0
           const totalTok = tu.total_tokens || tu.total || inputTok + outputTok
           const cost = tu.estimated_cost_usd || tu.cost || 0
-          // Estimate TPS from output tokens and wall-clock duration
-          const tps = outputTok > 0 && tu.duration_ms ? Math.round(outputTok / (tu.duration_ms / 1000)) : 0
+          // TPS: prefer the server-computed generation rate (per-turn token
+          // delta over actual stream time, tool gaps excluded). Fall back to
+          // a wall-clock estimate for messages persisted before that field.
+          const tps = tu.tps > 0
+            ? Math.round(tu.tps)
+            : (outputTok > 0 && tu.duration_ms ? Math.round(outputTok / (tu.duration_ms / 1000)) : 0)
           return (
             <span
               className="mr-1 inline-flex items-center gap-1.5 text-[10px] text-muted-foreground/50"

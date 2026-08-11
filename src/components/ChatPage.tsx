@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { motion, AnimatePresence } from "framer-motion"
-import { ArrowDownCircle, Check, Copy, Info, LogOut, Maximize2, Menu, Moon, PanelLeftClose, Pencil, Play, Plus, Search, Settings, Star, Sun, X, AlertCircle } from "lucide-react"
+import { ArrowDownCircle, Cable, Check, Copy, Info, LogOut, Maximize2, Menu, PanelLeftClose, Pencil, Play, Plus, Search, Settings, Star, X, AlertCircle } from "lucide-react"
 import { cn } from "@/lib/utils"
 import SessionSidebar from "./SessionSidebar"
 import MessageList from "./MessageList"
@@ -31,6 +31,8 @@ import {
   toggleSessionMessageBookmark,
   fetchSessionBookmarkedMessages,
   getLastTtftTiming,
+  sessionToMarkdown,
+  downloadBlob,
 } from "../api/client"
 import type { ModelInfo, ModelProvider } from "../api/client"
 import { useThemeSettings } from "./theme/ThemeProvider"
@@ -38,14 +40,14 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import UserManagementDialog from "./UserManagementDialog"
 import UsagePanel from "./UsagePanel"
 import FilePreviewPanel from "./FilePreviewPanel"
 import type { PreviewFile } from "./FilePreviewPanel"
-import { BarChart3, Users } from "lucide-react"
+import { Download, FileJson, FileText as FileTextIcon } from "lucide-react"
 
 const ArtifactRenderer = lazy(() => import("./ArtifactRenderer"))
 import type { ArtifactRendererHandle } from "./ArtifactRenderer"
+const ConnectionsDataPanel = lazy(() => import("./connections/ConnectionsDataPanel"))
 
 // ── Artifact sidebar resize state ─────────────────────────────────────────
 
@@ -57,6 +59,18 @@ const ARTIFACT_SIDEBAR_DEFAULT = 576 // 20% wider than the original 480 default
 function clampArtifactSidebarWidth(n: number): number {
   if (!Number.isFinite(n)) return ARTIFACT_SIDEBAR_DEFAULT
   return Math.min(ARTIFACT_SIDEBAR_MAX, Math.max(ARTIFACT_SIDEBAR_MIN, Math.round(n)))
+}
+
+// ── Connections panel resize state ────────────────────────────────────────
+
+const CONNECTIONS_PANEL_WIDTH_KEY = "webchat_connections_panel_width"
+const CONNECTIONS_PANEL_MIN = 360
+const CONNECTIONS_PANEL_MAX = 820
+const CONNECTIONS_PANEL_DEFAULT = 560
+
+function clampConnectionsPanelWidth(n: number): number {
+  if (!Number.isFinite(n)) return CONNECTIONS_PANEL_DEFAULT
+  return Math.min(CONNECTIONS_PANEL_MAX, Math.max(CONNECTIONS_PANEL_MIN, Math.round(n)))
 }
 
 // ── Command panel configurations ──────────────────────────────────────────
@@ -168,7 +182,7 @@ export default function ChatPage({
   const [error, setError] = useState<string | null>(null)
   const [toast, setToast] = useState<{ text: string; variant: string } | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(true)
-  const { isDark, setTheme, beginSession, recordCompletedTurn } = useThemeSettings()
+  const { beginSession, recordCompletedTurn } = useThemeSettings()
 
   // Model state
   const [currentModel, setCurrentModel] = useState("")
@@ -280,13 +294,26 @@ export default function ChatPage({
   const sidebarWidthRef = useRef(sidebarWidth)
   const [sidebarDragging, setSidebarDragging] = useState(false)
   const [previewFile, setPreviewFile] = useState<PreviewFile | null>(null)
-  const [usersOpen, setUsersOpen] = useState(false)
 
   const [user, setUser] = useState(getStoredUser)
-  const isAdmin = user?.role === "admin"
 
   const [showUsagePanel, setShowUsagePanel] = useState(false)
   const [usagePanelDefaultTab, setUsagePanelDefaultTab] = useState<string>("overview")
+
+  // ── Connections data panel (right sidebar) ─────────────────────────────
+  const [showConnectionsPanel, setShowConnectionsPanel] = useState(false)
+  const [connPanelWidth, setConnPanelWidth] = useState<number>(() => {
+    try {
+      return clampConnectionsPanelWidth(parseInt(localStorage.getItem(CONNECTIONS_PANEL_WIDTH_KEY) || "", 10))
+    } catch {
+      return CONNECTIONS_PANEL_DEFAULT
+    }
+  })
+  const connPanelWidthRef = useRef(connPanelWidth)
+  const [connPanelDragging, setConnPanelDragging] = useState(false)
+
+  // ── Export menu ─────────────────────────────────────────────────────────
+  const [exportMenuOpen, setExportMenuOpen] = useState(false)
 
   // ── Features ported from Chat mode ──────────────────────────────────────
   const [showSearch, setShowSearch] = useState(false)
@@ -724,12 +751,56 @@ export default function ChatPage({
     window.history.replaceState(null, "", `#session=${sessionId.slice(0, 12)}`)
   }
 
+  /** Global-search jump: switch to the session, then scroll to + flash the message. */
+  const handleSearchJump = (sessionId: string, messageId: string) => {
+    handleSelectSession(sessionId)
+    // Wait for the session's messages to load, then scroll + flash.
+    const tryScroll = () => {
+      const el = document.querySelector(`[data-message-id="${messageId}"]`)
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" })
+        el.classList.add("bookmark-highlight")
+        setTimeout(() => el.classList.remove("bookmark-highlight"), 2200)
+      }
+    }
+    const wait = (attempt: number) => {
+      if (attempt > 20) return
+      setTimeout(() => {
+        const el = document.querySelector(`[data-message-id="${messageId}"]`)
+        if (el) tryScroll()
+        else wait(attempt + 1)
+      }, 100)
+    }
+    wait(0)
+  }
+
   const handleNewSession = () => {
     setActiveSessionId(null)
     setInput("")
     setError(null)
     // Clear URL hash
     window.history.replaceState(null, "", window.location.pathname)
+  }
+
+  /** Export the active session as markdown or JSON (client-side blob). */
+  const handleExport = (format: "markdown" | "json") => {
+    if (!activeSessionId) return
+    const msgs = messagesBySession.get(activeSessionId)
+    if (!msgs || msgs.length === 0) return
+    const sessionTitle = sessions.find((s) => s.session_id === activeSessionId)?.title
+    const session = { session_id: activeSessionId, title: sessionTitle }
+    setExportMenuOpen(false)
+    if (format === "markdown") {
+      const md = sessionToMarkdown(session, msgs.map((m) => ({ role: m.role, content: m.content, created_at: m.created_at })))
+      downloadBlob(`${activeSessionId}.md`, md, "text/markdown")
+    } else {
+      const json = JSON.stringify(
+        { session_id: activeSessionId, title: sessionTitle, messages: msgs },
+        null,
+        2,
+      )
+      downloadBlob(`${activeSessionId}.json`, json, "application/json")
+    }
   }
 
   const handleDeleteSession = async (sessionId: string) => {
@@ -1683,6 +1754,12 @@ export default function ChatPage({
         e.preventDefault(); toggleSearch()
         setTimeout(() => searchInputRef.current?.focus(), 100)
       }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k" && !isInput) {
+        e.preventDefault()
+        // Open the sidebar so the Search conversations (FTS) box is visible.
+        setSidebarOpen(true)
+        window.dispatchEvent(new CustomEvent("hermes:focus-sidebar-search"))
+      }
     }
     window.addEventListener("keydown", handleKeyDown)
     return () => window.removeEventListener("keydown", handleKeyDown)
@@ -1880,6 +1957,38 @@ export default function ChatPage({
     document.body.style.userSelect = "none"
   }, [applySidebarWidth])
 
+  // Same drag-resize for the connections data panel (mirrors startSidebarDrag).
+  const applyConnPanelWidth = useCallback((n: number) => {
+    const c = clampConnectionsPanelWidth(n)
+    connPanelWidthRef.current = c
+    setConnPanelWidth(c)
+  }, [])
+
+  const startConnPanelDrag = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    setConnPanelDragging(true)
+    const startX = e.clientX
+    const startW = connPanelWidthRef.current
+    const onMove = (ev: PointerEvent) => applyConnPanelWidth(startW + (startX - ev.clientX))
+    const onUp = () => {
+      setConnPanelDragging(false)
+      window.removeEventListener("pointermove", onMove)
+      window.removeEventListener("pointerup", onUp)
+      document.body.style.cursor = ""
+      document.body.style.userSelect = ""
+      try {
+        localStorage.setItem(CONNECTIONS_PANEL_WIDTH_KEY, String(connPanelWidthRef.current))
+      } catch {
+        /* storage unavailable — ignore */
+      }
+    }
+    window.addEventListener("pointermove", onMove)
+    window.addEventListener("pointerup", onUp)
+    document.body.style.cursor = "col-resize"
+    document.body.style.userSelect = "none"
+  }, [applyConnPanelWidth])
+
   // Clicking the same file pill again closes the panel (toggle behaviour,
   // matching the artifact sidebar).
   const handlePreviewFile = useCallback((file: PreviewFile) => {
@@ -1963,6 +2072,7 @@ export default function ChatPage({
           onToggleArchive={handleToggleArchive}
           onLoadMore={loadMoreSessions}
           onSearch={handleSessionSearch}
+          onFtsJump={handleSearchJump}
           hasMore={sessionsHasMore}
           isLoadingMore={sessionsLoading}
           totalSessionCount={sessionTotal}
@@ -1988,6 +2098,7 @@ export default function ChatPage({
           onToggleArchive={handleToggleArchive}
           onLoadMore={loadMoreSessions}
           onSearch={handleSessionSearch}
+          onFtsJump={(sid, mid) => { handleSearchJump(sid, mid); setSidebarOpen(false) }}
           hasMore={sessionsHasMore}
           isLoadingMore={sessionsLoading}
           totalSessionCount={sessionTotal}
@@ -2038,25 +2149,47 @@ export default function ChatPage({
             <Button
               variant="ghost"
               size="icon-sm"
-              onClick={() => setShowUsagePanel(true)}
-              title="Usage statistics"
-              className={cn(showUsagePanel && "text-primary")}
+              onClick={() => setShowConnectionsPanel((v) => !v)}
+              title="Connections data"
+              className={cn(showConnectionsPanel && "text-primary")}
             >
-              <BarChart3 className="size-4" />
+              <Cable className="size-4" />
             </Button>
-            {modelLoading ? (
-              <div className="h-6 w-24 animate-pulse rounded-full bg-muted/50" />
-            ) : null}
-            {isAdmin && (
+            <div className="relative">
               <Button
                 variant="ghost"
                 size="icon-sm"
-                onClick={() => setUsersOpen(true)}
-                title="Manage users"
+                onClick={() => setExportMenuOpen((v) => !v)}
+                title="Export conversation"
+                disabled={!activeSessionId}
               >
-                <Users className="size-4" />
+                <Download className="size-4" />
               </Button>
-            )}
+              {exportMenuOpen && (
+                <>
+                  <div className="fixed inset-0 z-10" onClick={() => setExportMenuOpen(false)} />
+                  <div className="absolute right-0 top-full z-20 mt-1 w-44 overflow-hidden rounded-lg border border-border/70 bg-popover py-1 shadow-lg">
+                    <button
+                      type="button"
+                      onClick={() => handleExport("markdown")}
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-foreground/90 transition-colors hover:bg-accent/50"
+                    >
+                      <FileTextIcon className="size-3.5" /> Export Markdown
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleExport("json")}
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-foreground/90 transition-colors hover:bg-accent/50"
+                    >
+                      <FileJson className="size-3.5" /> Export JSON
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+            {modelLoading ? (
+              <div className="h-6 w-24 animate-pulse rounded-full bg-muted/50" />
+            ) : null}
             {onToggleSettings && (
               <Button
                 variant="ghost"
@@ -2067,15 +2200,6 @@ export default function ChatPage({
                 <Settings className="size-4" />
               </Button>
             )}
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              onClick={() => setTheme(isDark ? "light" : "dark")}
-              title={isDark ? "Switch to light theme" : "Switch to dark theme"}
-              aria-label={isDark ? "Switch to light theme" : "Switch to dark theme"}
-            >
-              {isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}
-            </Button>
             {user && (
               <span className="header-user-info">
                 <Button variant="ghost" size="sm" onClick={handleLogout} title="Sign out">
@@ -2464,17 +2588,37 @@ export default function ChatPage({
         )}
       </AnimatePresence>
 
+      {/* ── Connections data panel (right sidebar) ───────────────────── */}
+      <AnimatePresence>
+        {showConnectionsPanel && (
+          <motion.div
+            initial={{ width: 0 }}
+            animate={{ width: connPanelWidth }}
+            exit={{ width: 0 }}
+            transition={connPanelDragging ? { duration: 0 } : { type: "tween", duration: 0.3, ease: "easeInOut" }}
+            className="h-full overflow-hidden"
+          >
+            <div className="relative flex h-full flex-col" style={{ width: connPanelWidth }}>
+              {/* Resize handle — left edge */}
+              <div
+                onPointerDown={startConnPanelDrag}
+                className={cn(
+                  "absolute -left-1 top-0 z-10 h-full w-1.5 cursor-col-resize touch-none",
+                  connPanelDragging ? "bg-primary/50" : "bg-transparent hover:bg-primary/30",
+                )}
+                title="Drag to resize"
+              />
+              <Suspense fallback={<div className="p-4 text-sm text-muted-foreground">Loading connections…</div>}>
+                <ConnectionsDataPanel onClose={() => setShowConnectionsPanel(false)} />
+              </Suspense>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       <AnimatePresence>
         {previewFile && <FilePreviewPanel file={previewFile} onClose={() => setPreviewFile(null)} />}
       </AnimatePresence>
-
-      {isAdmin && user && (
-        <UserManagementDialog
-          open={usersOpen}
-          onOpenChange={setUsersOpen}
-          currentUserId={user.user_id}
-        />
-      )}
 
       <AnimatePresence>
         {showUsagePanel && (

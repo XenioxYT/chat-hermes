@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react"
 import { AnimatePresence, motion } from "framer-motion"
-import { Bot, Check, Cable, Unplug, Globe, Mail, Calendar, Cloud, CheckSquare, GitBranch, Music, Image, FileText, TvMinimalPlay, Sparkles, AlertCircle, Link, Settings2, Eye, EyeOff, ExternalLink, ChevronDown, Database, Users, Gamepad2, MessageCircle, RefreshCw, Clock, AlertTriangle } from "lucide-react"
+import { Bot, Check, Cable, Unplug, Globe, Mail, Calendar, Cloud, CheckSquare, GitBranch, Music, Image, FileText, TvMinimalPlay, Sparkles, AlertCircle, Settings2, Eye, EyeOff, ExternalLink, Database, Users, Gamepad2, MessageCircle, RefreshCw, Clock, AlertTriangle } from "lucide-react"
 import { Card } from "../ui/card"
 import { Button } from "../ui/button"
 import { Badge } from "../ui/badge"
@@ -50,17 +50,16 @@ const PROVIDER_FAVICONS: Record<string, string> = {
   microsoft: "https://www.google.com/s2/favicons?domain=microsoft.com&sz=64",
   github: "https://github.com/favicon.ico",
   spotify: "https://open.spotifycdn.com/cdn/images/favicon32.b64ecc03.png",
-  nextcloud: "https://nextcloud.com/favicon.ico",
   steam: "https://store.steampowered.com/favicon.ico",
   discord: "https://www.google.com/s2/favicons?domain=discord.com&sz=64",
-  whatsapp: "https://www.google.com/s2/favicons?domain=whatsapp.com&sz=64",
+  whatsapp: "https://upload.wikimedia.org/wikipedia/commons/6/6b/WhatsApp.svg",
 }
 
 /** Providers where the user supplies their own API keys */
-const SELF_HOSTED_PROVIDERS = new Set(["github", "spotify", "nextcloud", "steam", "discord"])
+const SELF_HOSTED_PROVIDERS = new Set(["github", "spotify", "steam", "discord"])
 
-/** Providers that need an extra Site URL field */
-const NEEDS_SITE_URL = new Set(["nextcloud"])
+/** Providers with no OAuth flow — connect per service, never bulk link-all */
+const NON_OAUTH_PROVIDERS = new Set(["steam", "discord", "whatsapp"])
 
 /** Providers whose tokens are auto-refreshed by the 30-min background loop */
 const AUTO_REFRESH_PROVIDERS = new Set(["google", "microsoft", "spotify"])
@@ -232,17 +231,6 @@ const INSTRUCTIONS: Record<string, { title: string; steps: string[]; links: Reco
     ],
     links: { "Open Spotify Dashboard": "https://developer.spotify.com/dashboard" },
   },
-  nextcloud: {
-    title: "Nextcloud OAuth Client",
-    steps: [
-      "Log in to your Nextcloud instance as admin",
-      "Go to Settings → Security → OAuth 2.0 clients → \"Add client\"",
-      'Name: "Hermes Agent"',
-      "Redirect URI: {origin}/api/connections/callback",
-      'Copy the "Client ID" and "Client Secret" and enter your Nextcloud Site URL below.',
-    ],
-    links: {},
-  },
   steam: {
     title: "Steam Web API Key",
     steps: [
@@ -271,7 +259,6 @@ export default function ConnectionsTab() {
   const [providers, setProviders] = useState<ProviderDef[]>([])
   const [connections, setConnections] = useState<UserConnection[]>([])
   const [credentials, setCredentials] = useState<Record<string, { client_id: string; configured: boolean; has_site_url?: boolean }>>({})
-  const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [loading, setLoading] = useState(true)
   const [actionLoading, setActionLoading] = useState<string | null>(null)
   const [toast, setToast] = useState<{ type: "success" | "error"; message: string } | null>(null)
@@ -362,29 +349,6 @@ export default function ConnectionsTab() {
     }, 2000)
     return () => clearInterval(interval)
   }, [connections])
-
-  // ── Group connections by provider+service (multi-account support) ──
-  const serviceConns = new Map<string, UserConnection[]>()
-  for (const c of connections) {
-    const key = `${c.provider_id}:${c.service_id}`
-    const existing = serviceConns.get(key) || []
-    existing.push(c)
-    serviceConns.set(key, existing)
-  }
-
-  const getServiceConnections = (providerId: string, serviceId: string): UserConnection[] => {
-    return serviceConns.get(`${providerId}:${serviceId}`) || []
-  }
-
-  const getStatus = (providerId: string, serviceId: string): string => {
-    const conns = getServiceConnections(providerId, serviceId)
-    if (conns.length === 0) return "available"
-    // Return the best status: connected > connecting > error
-    if (conns.some((c) => c.status === "connected")) return "connected"
-    if (conns.some((c) => c.status === "connecting")) return "connecting"
-    if (conns.some((c) => c.status === "error")) return "error"
-    return "available"
-  }
 
   const handleConnect = async (serviceId: string, provider: ProviderDef, connectionId?: string) => {
     const needsCreds = SELF_HOSTED_PROVIDERS.has(provider.id)
@@ -541,18 +505,6 @@ export default function ConnectionsTab() {
     setActionLoading(null)
   }
 
-  const toggleExpand = (providerId: string) => {
-    setExpanded((prev) => {
-      const next = new Set(prev)
-      if (next.has(providerId)) {
-        next.delete(providerId)
-      } else {
-        next.add(providerId)
-      }
-      return next
-    })
-  }
-
   // ── Health summary ──
   // Only count connections for services that still exist in the provider
   // definitions. Orphaned rows (service removed from the adapter config)
@@ -651,18 +603,16 @@ export default function ConnectionsTab() {
         </div>
       </motion.div>
 
-      {/* Provider cards */}
+      {/* Provider cards — account-first: one connect action per provider
+          (bulk link-all requests every service in a single consent screen),
+          rows grouped per account instead of one row per service. */}
       <div className="grid grid-cols-1 gap-3">
-        <AnimatePresence mode="popLayout">
         {providers.map((provider) => {
-          const connectedCount = provider.services.filter(
-            (s) => getStatus(provider.id, s.id) === "connected",
-          ).length
           const needsCreds = SELF_HOSTED_PROVIDERS.has(provider.id)
           const hasCreds = credentials[provider.id]?.configured
-          const allConnected = connectedCount === provider.services.length
-          const isExpanded = expanded.has(provider.id)
           const providerConns = visibleConns.filter((c) => c.provider_id === provider.id)
+          const connectedConns = providerConns.filter((c) => c.status === "connected")
+          const erroredConns = providerConns.filter((c) => c.status === "error")
           const providerNeedsAttention = providerConns.some((c) => {
             if (c.status === "error") return true
             if (c.status === "connected") {
@@ -673,354 +623,237 @@ export default function ConnectionsTab() {
             return false
           })
 
+          // Bulk link-all creates one row per service for the same account —
+          // group by account so the card shows accounts, not services.
+          const accountGroups = new Map<string, UserConnection[]>()
+          for (const c of providerConns) {
+            const key = c.account_email || c.id
+            const existing = accountGroups.get(key) || []
+            existing.push(c)
+            accountGroups.set(key, existing)
+          }
+
+          const canBulk = !NON_OAUTH_PROVIDERS.has(provider.id)
+          const primaryService = provider.services[0]
+
+          const startConnect = () => {
+            if (canBulk) {
+              handleLinkAll(provider.id)
+            } else if (primaryService) {
+              handleConnect(primaryService.id, provider)
+            }
+          }
+          const connectDisabled =
+            actionLoading === `link-all-${provider.id}` ||
+            actionLoading === primaryService?.id ||
+            (needsCreds && !hasCreds)
+
           return (
-            <motion.div
-              key={provider.id}
-              layout
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.25, ease: "easeOut" }}
-            >
-              <Card className="overflow-hidden border border-border/30">
-                {/* ── Clickable header ── */}
-                <button
-                  onClick={() => toggleExpand(provider.id)}
-                  className="flex items-center gap-3 w-full px-4 py-3 border-b border-border/20 bg-card/30 hover:bg-card/40 transition-colors text-left"
-                >
-                  <ProviderIcon providerId={provider.id} color={provider.color} />
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <p className="text-sm font-semibold">{provider.name}</p>
-                      {providerNeedsAttention && (
-                        <span className="flex items-center gap-1 text-[10px] text-amber-400 uppercase tracking-widest">
-                          <AlertTriangle className="size-2.5" />
-                          attention
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[10px] uppercase tracking-widest text-muted-foreground">
-                      {connectedCount}/{provider.services.length} services connected
-                    </p>
+            <Card key={provider.id} className="overflow-hidden border border-border/30">
+              {/* Header */}
+              <div className="flex items-center gap-3 border-b border-border/20 bg-card/30 px-4 py-3">
+                <ProviderIcon providerId={provider.id} color={provider.color} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <p className="text-sm font-semibold">{provider.name}</p>
+                    {providerNeedsAttention && (
+                      <span className="flex items-center gap-1 text-[10px] uppercase tracking-widest text-amber-400">
+                        <AlertTriangle className="size-2.5" />
+                        attention
+                      </span>
+                    )}
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {allConnected && (
-                      <motion.div initial={{ scale: 0 }} animate={{ scale: 1 }}>
-                        <Badge variant="default" className="gap-1 text-[10px]">
-                          <Check className="size-2.5" />
-                          All connected
-                        </Badge>
-                      </motion.div>
-                    )}
-                    {allConnected && !["steam", "discord", "whatsapp"].includes(provider.id) && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 text-xs gap-1 text-primary/70 hover:text-primary"
-                        onClick={(e) => { e.stopPropagation(); handleLinkAll(provider.id) }}
-                        disabled={actionLoading === `link-all-${provider.id}`}
-                        title="Connect all services again with another account"
-                      >
-                        {actionLoading === `link-all-${provider.id}` ? (
-                          <span className="size-3 rounded-full border-2 border-current border-t-transparent animate-spin" />
-                        ) : (
-                          <Users className="size-3" />
-                        )}
-                        Link another account
-                      </Button>
-                    )}
-                    {!allConnected && provider.services.length > 1 && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-7 text-xs gap-1"
-                        onClick={(e) => { e.stopPropagation(); handleLinkAll(provider.id) }}
-                        disabled={actionLoading === `link-all-${provider.id}` || (needsCreds && !hasCreds)}
-                        title={needsCreds && !hasCreds ? "Configure API credentials first" : "Connect all services at once"}
-                      >
-                        {actionLoading === `link-all-${provider.id}` ? (
-                          <span className="size-3 rounded-full border-2 border-current border-t-transparent animate-spin" />
-                        ) : (
-                          <Link className="size-3" />
-                        )}
-                        Link All
-                      </Button>
-                    )}
-                    <motion.div
-                      animate={{ rotate: isExpanded ? 0 : -90 }}
-                      transition={{ duration: 0.2 }}
+                  <p className="text-[10px] uppercase tracking-widest text-muted-foreground">
+                    {connectedConns.length > 0
+                      ? `${accountGroups.size} account${accountGroups.size === 1 ? "" : "s"} connected`
+                      : "Not connected"}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  {connectedConns.length > 0 ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 gap-1 text-xs"
+                      onClick={startConnect}
+                      disabled={connectDisabled}
+                      title={canBulk ? "Connect another account — all services, one consent screen" : "Connect another account"}
                     >
-                      <ChevronDown className="size-4 text-muted-foreground" />
-                    </motion.div>
-                  </div>
-                </button>
-
-                {/* ── Expandable content ── */}
-                <AnimatePresence initial={false}>
-                  {isExpanded && (
-                    <motion.div
-                      key="content"
-                      initial={{ height: 0, opacity: 0 }}
-                      animate={{ height: "auto", opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
-                      transition={{ duration: 0.2, ease: "easeInOut" }}
-                      className="overflow-hidden"
+                      <Users className="size-3" />
+                      Add account
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      className="h-7 gap-1 text-xs"
+                      onClick={startConnect}
+                      disabled={connectDisabled}
+                      title={needsCreds && !hasCreds ? "Configure API credentials first" : canBulk ? "Connect — all services, one consent screen" : "Connect"}
                     >
-                      <div>
-                        {/* Service rows */}
-                        <div className="divide-y divide-border/10">
-                          {provider.services.map((svc, idx) => {
-                            const conns = getServiceConnections(provider.id, svc.id)
-                            const status = getStatus(provider.id, svc.id)
-                            const isAvailable = conns.length === 0
-                            const anyConnected = conns.some(c => c.status === "connected")
-                            const isLoadingAny = conns.some(c => actionLoading === c?.id)
-                            const connectedConnsHere = conns.filter(c => c.status === "connected")
-                            const erroredConnsHere = conns.filter(c => c.status === "error")
-                            const hasRefreshable = connectedConnsHere.some(c => c.token_expiry > 0)
-
-                            return (
-                              <motion.div
-                                key={svc.id}
-                                initial={{ opacity: 0, x: -8 }}
-                                animate={{ opacity: 1, x: 0 }}
-                                transition={{ delay: idx * 0.04, duration: 0.2 }}
-                              >
-                                {/* ── Service header row ── */}
-                                <div className="flex items-center justify-between px-4 py-2.5 hover:bg-card/20 transition-colors">
-                                  <div className="flex items-center gap-3 min-w-0">
-                                    <ServiceIcon icon={svc.icon} color={provider.color} />
-                                    <div className="min-w-0">
-                                      <p className="text-sm font-medium leading-tight truncate">
-                                        {svc.name}
-                                      </p>
-                                      <p className="text-[10px] uppercase tracking-widest text-muted-foreground">
-                                        {svc.type}
-                                      </p>
-                                    </div>
-                                  </div>
-
-                                  <div className="flex items-center gap-2 shrink-0 ml-3">
-                                    <StatusBadge status={status} />
-
-                                    {isAvailable && (
-                                      <Button
-                                        size="sm"
-                                        variant="outline"
-                                        className="h-7 text-xs gap-1"
-                                        onClick={() => handleConnect(svc.id, provider)}
-                                        disabled={actionLoading === svc.id}
-                                      >
-                                        {actionLoading === svc.id ? (
-                                          <span className="size-3 rounded-full border-2 border-current border-t-transparent animate-spin" />
-                                        ) : (
-                                          <Cable className="size-3" />
-                                        )}
-                                        Connect
-                                      </Button>
-                                    )}
-
-                                    {anyConnected && (
-                                      <Button
-                                        size="sm"
-                                        variant="ghost"
-                                        className="h-7 text-xs gap-1 text-primary/70 hover:text-primary"
-                                        onClick={() => handleConnect(svc.id, provider)}
-                                        disabled={actionLoading === svc.id}
-                                        title="Connect another account"
-                                      >
-                                        {actionLoading === svc.id ? (
-                                          <span className="size-3 rounded-full border-2 border-current border-t-transparent animate-spin" />
-                                        ) : (
-                                          <Cable className="size-3" />
-                                        )}
-                                        Add another account
-                                      </Button>
-                                    )}
-
-                                    {!isAvailable && !anyConnected && status === "connecting" && (
-                                      <Button size="sm" variant="ghost" className="h-7 text-xs text-muted-foreground" disabled>
-                                        <span className="size-3 rounded-full border-2 border-current border-t-transparent animate-spin" />
-                                      </Button>
-                                    )}
-
-                                    {!isAvailable && !anyConnected && status === "error" && (
-                                      <div className="flex items-center gap-1">
-                                        <AlertCircle className="size-3.5 text-destructive" />
-                                        <Button
-                                          size="sm"
-                                          variant="outline"
-                                          className="h-7 text-xs gap-1 border-destructive/30 text-destructive"
-                                          onClick={() => handleConnect(svc.id, provider, erroredConnsHere[0]?.id)}
-                                          disabled={actionLoading === svc.id || actionLoading === erroredConnsHere[0]?.id}
-                                        >
-                                          Retry
-                                        </Button>
-                                      </div>
-                                    )}
-                                  </div>
-                                </div>
-
-                                {/* ── Connected account sub-rows: email, token health, actions ── */}
-                                {connectedConnsHere.map((conn) => {
-                                  const autoRefreshes = AUTO_REFRESH_PROVIDERS.has(provider.id) && conn.token_expiry > 0
-                                  const expiry = formatExpiry(conn.token_expiry, now, autoRefreshes)
-                                  const tone = EXPIRY_TONES[expiry.tone]
-                                  return (
-                                    <div
-                                      key={conn.id}
-                                      className="flex items-center justify-between pl-12 pr-4 py-2 bg-card/10 border-t border-border/5 gap-3"
-                                    >
-                                      <div className="flex items-center gap-2 min-w-0">
-                                        <AccountAvatar email={conn.account_email} avatar={conn.account_avatar} color={provider.color} />
-                                        <div className="min-w-0">
-                                          <p className="text-[11px] text-foreground/90 truncate max-w-[200px]">
-                                            {conn.account_email || "Connected account"}
-                                          </p>
-                                          <div className="flex items-center gap-1.5">
-                                            {/* Expiry / regen countdown */}
-                                            <span
-                                              className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-px text-[10px] font-medium ${tone.ring} ${tone.text}`}
-                                              title={
-                                                autoRefreshes
-                                                  ? "Auto-refreshed by the background loop"
-                                                  : `Token regenerates ${expiry.tone === "none" ? "automatically" : `in ${expiry.label}`}`
-                                              }
-                                            >
-                                              <span className={`size-1.5 rounded-full ${tone.dot}`} />
-                                              {expiry.label}
-                                            </span>
-                                            {autoRefreshes && (
-                                              <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground" title="The background loop keeps this token fresh">
-                                                <RefreshCw className="size-2.5" />
-                                                auto
-                                              </span>
-                                            )}
-                                          </div>
-                                        </div>
-                                      </div>
-                                      <div className="flex items-center gap-1 shrink-0">
-                                        {hasRefreshable && (
-                                          <Button
-                                            size="sm"
-                                            variant="ghost"
-                                            className="h-6 text-[10px] text-muted-foreground hover:text-primary gap-1"
-                                            onClick={() => handleRefreshToken(conn)}
-                                            disabled={actionLoading === conn.id}
-                                            title="Refresh the token now"
-                                          >
-                                            {actionLoading === conn.id ? (
-                                              <span className="size-2.5 rounded-full border-2 border-current border-t-transparent animate-spin" />
-                                            ) : (
-                                              <RefreshCw className="size-2.5" />
-                                            )}
-                                            Refresh
-                                          </Button>
-                                        )}
-                                        <Button
-                                          size="sm"
-                                          variant="ghost"
-                                          className="h-6 text-[10px] text-muted-foreground hover:text-destructive gap-1"
-                                          onClick={() => setDisconnectConfirm({
-                                            connectionId: conn.id,
-                                            isBulk: false,
-                                            providerName: provider.name,
-                                          })}
-                                          disabled={actionLoading === conn.id}
-                                        >
-                                          <Unplug className="size-2.5" />
-                                          Disconnect
-                                        </Button>
-                                      </div>
-                                    </div>
-                                  )
-                                })}
-
-                                {/* ── Failed account sub-rows: reason + retry ── */}
-                                {erroredConnsHere.map((conn) => (
-                                  <div
-                                    key={conn.id}
-                                    className="flex items-center justify-between pl-12 pr-4 py-2 bg-card/10 border-t border-border/5 gap-3"
-                                  >
-                                    <div className="flex items-center gap-2 min-w-0">
-                                      <AccountAvatar email={conn.account_email} avatar={conn.account_avatar} color={provider.color} />
-                                      <div className="min-w-0">
-                                        <p className="text-[11px] text-foreground/90 truncate max-w-[200px]">
-                                          {conn.account_email || "Account"}
-                                        </p>
-                                        <p className="text-[10px] text-red-400/80 truncate max-w-[260px]" title={conn.error_message || ""}>
-                                          {conn.error_message || "Connection failed"}
-                                        </p>
-                                      </div>
-                                    </div>
-                                    <div className="flex items-center gap-1 shrink-0">
-                                      <Button
-                                        size="sm"
-                                        variant="outline"
-                                        className="h-6 text-[10px] gap-1 border-destructive/30 text-destructive"
-                                        onClick={() => handleConnect(svc.id, provider, conn.id)}
-                                        disabled={actionLoading === conn.id}
-                                      >
-                                        <RefreshCw className="size-2.5" />
-                                        Re-auth
-                                      </Button>
-                                      <Button
-                                        size="sm"
-                                        variant="ghost"
-                                        className="h-6 text-[10px] text-muted-foreground hover:text-destructive gap-1"
-                                        onClick={() => setDisconnectConfirm({
-                                          connectionId: conn.id,
-                                          isBulk: false,
-                                          providerName: provider.name,
-                                        })}
-                                        disabled={actionLoading === conn.id}
-                                      >
-                                        <Unplug className="size-2.5" />
-                                        Remove
-                                      </Button>
-                                    </div>
-                                  </div>
-                                ))}
-                              </motion.div>
-                            )
-                          })}
-                        </div>
-
-                        {/* Credentials footer */}
-                        {needsCreds && (
-                          <div className="px-4 py-2 border-t border-border/10 bg-card/20 flex items-center justify-between">
-                            <span className="text-[10px] uppercase tracking-widest text-muted-foreground">
-                              {hasCreds ? "API keys configured" : "API keys required"}
-                            </span>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="h-6 text-[10px] gap-1"
-                              onClick={() => {
-                                const cred = credentials[provider.id]
-                                setCredModal({
-                                  providerId: provider.id,
-                                  providerName: provider.name,
-                                  client_id: cred?.client_id || "",
-                                  client_secret: "",
-                                  site_url: "",
-                                  show_secret: false,
-                                })
-                              }}
-                            >
-                              <Settings2 className="size-3" />
-                              {hasCreds ? "Update keys" : "Set up keys"}
-                            </Button>
-                          </div>
-                        )}
-                      </div>
-                    </motion.div>
+                      <Cable className="size-3" />
+                      Connect
+                    </Button>
                   )}
-                </AnimatePresence>
-              </Card>
-            </motion.div>
+                  {providerNeedsAttention && erroredConns.length === 0 && connectedConns.length > 0 && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 gap-1 text-xs text-primary/70"
+                      onClick={() => handleLinkAll(provider.id)}
+                      disabled={actionLoading === `link-all-${provider.id}`}
+                    >
+                      <RefreshCw className="size-3" />
+                      Reauth
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              {/* Account rows */}
+              <div className="divide-y divide-border/10">
+                {[...accountGroups.entries()].map(([key, conns]) => {
+                  const rep = conns[0]
+                  const anyError = conns.some((c) => c.status === "error")
+                  const anyConnected = conns.some((c) => c.status === "connected")
+                  const isBulkGroup = conns.length > 1
+                  const liveConns = conns.filter((c) => c.status === "connected")
+                  const expiries = liveConns.map((c) => c.token_expiry).filter((e) => e > 0)
+                  const worstExpiry = expiries.length > 0 ? Math.min(...expiries) : 0
+                  const auto = AUTO_REFRESH_PROVIDERS.has(provider.id) && worstExpiry > 0
+                  const expiry = formatExpiry(worstExpiry, now, auto)
+                  const tone = EXPIRY_TONES[expiry.tone]
+                  const svcNames = conns
+                    .map((c) => provider.services.find((s) => s.id === c.service_id)?.name)
+                    .filter((n): n is string => Boolean(n))
+
+                  return (
+                    <div key={key} className="flex items-center justify-between gap-3 px-4 py-2.5">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <AccountAvatar email={rep.account_email} avatar={rep.account_avatar} color={provider.color} />
+                        <div className="min-w-0">
+                          <p className="max-w-[220px] truncate text-[11px] text-foreground/90">
+                            {rep.account_email || provider.name}
+                          </p>
+                          <div className="flex items-center gap-1.5">
+                            {isBulkGroup && svcNames.length > 0 && (
+                              <span className="max-w-[240px] truncate text-[10px] text-muted-foreground">
+                                {svcNames.join(" · ")}
+                              </span>
+                            )}
+                            {anyConnected && (
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-px text-[10px] font-medium ${tone.ring} ${tone.text}`}
+                                title={expiry.label}
+                              >
+                                <span className={`size-1.5 rounded-full ${tone.dot}`} />
+                                {expiry.label}
+                              </span>
+                            )}
+                            {auto && (
+                              <span
+                                className="inline-flex items-center gap-1 text-[10px] text-muted-foreground"
+                                title="The background loop keeps this token fresh"
+                              >
+                                <RefreshCw className="size-2.5" />
+                                auto
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {anyError && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-6 gap-1 border-destructive/30 text-[10px] text-destructive"
+                            onClick={() => {
+                              if (canBulk) {
+                                handleLinkAll(provider.id)
+                              } else {
+                                handleConnect(rep.service_id, provider, rep.id)
+                              }
+                            }}
+                            disabled={actionLoading === `link-all-${provider.id}` || actionLoading === rep.id}
+                            title={canBulk ? "Re-authenticate this account — all services" : "Re-authenticate"}
+                          >
+                            <RefreshCw className="size-2.5" />
+                            Re-auth
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-6 gap-1 text-[10px] text-muted-foreground hover:text-destructive"
+                          onClick={() =>
+                            setDisconnectConfirm({
+                              connectionId: rep.id,
+                              isBulk: isBulkGroup,
+                              providerName: provider.name,
+                            })
+                          }
+                          disabled={actionLoading === rep.id}
+                        >
+                          <Unplug className="size-2.5" />
+                          Disconnect
+                        </Button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+
+              {/* Services caption */}
+              {provider.services.length > 1 && (
+                <div className="border-t border-border/10 bg-card/20 px-4 py-2">
+                  <p className="text-[10px] text-muted-foreground">
+                    <span className="uppercase tracking-widest">Includes: </span>
+                    {provider.services.map((s) => s.name).join(", ")}
+                    {canBulk && " — granted in one consent screen"}
+                  </p>
+                </div>
+              )}
+
+              {/* Credentials footer */}
+              {needsCreds && (
+                <div className="flex items-center justify-between gap-3 border-t border-border/10 bg-card/20 px-4 py-2">
+                  <p className="text-[10px] text-muted-foreground">
+                    {hasCreds ? (
+                      <>
+                        <span className="inline-flex items-center gap-1 text-emerald-400">
+                          <Check className="size-2.5" />
+                          API credentials set
+                        </span>
+                        <span className="mx-1.5">·</span>
+                        {provider.name === "Discord" ? "user token" : "OAuth app"}
+                      </>
+                    ) : (
+                      "Needs API credentials"
+                    )}
+                  </p>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-6 gap-1 text-[10px]"
+                    onClick={() =>
+                      setCredModal({
+                        providerId: provider.id,
+                        providerName: provider.name,
+                        client_id: credentials[provider.id]?.client_id || "",
+                        client_secret: "",
+                        site_url: "",
+                        show_secret: false,
+                      })
+                    }
+                  >
+                    <Settings2 className="size-2.5" />
+                    {hasCreds ? "Update keys" : "Set up keys"}
+                  </Button>
+                </div>
+              )}
+            </Card>
           )
         })}
-        </AnimatePresence>
       </div>
 
       {/* ── Credential Modal ── */}
@@ -1067,21 +900,6 @@ export default function ConnectionsTab() {
 
               {/* Input fields */}
               <div className="space-y-3">
-                {NEEDS_SITE_URL.has(credModal.providerId) && (
-                  <div>
-                    <label className="text-[10px] uppercase tracking-widest text-muted-foreground mb-1 block">
-                      Site URL
-                    </label>
-                    <Input
-                      placeholder="https://cloud.example.com"
-                      className="h-9 text-xs"
-                      value={credModal.site_url}
-                      onChange={(e) =>
-                        setCredModal({ ...credModal, site_url: e.target.value })
-                      }
-                    />
-                  </div>
-                )}
                 <div>
                   <label className="text-[10px] uppercase tracking-widest text-muted-foreground mb-1 block">
                     Client ID

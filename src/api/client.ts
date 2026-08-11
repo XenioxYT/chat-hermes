@@ -731,6 +731,7 @@ export async function sendMessage(
               setLastTtftTiming({
                 ttft_headers_ms: Math.round((t_headers! - t0)),
                 ttft_first_event_ms: Math.round((t_first_event! - t0)),
+                ttft_first_reasoning_ms: t_first_reasoning ? Math.round((t_first_reasoning - t0)) : -1,
                 ttft_first_response_ms: t_first_response ? Math.round((t_first_response - t0)) : -1,
                 ttft_done_ms: Math.round((t_done - t0)),
                 total_duration_ms: Math.round((t_done - t0)),
@@ -1599,6 +1600,8 @@ export interface UsageStats {
 export interface TtftTiming {
   ttft_headers_ms: number
   ttft_first_event_ms: number
+  /** t0 → first reasoning delta (-1 if the model emitted none) */
+  ttft_first_reasoning_ms: number
   ttft_first_response_ms: number
   ttft_done_ms: number
   total_duration_ms: number
@@ -1746,6 +1749,324 @@ export interface ConnectResponse {
  */
 export async function fetchConnections(): Promise<UserConnection[]> {
   return apiRequest<UserConnection[]>("/api/connections")
+}
+
+// ── Connection data (read) ──────────────────────────────────────────────
+
+export interface ConnEmail {
+  id: string
+  subject: string
+  from: string
+  preview?: string
+  date?: string
+  is_read?: boolean
+  link?: string
+  snippet?: string
+}
+
+export interface ConnEmailPage {
+  items: ConnEmail[]
+  next_page_token: string
+}
+
+export interface ConnEvent {
+  id: string
+  summary?: string
+  subject?: string
+  start?: string
+  end?: string
+  location?: string
+}
+
+export interface ConnDriveFile {
+  id: string
+  name: string
+  type?: string
+  is_folder?: boolean
+  size?: number
+  modified?: string
+  web_view_link?: string
+  download_url?: string
+}
+
+export interface ConnDrivePage {
+  items: ConnDriveFile[]
+  next_page_token: string
+}
+
+export interface ConnTask {
+  id: string
+  title: string
+  notes?: string
+  due?: string
+  status?: string
+  name?: string
+}
+
+export async function fetchConnectionEmails(
+  connectionId: string,
+  q = "",
+  pageToken = "",
+): Promise<ConnEmailPage> {
+  const params = new URLSearchParams()
+  if (q) params.set("q", q)
+  if (pageToken) params.set("page_token", pageToken)
+  const qs = params.toString()
+  return apiRequest<ConnEmailPage>(
+    `/api/connections/${encodeURIComponent(connectionId)}/emails${qs ? `?${qs}` : ""}`,
+  )
+}
+
+export async function fetchConnectionEmail(connectionId: string, emailId: string): Promise<Record<string, unknown>> {
+  return apiRequest<Record<string, unknown>>(`/api/connections/${encodeURIComponent(connectionId)}/emails/${encodeURIComponent(emailId)}`)
+}
+
+export async function fetchConnectionEvents(
+  connectionId: string,
+  timeMin?: string,
+  timeMax?: string,
+): Promise<ConnEvent[]> {
+  const params = new URLSearchParams()
+  if (timeMin) params.set("time_min", timeMin)
+  if (timeMax) params.set("time_max", timeMax)
+  const qs = params.toString()
+  return apiRequest<ConnEvent[]>(
+    `/api/connections/${encodeURIComponent(connectionId)}/events${qs ? `?${qs}` : ""}`,
+  )
+}
+
+export async function fetchConnectionDrive(
+  connectionId: string,
+  folderId?: string,
+  pageToken = "",
+): Promise<ConnDrivePage> {
+  const params = new URLSearchParams()
+  if (folderId) params.set("folder_id", folderId)
+  if (pageToken) params.set("page_token", pageToken)
+  const qs = params.toString()
+  return apiRequest<ConnDrivePage>(
+    `/api/connections/${encodeURIComponent(connectionId)}/drive${qs ? `?${qs}` : ""}`,
+  )
+}
+
+/** Download a drive file as a blob via the authenticated content proxy. */
+export async function downloadConnectionDriveFile(connectionId: string, fileId: string): Promise<Blob> {
+  const token = getToken()
+  const headers: Record<string, string> = {}
+  if (token) headers["Authorization"] = `Bearer ${token}`
+  const response = await fetch(
+    `${API_BASE}/api/connections/${encodeURIComponent(connectionId)}/drive/${encodeURIComponent(fileId)}/content`,
+    { headers },
+  )
+  if (!response.ok) {
+    if (response.status === 401) {
+      clearToken()
+      throw new ChatError("Session expired. Please log in again.", 401)
+    }
+    try {
+      const errorData = await response.json()
+      throw new ChatError(errorData.error || `Download failed with status ${response.status}`, response.status)
+    } catch (e) {
+      if (e instanceof ChatError) throw e
+      throw new ChatError(`Download failed with status ${response.status}`, response.status)
+    }
+  }
+  return response.blob()
+}
+
+export async function fetchConnectionTasks(connectionId: string): Promise<ConnTask[]> {
+  return apiRequest<ConnTask[]>(`/api/connections/${encodeURIComponent(connectionId)}/tasks`)
+}
+
+// ── Connection data (write) ─────────────────────────────────────────────
+
+export async function sendConnectionEmail(
+  connectionId: string,
+  body: { to: string; subject: string; body: string },
+): Promise<{ status: string; id?: string }> {
+  return apiRequest<{ status: string; id?: string }>(`/api/connections/${encodeURIComponent(connectionId)}/send`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  })
+}
+
+export async function createConnectionEvent(
+  connectionId: string,
+  body: { summary: string; start: string; end?: string; description?: string; location?: string },
+): Promise<{ status: string; id?: string; link?: string }> {
+  return apiRequest<{ status: string; id?: string; link?: string }>(`/api/connections/${encodeURIComponent(connectionId)}/events`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  })
+}
+
+export async function createConnectionTask(
+  connectionId: string,
+  body: { title: string; notes?: string; due?: string },
+): Promise<{ status: string; id?: string; title?: string }> {
+  return apiRequest<{ status: string; id?: string; title?: string }>(`/api/connections/${encodeURIComponent(connectionId)}/tasks`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  })
+}
+
+export async function uploadConnectionFile(
+  connectionId: string,
+  body: { name: string; content: string; mimeType?: string; folderId?: string },
+): Promise<{ status: string; id?: string; name?: string }> {
+  return apiRequest<{ status: string; id?: string; name?: string }>(`/api/connections/${encodeURIComponent(connectionId)}/drive/upload`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  })
+}
+
+export async function createConnectionFolder(
+  connectionId: string,
+  name: string,
+  folderId?: string,
+): Promise<{ status: string; id?: string; name?: string }> {
+  return apiRequest<{ status: string; id?: string; name?: string }>(`/api/connections/${encodeURIComponent(connectionId)}/drive/folder`, {
+    method: "POST",
+    body: JSON.stringify({ name, ...(folderId ? { folderId } : {}) }),
+  })
+}
+
+export async function createConnectionDoc(
+  connectionId: string,
+  body: { title: string; content?: string },
+): Promise<{ status: string; id?: string }> {
+  return apiRequest<{ status: string; id?: string }>(`/api/connections/${encodeURIComponent(connectionId)}/docs`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  })
+}
+
+/** Decode a Gmail full-format message payload to plain text (base64 body, first text part). */
+export function decodeGmailBody(msg: Record<string, unknown>): string {
+  const payload = (msg.payload as { mimeType?: string; body?: { data?: string }; parts?: unknown[] }) || {}
+  const findText = (part: { mimeType?: string; body?: { data?: string }; parts?: unknown[] }): string => {
+    if (part.mimeType === "text/plain" && part.body?.data) {
+      try {
+        return atob(part.body.data.replace(/-/g, "+").replace(/_/g, "/"))
+      } catch {
+        return ""
+      }
+    }
+    for (const p of part.parts || []) {
+      const t = findText(p as { mimeType?: string; body?: { data?: string }; parts?: unknown[] })
+      if (t) return t
+    }
+    return ""
+  }
+  return findText(payload)
+}
+
+/** Decode the HTML part of a Gmail message (prefers text/html, falls back to
+ *  text/plain wrapped in <pre>). Returns raw HTML ready for an iframe/srcdoc. */
+export function decodeGmailHtml(msg: Record<string, unknown>): string {
+  const payload = (msg.payload as { mimeType?: string; body?: { data?: string }; parts?: unknown[] }) || {}
+  const decode = (data?: string): string => {
+    if (!data) return ""
+    try {
+      return atob(data.replace(/-/g, "+").replace(/_/g, "/"))
+    } catch {
+      return ""
+    }
+  }
+  const findHtml = (part: { mimeType?: string; body?: { data?: string }; parts?: unknown[] }): string => {
+    if (part.mimeType === "text/html" && part.body?.data) return decode(part.body.data)
+    for (const p of part.parts || []) {
+      const t = findHtml(p as { mimeType?: string; body?: { data?: string }; parts?: unknown[] })
+      if (t) return t
+    }
+    return ""
+  }
+  const html = findHtml(payload)
+  if (html) return html
+  // Fallback: plain text in a <pre> so formatting is preserved.
+  const text = decodeGmailBody(msg)
+  return text ? `<pre style="white-space:pre-wrap;font-family:inherit;margin:0">${text.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</pre>` : ""
+}
+
+/** Decode a Microsoft Graph email body (already base64 or plain content). */
+export function decodeMsBody(full: Record<string, unknown>): { html: string; text: string } {
+  const body = (full.body as { content?: string; contentType?: string } | undefined) || {}
+  const content = body.content || ""
+  const isBase64 = /^[A-Za-z0-9+/]+={0,2}$/.test(content) && content.length > 200
+  const decoded = isBase64 ? (() => {
+    try { return atob(content) } catch { return content }
+  })() : content
+  if (body.contentType === "html" || decoded.trim().startsWith("<")) {
+    return { html: decoded, text: "" }
+  }
+  return { html: "", text: decoded }
+}
+
+// ── Global search (staged endpoint) ──────────────────────────────────────
+
+export interface SearchResult {
+  id: string
+  session_id: string
+  role: string
+  content: string
+  created_at: number
+  title: string
+  snip: string
+}
+
+export async function globalSearch(q: string, limit = 50): Promise<{ query: string; results: SearchResult[] }> {
+  return apiRequest<{ query: string; results: SearchResult[] }>(
+    `/api/search?q=${encodeURIComponent(q)}&limit=${limit}`,
+  )
+}
+
+// ── Memory + skills viewer (staged endpoints) ────────────────────────────
+
+export interface MemoryPayload {
+  memory: string
+  user: string
+  memory_chars: number
+  user_chars: number
+}
+
+export interface SkillInfo {
+  name: string
+  category: string
+  description: string
+}
+
+export async function fetchMemory(): Promise<MemoryPayload> {
+  return apiRequest<MemoryPayload>("/api/memory")
+}
+
+export async function fetchSkills(): Promise<{ skills: SkillInfo[] }> {
+  return apiRequest<{ skills: SkillInfo[] }>("/api/skills")
+}
+
+// ── Conversation export (client-side) ────────────────────────────────────
+
+/** Render a session's messages as a Markdown document. */
+export function sessionToMarkdown(
+  session: { session_id: string; title?: string },
+  messages: { role: string; content: string; created_at?: number }[],
+): string {
+  const lines = [`# ${session.title || session.session_id}`, ""]
+  for (const m of messages) {
+    const role = m.role === "user" ? "**User**" : "**Assistant**"
+    lines.push(`${role}${m.created_at ? ` · ${new Date(m.created_at * 1000).toISOString()}` : ""}:`, "", m.content || "", "")
+  }
+  return lines.join("\n")
+}
+
+/** Trigger a browser download of a string blob. */
+export function downloadBlob(filename: string, content: string, mime: string): void {
+  const blob = new Blob([content], { type: mime })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement("a")
+  a.href = url
+  a.download = filename
+  a.click()
+  URL.revokeObjectURL(url)
 }
 
 /**

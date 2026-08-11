@@ -297,7 +297,7 @@ export default function AppearanceTab(_props: AppearanceTabProps) {
         : null
 
   return (
-    <div className="mx-auto max-w-2xl space-y-5 pb-4">
+    <div className="mx-auto max-w-3xl space-y-5 pb-4">
       {/* Theme */}
       <Card className="border-border/30 bg-card/25 p-4">
         <div className="mb-3 flex items-start gap-3">
