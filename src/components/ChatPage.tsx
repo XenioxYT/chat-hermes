@@ -909,7 +909,12 @@ export default function ChatPage({
             event.message_id &&
             streamingMessageIdRef.current !== event.message_id
           if (isNewSegment) {
-            const prevContent = streamingContentRef.current
+            // Strip the gateway's live streaming cursor (▉) from the
+            // snapshot — it's a display artifact appended to non-final
+            // edits, not content. Without this, a mid-stream system
+            // notice (e.g. fallback-model switch) snapshots content
+            // ending in a stray block char.
+            const prevContent = streamingContentRef.current.replace(/\s*▉\s*$/, "")
             if (prevContent.trim()) {
               streamingVariantsRef.current.push({
                 content: prevContent,
@@ -1162,9 +1167,17 @@ export default function ChatPage({
         const alreadyPresent = sessionMessages.some((message) => message.id === assistantId)
         if (!alreadyPresent) {
           const savedVariants = streamingVariantsRef.current
+          // Same dedupe as the main finalize path: a mid-stream system
+          // notice snapshots cursor-suffixed content as a variant; drop
+          // variants that duplicate the clean final content.
+          const stripCursor = (s: string) => s.replace(/\s*▉\s*$/, "").trim()
+          const finalClean = stripCursor(finalContent)
+          const uniqueSaved = savedVariants.filter(
+            (v) => stripCursor(v.content) !== finalClean,
+          )
           const rv: ResponseVariant[] | undefined =
-            savedVariants.length > 0
-              ? [...savedVariants, { content: finalContent, thinking: finalThinking, interactions: [...streamingToolCallsRef.current], blocks: [...finalBlocks] }]
+            uniqueSaved.length > 0
+              ? [...uniqueSaved, { content: finalContent, thinking: finalThinking, interactions: [...streamingToolCallsRef.current], blocks: [...finalBlocks] }]
               : undefined
           messagesBySession.set(sessionId, [
             ...sessionMessages,
@@ -1424,17 +1437,31 @@ export default function ChatPage({
         const savedVariants = streamingVariantsRef.current
         let responseVariants: ResponseVariant[] | undefined
         if (savedVariants.length > 0) {
-          const lastSavedThinking = savedVariants[savedVariants.length - 1].thinking
-          const effectiveThinking = finalThinking || lastSavedThinking
-          responseVariants = [
-            ...savedVariants,
-            {
-              content: finalContent,
-              thinking: effectiveThinking,
-              interactions: [...streamingToolCallsRef.current],
-              blocks: [...streamingBlocksRef.current],
-            },
-          ]
+          // Strip the gateway's live streaming cursor from saved variants
+          // and drop any variant that duplicates the final content. A
+          // mid-stream system notice (e.g. fallback-model switch) arrives
+          // as a new response segment, snapshotting the streamed content
+          // (which still ends with ▉) as a variant — the same text that
+          // then arrives as the clean final. Keeping both produces a
+          // spurious < 1/2 > pager on a one-message output.
+          const stripCursor = (s: string) => s.replace(/\s*▉\s*$/, "").trim()
+          const finalClean = stripCursor(finalContent)
+          const uniqueSaved = savedVariants.filter(
+            (v) => stripCursor(v.content) !== finalClean,
+          )
+          if (uniqueSaved.length > 0) {
+            const lastSavedThinking = uniqueSaved[uniqueSaved.length - 1].thinking
+            const effectiveThinking = finalThinking || lastSavedThinking
+            responseVariants = [
+              ...uniqueSaved,
+              {
+                content: finalContent,
+                thinking: effectiveThinking,
+                interactions: [...streamingToolCallsRef.current],
+                blocks: [...streamingBlocksRef.current],
+              },
+            ]
+          }
         }
         if (responseVariants) {
           console.log(
