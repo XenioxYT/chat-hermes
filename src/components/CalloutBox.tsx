@@ -21,8 +21,10 @@ import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 import remarkMath from "remark-math"
 import rehypeKatex from "rehype-katex"
-import { Lightbulb, Info, AlertTriangle, XCircle, CheckCircle2, type LucideIcon } from "lucide-react"
+import { Lightbulb, Info, AlertTriangle, XCircle, CheckCircle2, CornerDownRight, type LucideIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
+import CitationChip from "./CitationChip"
+import type { Source } from "@/lib/sources"
 
 export type CalloutType = "note" | "info" | "warning" | "error" | "passed"
 
@@ -91,7 +93,65 @@ export function parseCalloutType(className?: string, meta?: unknown): CalloutTyp
   return type ? (CALL_OUT_ALIASES[type] ?? null) : "note"
 }
 
-export default function CalloutBox({ type, children }: { type: CalloutType; children: string }) {
+function citationIndexFromChildren(children?: React.ReactNode): number | null {
+  const text =
+    typeof children === "string"
+      ? children
+      : Array.isArray(children) && children.length === 1 && typeof children[0] === "string"
+        ? children[0]
+        : null
+  if (text === null) return null
+  const index = Number.parseInt(text.trim(), 10)
+  return /^\d{1,2}$/.test(text.trim()) && index >= 1 && index <= 99 ? index : null
+}
+
+function parseSuggestions(code: string): string[] | null {
+  try {
+    const parsed = JSON.parse(code)
+    return Array.isArray(parsed) && parsed.every((item) => typeof item === "string")
+      ? parsed.slice(0, 4)
+      : null
+  } catch {
+    return null
+  }
+}
+
+function SuggestionChips({
+  suggestions,
+  onSuggestionClick,
+}: {
+  suggestions: string[]
+  onSuggestionClick: (text: string) => void
+}) {
+  return (
+    <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Suggested follow-ups">
+      {suggestions.map((text, index) => (
+        <button
+          key={`${index}-${text}`}
+          type="button"
+          onClick={() => onSuggestionClick(text)}
+          title="Add to message box"
+          className="group inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/60 bg-card px-3 py-1.5 text-xs font-medium text-foreground/90 shadow-xs transition-colors hover:border-primary/40 hover:bg-accent"
+        >
+          <CornerDownRight className="size-3 shrink-0 text-muted-foreground transition-colors group-hover:text-primary" />
+          <span className="truncate">{text}</span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+export default function CalloutBox({
+  type,
+  children,
+  sources,
+  onSuggestionClick,
+}: {
+  type: CalloutType
+  children: string
+  sources?: Source[]
+  onSuggestionClick?: (text: string) => void
+}) {
   const style = CALLOUT_STYLES[type]
   const Icon = style.icon
   return (
@@ -103,20 +163,28 @@ export default function CalloutBox({ type, children }: { type: CalloutType; chil
             remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: false }]]}
             rehypePlugins={[[rehypeKatex, { throwOnError: false, strict: false }]]}
             components={{
-              // Match the main renderer: links open in a new tab, and inline
-              // code gets the same chip styling instead of prose's backticks.
+              // Match the main renderer: numbered source links remain citation
+              // chips and ordinary links open in a new tab.
               a: ({ href, children: linkChildren }) => (
-                <a
-                  href={href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-primary underline decoration-primary/30 underline-offset-2 transition-colors hover:decoration-primary/70"
-                >
-                  {linkChildren}
-                </a>
+                citationIndexFromChildren(linkChildren) !== null && href && /^https?:\/\//i.test(href) ? (
+                  <CitationChip href={href} index={citationIndexFromChildren(linkChildren)!} sources={sources} />
+                ) : (
+                  <a
+                    href={href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-primary underline decoration-primary/30 underline-offset-2 transition-colors hover:decoration-primary/70"
+                  >
+                    {linkChildren}
+                  </a>
+                )
               ),
               code: ({ className, children: codeChildren }) => {
                 const text = String(codeChildren ?? "").replace(/^`+/, "").replace(/`+$/, "")
+                if (className === "language-suggestions" && onSuggestionClick) {
+                  const suggestions = parseSuggestions(text)
+                  if (suggestions) return <SuggestionChips suggestions={suggestions} onSuggestionClick={onSuggestionClick} />
+                }
                 // Fenced block inside the callout body → styled <pre>; inline
                 // code (no className) → chip, matching the main renderer.
                 if (/language-/.test(className || "")) {
@@ -136,6 +204,10 @@ export default function CalloutBox({ type, children }: { type: CalloutType; chil
               p: ({ children: pChildren }) => (
                 <p className="my-1 first:mt-0 last:mb-0">{pChildren}</p>
               ),
+              // react-markdown wraps fenced blocks in <pre>. The code renderer
+              // above supplies its own block wrapper, so unwrapping prevents
+              // invalid nested <pre> elements and keeps suggestion chips live.
+              pre: ({ children: preChildren }) => <>{preChildren}</>,
             }}
           >
             {children}
