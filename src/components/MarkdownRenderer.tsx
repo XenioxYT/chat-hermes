@@ -31,6 +31,8 @@ import QuoteCard, { parseQuoteSpec } from "./QuoteCard"
 import ProgressBar, { parseProgressSpec } from "./ProgressBar"
 import FileTree from "./FileTree"
 import CitationChip from "./CitationChip"
+import MapEmbed from "./MapEmbed"
+import { parseMapSpec } from "@/lib/mapSpec"
 import type { Source } from "@/lib/sources"
 
 const MermaidRenderer = lazy(() => import("./MermaidRenderer"))
@@ -860,6 +862,7 @@ const STREAMING_FENCE_LABELS: Record<string, string> = {
   "quote-email": "quote",
   "quote-whatsapp": "quote",
   "quote-file": "quote",
+  map: "map",
 }
 
 // Placeholder heights per fence label (roughly the final element's height,
@@ -871,6 +874,7 @@ const PLACEHOLDER_HEIGHTS: Record<string, string> = {
   progress: "h-16",
   artifact: "h-24",
   quote: "h-24",
+  map: "h-72",
 }
 
 function splitStreamingTail(content: string): { main: string; tail: string | null } {
@@ -974,6 +978,7 @@ function parseSectionSpec(code: string): SectionSpec | null {
  *   ```progress      → labelled progress bar
  *   ```tree          → file tree
  *   ```artifact-*    → sandboxed artifact launcher card
+ *   ```map           → Google Maps Embed API place/directions card
  *   ```quote-email   → live email quote card (fetches full email, highlights snippet)
  *   ```quote-whatsapp → embedded WhatsApp message card
  *   ```quote-file    → file card with download/preview via /api/media
@@ -1057,7 +1062,15 @@ export default function MarkdownRenderer({
       // ```callout: note|info|warning|error|passed → Jira-style panel
       const calloutType = parseCalloutType(className, props.node?.data?.meta)
       if (calloutType) {
-        return <CalloutBox type={calloutType}>{code}</CalloutBox>
+        return (
+          <CalloutBox
+            type={calloutType}
+            sources={sources}
+            onSuggestionClick={onSuggestionClick}
+          >
+            {code}
+          </CalloutBox>
+        )
       }
       // ```section → collapsible section, collapsed by default
       if (language === "section") {
@@ -1090,6 +1103,12 @@ export default function MarkdownRenderer({
       // ```tree → file tree
       if (language === "tree") {
         return <FileTree code={code} />
+      }
+      // ```map → compact Google Maps Embed card. Invalid JSON falls back to
+      // a normal code block, and a missing Embed key leaves a safe deep link.
+      if (language === "map") {
+        const mapSpec = parseMapSpec(code)
+        if (mapSpec) return <MapEmbed spec={mapSpec} />
       }
       const artifactInfo = parseArtifactInfo(className, props.node?.data?.meta)
       if (artifactInfo) {
