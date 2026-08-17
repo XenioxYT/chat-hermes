@@ -2497,13 +2497,18 @@ export default function ChatPage({
                   {/* Halo: large soft radial glow centred behind the heading */}
                   <AuroraLogo
                     variant="radial"
+                    clip={false}
                     glowStyle={{
                       filter: "blur(18px)",
-                      // Fade completes at ~70% of the corner radius ≈ the
-                      // inscribed circle rim, so the glow dissolves into a
-                      // circle instead of leaving a square edge.
-                      maskImage: "radial-gradient(circle, black 45%, transparent 70%)",
-                      WebkitMaskImage: "radial-gradient(circle, black 45%, transparent 70%)",
+                      borderRadius: "50%",
+                      // `closest-side` makes the mask radius the actual
+                      // circular canvas radius rather than the corner
+                      // distance. It becomes transparent well before that
+                      // edge, leaving room for the blur at every browser zoom.
+                      maskImage:
+                        "radial-gradient(circle closest-side at center, black 32%, rgb(0 0 0 / 0.72) 44%, transparent 76%)",
+                      WebkitMaskImage:
+                        "radial-gradient(circle closest-side at center, black 32%, rgb(0 0 0 / 0.72) 44%, transparent 76%)",
                     }}
                     className="absolute left-1/2 top-1/2 size-64 -translate-x-1/2 -translate-y-1/2"
                   />

@@ -25,6 +25,7 @@ export default function AuroraLogo({
   className,
   glowStyle,
   showCore = false,
+  clip = true,
 }: {
   variant?: AuroraMode
   className?: string
@@ -33,6 +34,12 @@ export default function AuroraLogo({
   glowStyle?: CSSProperties
   /** Render a small accent core dot at the centre (for radial sunbursts). */
   showCore?: boolean
+  /**
+   * Keep renderer effects inside the container by default. Ambient halos
+   * deliberately opt out: a blurred, fully-masked circle must not be clipped
+   * to the square canvas at fractional browser zoom levels.
+   */
+  clip?: boolean
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
@@ -44,7 +51,7 @@ export default function AuroraLogo({
   }, [variant])
 
   return (
-    <div className={cn("relative overflow-hidden", className)}>
+    <div className={cn("relative", clip ? "overflow-hidden" : "overflow-visible", className)}>
       <div className="aurora-glow" style={glowStyle} aria-hidden="true">
         <canvas ref={canvasRef} />
       </div>
