@@ -315,9 +315,7 @@ function AccountQuotaCard({ account }: { account: ProviderAccountUsage }) {
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="text-xs font-semibold">{account.title}</div>
-          {account.plan && <div className="mt-0.5 text-[10px] text-muted-foreground/60">{account.plan}</div>}
         </div>
-        <Badge variant="secondary" className="shrink-0 text-[10px]">Live</Badge>
       </div>
 
       <div className="mt-3 space-y-3">
@@ -398,13 +396,6 @@ function AccountLimits({ accounts, loading }: { accounts: ProviderAccountUsage[]
 
   return (
     <motion.section variants={itemVariants} className="space-y-2">
-      <div className="flex items-center justify-between px-0.5">
-        <div>
-          <h3 className="text-xs font-semibold">Account limits</h3>
-          <p className="text-[10px] text-muted-foreground/55">Subscription quota, separate from local token history</p>
-        </div>
-        {loading && <RefreshCw className="size-3 animate-spin text-muted-foreground/50" />}
-      </div>
       {liveAccounts.length === 1 ? (
         <div className="flex justify-center">
           <div className="w-full max-w-md">
