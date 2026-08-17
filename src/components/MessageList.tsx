@@ -1742,7 +1742,7 @@ function MessageActions({
   }
 
   return (
-    <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+    <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/msg:opacity-100 group-focus-within/msg:opacity-100">
       {message.token_usage && (
         (() => {
           const tu = message.token_usage
@@ -2190,7 +2190,10 @@ function MessageRow({
   const extrasRef = useRef<MessageExtras | null>(null)
   const [extrasLoading, setExtrasLoading] = useState(false)
   const loadExtras = useCallback(async () => {
-    if (extrasRef.current || extrasLoading || !sessionId || !message.id) return
+    // The streaming placeholder (id "streaming", or a real id that isn't
+    // persisted yet in Chat mode) has no server-side message — never
+    // lazy-load extras for it (404). Real ids only, after streaming ends.
+    if (extrasRef.current || extrasLoading || !sessionId || !message.id || isStreaming || message.id === "streaming") return
     setExtrasLoading(true)
     try {
       const data = await fetchMessageExtras(sessionId, message.id)
@@ -2277,7 +2280,7 @@ function MessageRow({
       initial={{ opacity: 0, y: 10, scale: 0.97 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={{ type: "spring", stiffness: 280, damping: 24 }}
-      className="group flex justify-end px-4 py-3"
+      className="group/msg flex justify-end px-4 py-3"
     >
       <div className="flex max-w-[85%] flex-col items-end gap-2 sm:max-w-[72%]">
         <div className="rounded-2xl rounded-br-md bg-primary px-4 py-3 text-sm leading-6 text-primary-foreground shadow-sm">
@@ -2314,7 +2317,7 @@ function MessageRow({
       initial={justStreamed ? false : { opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       transition={justStreamed ? { duration: 0 } : { type: "spring", stiffness: 260, damping: 22 }}
-      className="group px-4 py-4"
+      className="group/msg px-4 py-4"
     >
       <div className="mx-auto max-w-3xl">
         {!isStreaming && message.model && (
