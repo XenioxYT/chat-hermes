@@ -270,7 +270,11 @@ export function createAuroraRenderer(
     if (mode === "radial") {
       const cx = w / 2
       const cy = h / 2
-      const r = Math.hypot(w, h) / 2
+      // Inscribed circle, NOT the corner distance: painting rays out to
+      // hypot(w,h)/2 fills the square's corners and reads as a square
+      // silhouette around the glow. The halo must stay circular, so cap
+      // at min(w,h)/2 and let the CSS mask fade the rim.
+      const r = Math.min(w, h) / 2
       // Wedges start slightly out from the centre (the logo's core dot sits
       // there) so the additive composite doesn't blow out the middle.
       const r0 = Math.max(1, r * 0.12)

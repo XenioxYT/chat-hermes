@@ -2472,8 +2472,11 @@ export default function ChatPage({
                     variant="radial"
                     glowStyle={{
                       filter: "blur(18px)",
-                      maskImage: "radial-gradient(circle, black 45%, transparent 80%)",
-                      WebkitMaskImage: "radial-gradient(circle, black 45%, transparent 80%)",
+                      // Fade completes at ~70% of the corner radius ≈ the
+                      // inscribed circle rim, so the glow dissolves into a
+                      // circle instead of leaving a square edge.
+                      maskImage: "radial-gradient(circle, black 45%, transparent 70%)",
+                      WebkitMaskImage: "radial-gradient(circle, black 45%, transparent 70%)",
                     }}
                     className="absolute left-1/2 top-1/2 size-64 -translate-x-1/2 -translate-y-1/2"
                   />
