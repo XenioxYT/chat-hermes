@@ -21,7 +21,9 @@ import {
   logout,
   getStoredUser,
   fetchModelInfo,
+  fetchReasoningInfo,
   setModel,
+  setReasoning,
   renameSession,
   togglePinSession,
   toggleArchiveSession,
@@ -35,6 +37,7 @@ import {
   downloadBlob,
 } from "../api/client"
 import type { ModelInfo, ModelProvider } from "../api/client"
+import type { ReasoningLevel } from "./ReasoningPicker"
 import { useThemeSettings } from "./theme/ThemeProvider"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -191,6 +194,8 @@ export default function ChatPage({
   const [providers, setProviders] = useState<ModelProvider[]>([])
   const [modelChanging, setModelChanging] = useState(false)
   const [modelLoading, setModelLoading] = useState(false)
+  const [currentReasoning, setCurrentReasoning] = useState<ReasoningLevel>("medium")
+  const [reasoningChanging, setReasoningChanging] = useState(false)
 
   const [messagesBySession] = useState<Map<string, ChatMessage[]>>(
     () => new Map(),
@@ -671,12 +676,37 @@ export default function ChatPage({
     } finally {
       setModelLoading(false)
     }
+    try {
+      const reasoning = await fetchReasoningInfo(sessionId)
+      setCurrentReasoning(reasoning.level)
+    } catch (err) {
+      console.error("[ReasoningSelector] Failed to load reasoning info:", err)
+    }
   }
+
+  const handleReasoningChange = useCallback(async (level: ReasoningLevel) => {
+    if (reasoningChanging) return
+    try {
+      setReasoningChanging(true)
+      const result = await setReasoning(level, activeSessionId || undefined)
+      setCurrentReasoning(result.level)
+      setToast({ text: `Reasoning effort set to ${level} and saved`, variant: "info" })
+    } catch (err) {
+      console.error("[ReasoningSelector] Failed to set reasoning:", err)
+      setError(err instanceof Error ? err.message : "Failed to set reasoning effort")
+    } finally {
+      setReasoningChanging(false)
+    }
+  }, [activeSessionId, reasoningChanging])
 
   useEffect(() => {
     // Load model info in a separate effect so it doesn't delay chat rendering
-    loadModelInfo()
+    void loadModelInfo()
   }, [])
+
+  useEffect(() => {
+    if (activeSessionId) void loadModelInfo(activeSessionId)
+  }, [activeSessionId])
 
   // ── Toast auto-dismiss ──────────────────────────────────────────────
   useEffect(() => {
@@ -2532,6 +2562,9 @@ export default function ChatPage({
                 modelChanging={modelChanging}
                 modelLoading={modelLoading}
                 modelsReady={!modelLoading && !!currentModel}
+                currentReasoning={currentReasoning}
+                onReasoningChange={handleReasoningChange}
+                reasoningChanging={reasoningChanging}
               />
             </div>
           </motion.div>

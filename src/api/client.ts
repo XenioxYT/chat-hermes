@@ -267,6 +267,13 @@ export interface ModelInfo {
   providers: ModelProvider[]
 }
 
+export interface ReasoningInfo {
+  level: "off" | "low" | "medium" | "high" | "xhigh" | "max"
+  scope: "global" | "session"
+  model: string
+  levels: Array<"off" | "low" | "medium" | "high" | "xhigh" | "max">
+}
+
 /** Response from POST /api/model */
 export interface SetModelResponse {
   status: string
@@ -1058,6 +1065,23 @@ export async function setModel(
   return apiRequest<SetModelResponse>("/api/model", {
     method: "POST",
     body: JSON.stringify({ provider, model, session_id: sessionId }),
+  })
+}
+
+export async function fetchReasoningInfo(sessionId?: string): Promise<ReasoningInfo> {
+  const path = sessionId
+    ? `/api/reasoning?session_id=${encodeURIComponent(sessionId)}`
+    : "/api/reasoning"
+  return apiRequest<ReasoningInfo>(path)
+}
+
+export async function setReasoning(
+  level: ReasoningInfo["level"],
+  sessionId?: string,
+): Promise<ReasoningInfo & { status: string; message?: string }> {
+  return apiRequest<ReasoningInfo & { status: string; message?: string }>("/api/reasoning", {
+    method: "POST",
+    body: JSON.stringify({ level, session_id: sessionId || "" }),
   })
 }
 

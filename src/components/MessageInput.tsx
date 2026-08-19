@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { createAuroraRenderer } from "@/lib/aurora"
 import { ModelPicker } from "./ModelPicker"
+import ReasoningPicker, { type ReasoningLevel } from "./ReasoningPicker"
 
 export interface ModelProvider {
   slug: string
@@ -28,6 +29,9 @@ interface MessageInputProps {
   modelChanging?: boolean
   modelLoading?: boolean
   modelsReady?: boolean
+  currentReasoning?: ReasoningLevel
+  onReasoningChange?: (level: ReasoningLevel) => void
+  reasoningChanging?: boolean
 }
 
 export default function MessageInput({
@@ -44,6 +48,9 @@ export default function MessageInput({
   modelChanging = false,
   modelLoading = false,
   modelsReady = true,
+  currentReasoning = "medium",
+  onReasoningChange,
+  reasoningChanging = false,
 }: MessageInputProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -286,6 +293,13 @@ export default function MessageInput({
                 modelChanging={modelChanging}
                 displayModel={displayModel}
                 onModelChange={(provider, model) => onModelChange?.(provider, model)}
+              />
+
+              <ReasoningPicker
+                currentLevel={currentReasoning}
+                onReasoningChange={(level) => onReasoningChange?.(level)}
+                changing={reasoningChanging}
+                disabled={loading && !isStreaming}
               />
 
               <div className="flex items-center gap-1.5">
