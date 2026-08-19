@@ -1,35 +1,13 @@
 /**
  * chartSpec — parser and types for ```chart fenced blocks.
  *
- * Spec (compact JSON, kept deliberately small so the model can emit it
- * reliably and cheaply):
- *
- *   {"type": "bar"|"line"|"area"|"donut", "title"?: string, "unit"?: string,
- *    "labels": string[], "values": number[]}                          — single series
- *
- *   {"type": "bar"|"line"|"area", "title"?: string, "unit"?: string,
- *    "labels": string[], "series": [{"name": string, "values": number[]}]}  — multi series
- *
- *   {"type": "bar", "stacked": true, "labels": string[],
- *    "series": [{"name": string, "values": number[]}]}               — stacked bars
- *
- * Rules:
- *   - labels and values/series-values must be non-empty arrays of equal length
- *   - values must all be finite numbers
- *   - exactly one of values (single series) or series (multi series) is allowed;
- *     donut is single-series only
- *   - bar/line/area are capped at MAX_POINTS, donut at DONUT_MAX (slices),
- *     multi-series charts at MAX_SERIES series
- *   - stacked is only meaningful for bar multi-series
- *   - title/unit are optional strings
- *
- * parseChartSpec returns null for invalid JSON, an unknown type, or a
- * malformed shape — the renderer then falls back to a plain code block,
- * so a bad block degrades gracefully (and shows as readable JSON on
- * Discord/Telegram).
+ * The syntax stays compact JSON so the model can emit it reliably. The
+ * renderer is responsible for choosing readable layout, while the parser
+ * rejects shapes that could produce a misleading visual.
  */
 
 export type ChartType = "bar" | "line" | "area" | "donut"
+export type ChartOrientation = "horizontal"
 
 export interface ChartSeries {
   name: string
@@ -44,6 +22,10 @@ export interface ChartSpec {
   values?: number[]
   series?: ChartSeries[]
   stacked?: boolean
+  orientation?: ChartOrientation
+  truncated?: boolean
+  originalPointCount?: number
+  originalSeriesCount?: number
 }
 
 export const MAX_POINTS = 12
@@ -51,6 +33,10 @@ export const DONUT_MAX = 8
 export const MAX_SERIES = 6
 
 const CHART_TYPES = new Set<ChartType>(["bar", "line", "area", "donut"])
+
+function optionalText(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined
+}
 
 export function parseChartSpec(code: string): ChartSpec | null {
   try {
@@ -60,40 +46,58 @@ export function parseChartSpec(code: string): ChartSpec | null {
     const type = raw.type
     if (typeof type !== "string" || !CHART_TYPES.has(type as ChartType)) return null
 
-    const labels = Array.isArray(raw.labels) ? raw.labels.map((l) => String(l)) : null
-    if (!labels || labels.length === 0) return null
+    const sourceLabels = Array.isArray(raw.labels) ? raw.labels.map((label) => String(label)) : null
+    if (!sourceLabels || sourceLabels.length === 0) return null
 
     const cap = type === "donut" ? DONUT_MAX : MAX_POINTS
     const hasSeries = Array.isArray(raw.series) && raw.series.length > 0
-
+    const orientation = type === "bar" && raw.orientation === "horizontal" ? "horizontal" : undefined
     let values: number[] | undefined
     let series: ChartSeries[] | undefined
+    const pointTruncated = sourceLabels.length > cap
+    let truncated = pointTruncated
+    let originalSeriesCount: number | undefined
 
     if (hasSeries) {
-      // Multi-series: bar/line/area only; each series must match the labels.
       if (type === "donut") return null
+      const sourceSeries = raw.series as unknown[]
+      originalSeriesCount = sourceSeries.length
+      truncated = truncated || sourceSeries.length > MAX_SERIES
       const parsed: ChartSeries[] = []
-      for (const s of raw.series.slice(0, MAX_SERIES)) {
-        const name = typeof s?.name === "string" && s.name.trim() ? s.name.trim() : null
-        const vals = Array.isArray(s?.values) ? s.values.map((v) => Number(v)) : []
-        if (!name || vals.length !== labels.length || !vals.every(Number.isFinite)) return null
-        parsed.push({ name, values: vals.slice(0, cap) })
+      const names = new Set<string>()
+      for (const item of sourceSeries.slice(0, MAX_SERIES)) {
+        const name = optionalText((item as { name?: unknown })?.name)
+        const rawValues = (item as { values?: unknown })?.values
+        const parsedValues = Array.isArray(rawValues) ? rawValues.map((value) => Number(value)) : []
+        if (!name || names.has(name) || parsedValues.length !== sourceLabels.length || !parsedValues.every(Number.isFinite)) {
+          return null
+        }
+        names.add(name)
+        parsed.push({ name, values: parsedValues.slice(0, cap) })
       }
       if (parsed.length === 0) return null
       series = parsed
     } else {
-      const vals = Array.isArray(raw.values) ? raw.values.map((v) => Number(v)) : null
-      if (!vals || vals.length === 0 || vals.length !== labels.length || !vals.every(Number.isFinite)) return null
-      values = vals.slice(0, cap)
+      const rawValues = Array.isArray(raw.values) ? raw.values.map((value) => Number(value)) : null
+      if (!rawValues || rawValues.length === 0 || rawValues.length !== sourceLabels.length || !rawValues.every(Number.isFinite)) {
+        return null
+      }
+      if (type === "donut" && (rawValues.some((value) => value < 0) || rawValues.reduce((sum, value) => sum + value, 0) <= 0)) {
+        return null
+      }
+      values = rawValues.slice(0, cap)
     }
 
     return {
       type: type as ChartType,
-      title: typeof raw.title === "string" && raw.title.trim() ? raw.title : undefined,
-      unit: typeof raw.unit === "string" && raw.unit.trim() ? raw.unit : undefined,
-      labels: labels.slice(0, cap),
+      title: optionalText(raw.title),
+      unit: optionalText(raw.unit),
+      labels: sourceLabels.slice(0, cap),
       ...(values !== undefined ? { values } : { series }),
       ...(type === "bar" && raw.stacked === true && series ? { stacked: true } : {}),
+      ...(orientation ? { orientation } : {}),
+      ...(pointTruncated ? { originalPointCount: sourceLabels.length } : {}),
+      ...(originalSeriesCount !== undefined && originalSeriesCount > MAX_SERIES ? { originalSeriesCount } : {}),
     }
   } catch {
     return null

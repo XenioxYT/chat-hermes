@@ -450,7 +450,7 @@ function buildReactSrcdoc(code: string, targetOrigin: string, themeInfo: ThemeIn
   <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone@7/babel.min.js"></script>
   <script src="https://unpkg.com/prop-types@15.8.1/prop-types.min.js"></script>
-  <script src="https://unpkg.com/recharts@2.15.4/umd/Recharts.js"></script>
+  <script src="https://unpkg.com/recharts@3.8.1/umd/Recharts.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
   <script>
     ${buildThemeScript(themeInfo)}

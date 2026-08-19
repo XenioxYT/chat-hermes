@@ -25,10 +25,14 @@ import { ArrowUpDown, Check, ChevronDown, ChevronUp, Copy, CornerDownRight, Pane
 import { motion } from "framer-motion"
 import { cn } from "@/lib/utils"
 import { parseChartSpec } from "@/lib/chartSpec"
-import CollapsibleSection from "./CollapsibleSection"
+import { parseDiffSpec } from "@/lib/diffSpec"
+import { parseStepsSpec } from "@/lib/stepsSpec"
+import { parseSourceCardSpec } from "@/lib/sourceCardSpec"
 import CalloutBox, { parseCalloutType } from "./CalloutBox"
 import QuoteCard, { parseQuoteSpec } from "./QuoteCard"
-import ProgressBar, { parseProgressSpec } from "./ProgressBar"
+import DiffViewer from "./DiffViewer"
+import StepsTimeline from "./StepsTimeline"
+import SourceCardFence from "./SourceCardFence"
 import FileTree from "./FileTree"
 import CitationChip from "./CitationChip"
 import MapEmbed from "./MapEmbed"
@@ -852,10 +856,13 @@ const STREAMING_FENCE_LABELS: Record<string, string> = {
   flowchart: "diagram",
   diagram: "diagram",
   suggestions: "suggestions",
-  section: "section",
   callout: "callout",
-  progress: "progress",
   tree: "tree",
+  diff: "diff",
+  steps: "steps",
+  timeline: "timeline",
+  "source-card": "source card",
+  citation: "source card",
   artifact: "artifact",
   "artifact-react": "artifact",
   "artifact-html": "artifact",
@@ -869,12 +876,14 @@ const STREAMING_FENCE_LABELS: Record<string, string> = {
 // so the streamed message doesn't jump when the fence completes).
 const PLACEHOLDER_HEIGHTS: Record<string, string> = {
   suggestions: "h-10",
-  section: "h-12",
   callout: "h-12",
-  progress: "h-16",
   artifact: "h-24",
   quote: "h-24",
   map: "h-72",
+  diff: "h-24",
+  steps: "h-36",
+  timeline: "h-36",
+  "source card": "h-28",
 }
 
 function splitStreamingTail(content: string): { main: string; tail: string | null } {
@@ -905,7 +914,7 @@ function splitStreamingTail(content: string): { main: string; tail: string | nul
   return { main: lines.slice(0, tailStart).join("\n"), tail: label }
 }
 
-/** Skeleton that stands in for a streaming chart/diagram until the fence closes. */
+/** Skeleton that stands in for a streaming rich block until the fence closes. */
 function StreamingFencePlaceholder({ label }: { label: string }) {
   const height = PLACEHOLDER_HEIGHTS[label] ?? "h-[160px]"
   return (
@@ -918,45 +927,6 @@ function StreamingFencePlaceholder({ label }: { label: string }) {
       </div>
     </div>
   )
-}
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// ```section fence — agent-specified collapsible section
-// ---------------------------------------------------------------------------
-// First line is JSON with a required `title` and optional `description`;
-// the rest of the fence body is markdown rendered inside the section.
-// Collapsed by default. Invalid JSON degrades to a code block.
-//
-//   ```section
-//   {"title": "Deployment summary", "description": "✅ Build passed · ✅ Deployed · ⚠️ 2 warnings"}
-//
-//   Full markdown body here...
-//   ```
-
-interface SectionSpec {
-  title: string
-  description?: string
-  body: string
-}
-
-function parseSectionSpec(code: string): SectionSpec | null {
-  const firstNewline = code.indexOf("\n")
-  const firstLine = (firstNewline === -1 ? code : code.slice(0, firstNewline)).trim()
-  try {
-    const raw = JSON.parse(firstLine)
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
-    const title = typeof raw.title === "string" && raw.title.trim() ? raw.title.trim() : null
-    if (!title) return null
-    const description =
-      typeof raw.description === "string" && raw.description.trim()
-        ? raw.description.trim()
-        : undefined
-    const body = firstNewline === -1 ? "" : code.slice(firstNewline + 1).replace(/^\n+/, "").trimEnd()
-    return { title, description, body }
-  } catch {
-    return null
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -973,10 +943,12 @@ function parseSectionSpec(code: string): SectionSpec | null {
  *   ```chart         → Recharts bar/line/area/donut widget
  *   ```mermaid       → Mermaid diagram (also flowchart / diagram)
  *   ```suggestions   → tappable follow-up chips
- *   ```section       → collapsible section (collapsed by default)
+ *   ```diff          → unified diff viewer
+ *   ```steps         → ordered status timeline
+ *   ```timeline      → chronological event timeline
+ *   ```source-card   → rich evidence/source card
  *   ```callout: TYPE → Jira-style info panel (note/info/warning/error/passed)
- *   ```progress      → labelled progress bar
- *   ```tree          → file tree
+ *   ```tree           → file tree
  *   ```artifact-*    → sandboxed artifact launcher card
  *   ```map           → Google Maps Embed API place/directions card
  *   ```quote-email   → live email quote card (fetches full email, highlights snippet)
@@ -1020,9 +992,8 @@ export default function MarkdownRenderer({
   const streamingRef = useRef(streaming)
   streamingRef.current = streaming
 
-  // Shared components map — used by the main ReactMarkdown AND nested
-  // instances (```section fence bodies) so every fence works anywhere
-  // markdown is rendered.
+  // Shared components map used by the main ReactMarkdown instance. Every
+  // custom fence has a readable plain-code fallback when its spec is invalid.
   const markdownComponents = useMemo(() => ({
     // Code blocks with syntax highlighting
     code({ className, children, ...props }) {
@@ -1052,6 +1023,23 @@ export default function MarkdownRenderer({
           )
         }
       }
+      // ```diff → standard unified diff rendered as a file-aware card.
+      if (language === "diff") {
+        const diffFiles = parseDiffSpec(code)
+        if (diffFiles) return <DiffViewer files={diffFiles} raw={code} />
+      }
+      // ```steps / ```timeline → structured work or event timeline.
+      if (language === "steps" || language === "timeline") {
+        const stepsSpec = parseStepsSpec(code)
+        if (stepsSpec) {
+          return <StepsTimeline spec={stepsSpec} mode={language} />
+        }
+      }
+      // ```source-card → non-fetching rich source/evidence card.
+      if (language === "source-card" || language === "citation") {
+        const sourceSpec = parseSourceCardSpec(code)
+        if (sourceSpec) return <SourceCardFence spec={sourceSpec} sources={sources} />
+      }
       if (["mermaid", "flowchart", "diagram"].includes(language)) {
         return (
           <Suspense fallback={<StreamingFencePlaceholder label="diagram" />}>
@@ -1071,34 +1059,6 @@ export default function MarkdownRenderer({
             {code}
           </CalloutBox>
         )
-      }
-      // ```section → collapsible section, collapsed by default
-      if (language === "section") {
-        const sectionSpec = parseSectionSpec(code)
-        if (sectionSpec) {
-          return (
-            <CollapsibleSection
-              title={sectionSpec.title}
-              description={sectionSpec.description}
-              defaultOpen={false}
-            >
-              {sectionSpec.body.trim() ? (
-                <ReactMarkdown
-                  remarkPlugins={remarkPlugins}
-                  rehypePlugins={rehypePlugins}
-                  components={markdownComponents}
-                >
-                  {sectionSpec.body}
-                </ReactMarkdown>
-              ) : null}
-            </CollapsibleSection>
-          )
-        }
-      }
-      // ```progress → labelled progress bar
-      if (language === "progress") {
-        const progressSpec = parseProgressSpec(code)
-        if (progressSpec) return <ProgressBar spec={progressSpec} />
       }
       // ```tree → file tree
       if (language === "tree") {
@@ -1132,7 +1092,8 @@ export default function MarkdownRenderer({
     },
 
     // react-markdown wraps every fenced block in <pre><code>. Our custom
-    // renderers (chart, mermaid, callout, section, progress, tree, artifact)
+    // renderers (chart, diff, steps, timeline, source card, mermaid, callout,
+    // tree, artifact)
     // and CodeBlock each draw their own card, so the outer <pre> only
     // imposed its monospace font on their contents — including SVG text
     // inside charts. Unwrap it; the inner components handle their own
