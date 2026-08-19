@@ -558,8 +558,8 @@ export const MODELS_DATA: Record<string, ModelMeta> = {
     reasoning: true,
     openSource: true,
     license: "Open",
-    priceIn: "0.00",
-    priceOut: "0.00",
+    priceIn: "0.14",
+    priceOut: "0.28",
     score: "31",
   },
   "deepseek-v4-pro": {

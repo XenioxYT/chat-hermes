@@ -1,7 +1,8 @@
-import { useState, useRef, useEffect, useCallback, useMemo } from "react"
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from "react"
 import { createPortal } from "react-dom"
-import { Check, ChevronDown, ChevronRight, Zap, Cpu, Search, Eye, Sparkles, Code, Star, Clock } from "lucide-react"
-import { useModelMeta } from "../api/modelsDev"
+import { AnimatePresence, motion } from "framer-motion"
+import { Check, ChevronDown, ChevronRight, Zap, Cpu, Search, Eye, Sparkles, Code, Star, Clock, Loader2 } from "lucide-react"
+import { canonicalModelProviderSlug, getModelMetaFor, shortModelId, useModelMeta } from "../api/modelsDev"
 
 interface ProviderSection {
   slug: string
@@ -30,6 +31,7 @@ interface DropdownPos {
 const DROPDOWN_WIDTH = 360
 const DROPDOWN_MAX_H = 480
 const GAP = 6
+const VIEWPORT_MARGIN = 8
 const FAV_KEY = "webchat_model_favourites"
 const RECENT_KEY = "webchat_model_recents"
 const RECENT_MAX = 6
@@ -41,9 +43,64 @@ function parseFavKey(key: string): { providerSlug: string; modelId: string } | n
   return { providerSlug: key.slice(0, idx), modelId: key.slice(idx + 1) }
 }
 
-/** Build a composite favourite key from provider slug + model ID. */
+/** Build a composite stored key from provider slug + model ID. */
 function buildFavKey(providerSlug: string, modelId: string): string {
   return `${providerSlug}:${modelId}`
+}
+
+function loadStoredKeys(key: string): string[] {
+  try {
+    const raw = localStorage.getItem(key)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed)
+      ? parsed.filter((value): value is string => typeof value === "string")
+      : []
+  } catch {
+    return []
+  }
+}
+
+function sameModelId(left: string, right: string | null | undefined): boolean {
+  if (!right) return false
+  return left === right || shortModelId(left) === shortModelId(right)
+}
+
+function findProvider(
+  providers: ProviderSection[],
+  providerSlug: string,
+  modelId?: string,
+): ProviderSection | undefined {
+  if (providerSlug) {
+    const exact = providers.find((provider) => provider.slug === providerSlug)
+    if (exact) return exact
+    const canonical = canonicalModelProviderSlug(providerSlug)
+    const aliased = providers.find(
+      (provider) => canonicalModelProviderSlug(provider.slug) === canonical,
+    )
+    if (aliased) return aliased
+  }
+  if (!modelId) return undefined
+  const matching = providers.filter((provider) =>
+    provider.models.some((candidate) => sameModelId(candidate, modelId)),
+  )
+  return matching.find((provider) => provider.is_current) || matching[0]
+}
+
+function hasFavourite(
+  favourites: string[],
+  providerSlug: string,
+  modelId: string,
+): boolean {
+  return favourites.some((key) => sameStoredRoute(key, providerSlug, modelId))
+}
+
+function sameStoredRoute(key: string, providerSlug: string, modelId: string): boolean {
+  const parsed = parseFavKey(key)
+  return Boolean(
+    parsed
+    && canonicalModelProviderSlug(parsed.providerSlug) === canonicalModelProviderSlug(providerSlug)
+    && sameModelId(parsed.modelId, modelId),
+  )
 }
 
 function fmtCtx(n: number): string {
@@ -64,22 +121,8 @@ export function ModelPicker({
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState<DropdownPos | null>(null)
   const [search, setSearch] = useState("")
-  const [favourites, setFavourites] = useState<string[]>(() => {
-    try {
-      const raw = localStorage.getItem(FAV_KEY)
-      return raw ? JSON.parse(raw) : []
-    } catch {
-      return []
-    }
-  })
-  const [recentModels, setRecentModels] = useState<string[]>(() => {
-    try {
-      const raw = localStorage.getItem(RECENT_KEY)
-      return raw ? JSON.parse(raw) : []
-    } catch {
-      return []
-    }
-  })
+  const [favourites, setFavourites] = useState<string[]>(() => loadStoredKeys(FAV_KEY))
+  const [recentModels, setRecentModels] = useState<string[]>(() => loadStoredKeys(RECENT_KEY))
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({})
   const searchRef = useRef<HTMLInputElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -91,8 +134,9 @@ export function ModelPicker({
   const toggleFavourite = useCallback((providerSlug: string, modelId: string) => {
     const key = buildFavKey(providerSlug, modelId)
     setFavourites((prev) => {
-      const next = prev.includes(key)
-        ? prev.filter((k) => k !== key)
+      const alreadySaved = prev.some((storedKey) => sameStoredRoute(storedKey, providerSlug, modelId))
+      const next = alreadySaved
+        ? prev.filter((storedKey) => !sameStoredRoute(storedKey, providerSlug, modelId))
         : [...prev, key]
       try {
         localStorage.setItem(FAV_KEY, JSON.stringify(next))
@@ -105,7 +149,8 @@ export function ModelPicker({
   const selectModel = useCallback((providerSlug: string, modelId: string) => {
     const key = buildFavKey(providerSlug, modelId)
     setRecentModels((prev) => {
-      const next = [key, ...prev.filter((k) => k !== key)].slice(0, RECENT_MAX)
+      const next = [key, ...prev.filter((storedKey) => !sameStoredRoute(storedKey, providerSlug, modelId))]
+        .slice(0, RECENT_MAX)
       try { localStorage.setItem(RECENT_KEY, JSON.stringify(next)) } catch {}
       return next
     })
@@ -129,14 +174,22 @@ export function ModelPicker({
     }
   }, [open, normalizedQuery]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const calcPos = useCallback(() => {
+  const calcPos = useCallback((dropdownHeight = DROPDOWN_MAX_H) => {
     if (!triggerRef.current) return
     const r = triggerRef.current.getBoundingClientRect()
-    const spaceBelow = window.innerHeight - r.bottom
-    const above = spaceBelow < DROPDOWN_MAX_H + GAP && r.top > DROPDOWN_MAX_H + GAP
-    let left = r.right - DROPDOWN_WIDTH
-    if (left < 8) left = 8
-    setPos({ top: above ? r.top - GAP : r.bottom + GAP, left, above })
+    const fitsBelow = r.bottom + GAP + dropdownHeight <= window.innerHeight - VIEWPORT_MARGIN
+    const fitsAbove = r.top - GAP - dropdownHeight >= VIEWPORT_MARGIN
+    const above = !fitsBelow && fitsAbove
+    const preferredTop = above ? r.top - GAP - dropdownHeight : r.bottom + GAP
+    const maxTop = Math.max(VIEWPORT_MARGIN, window.innerHeight - dropdownHeight - VIEWPORT_MARGIN)
+    const top = Math.min(Math.max(VIEWPORT_MARGIN, preferredTop), maxTop)
+    const maxLeft = Math.max(VIEWPORT_MARGIN, window.innerWidth - DROPDOWN_WIDTH - VIEWPORT_MARGIN)
+    const left = Math.min(Math.max(VIEWPORT_MARGIN, r.right - DROPDOWN_WIDTH), maxLeft)
+    setPos((previous) => (
+      previous && previous.top === top && previous.left === left && previous.above === above
+        ? previous
+        : { top, left, above }
+    ))
   }, [])
 
   const openDropdown = () => { calcPos(); setSearch(""); setOpen(true) }
@@ -163,10 +216,16 @@ export function ModelPicker({
 
   useEffect(() => {
     if (!open) return
-    const onResize = () => calcPos()
+    const onResize = () => calcPos(dropdownRef.current?.getBoundingClientRect().height)
     window.addEventListener("resize", onResize)
     return () => window.removeEventListener("resize", onResize)
   }, [open, calcPos])
+
+  // Measure the rendered list so filtering/collapsing cannot push it off-screen.
+  useLayoutEffect(() => {
+    if (!open || !dropdownRef.current) return
+    calcPos(dropdownRef.current.getBoundingClientRect().height)
+  }, [open, normalizedQuery, collapsedSections, calcPos])
 
   // Focus search input when dropdown opens
   useEffect(() => {
@@ -183,8 +242,9 @@ export function ModelPicker({
   }, [open])
 
   const modelsData = useModelMeta()
-  const shortName = currentModel?.includes("/") ? currentModel.split("/").pop()! : currentModel || ""
-  const currentMeta = shortName ? (modelsData[shortName] || modelsData[currentModel || ""]) : undefined
+  const currentMeta = currentModel
+    ? getModelMetaFor(modelsData, currentProvider, currentModel)
+    : undefined
 
   // Pick icon based on model price tier
   const ModelIcon = useMemo(() => {
@@ -206,8 +266,8 @@ export function ModelPicker({
         let dm = p.models
         if (normalizedQuery) {
           dm = p.models.filter((modelId) => {
-            const shortName = modelId.includes("/") ? modelId.split("/").pop()! : modelId
-            const meta = modelsData[shortName] || modelsData[modelId]
+            const shortName = shortModelId(modelId)
+            const meta = getModelMetaFor(modelsData, p.slug, modelId)
             const displayN = meta?.displayName?.toLowerCase() || ""
             const provN = meta?.providerName?.toLowerCase() || ""
             const shortN = shortName.toLowerCase()
@@ -218,7 +278,7 @@ export function ModelPicker({
         return { ...p, displayModels: dm }
       })
       .filter((p) => p.displayModels.length > 0)
-  }, [providers, normalizedQuery])
+  }, [providers, normalizedQuery, modelsData])
 
   // Build favourites section — only when not searching
   const favEntries = useMemo(() => {
@@ -228,12 +288,12 @@ export function ModelPicker({
         const parsed = parseFavKey(favKey)
         if (!parsed) return null
         const { providerSlug, modelId } = parsed
-        // Find the provider to get its display name
-        const provider = providers.find((p) => p.slug === providerSlug)
+        // Resolve aliases such as opencode-zen to the provider row currently
+        // returned by the backend. Keep the favourite even if the live list
+        // was truncated and no longer contains this model ID.
+        const provider = findProvider(providers, providerSlug, modelId)
         if (!provider) return null
-        // Verify the model still exists under this provider
-        if (!provider.models.includes(modelId)) return null
-        return { providerSlug, providerName: provider.name, modelId }
+        return { providerSlug: provider.slug, providerName: provider.name, modelId }
       })
       .filter((v): v is { providerSlug: string; providerName: string; modelId: string } => v !== null)
   }, [favourites, providers, normalizedQuery])
@@ -243,65 +303,74 @@ export function ModelPicker({
     if (normalizedQuery) return []
     const seen = new Set<string>()
     return recentModels
-      .map((favKey) => {
-        const parsed = parseFavKey(favKey)
-        if (!parsed) return null
-        const { providerSlug, modelId } = parsed
-        const provider = providers.find((p) => p.slug === providerSlug)
+      .map((recentKey) => {
+        const parsed = parseFavKey(recentKey)
+        // Support legacy bare-model entries as well as provider:model keys.
+        const providerSlug = parsed?.providerSlug || ""
+        const modelId = parsed?.modelId || recentKey
+        if (!modelId) return null
+        const provider = findProvider(providers, providerSlug, modelId)
         if (!provider) return null
-        if (!provider.models.includes(modelId)) return null
-        // Don't show models already in favourites
-        if (favourites.includes(favKey)) return null
-        // Deduplicate by modelId (same model from any provider might appear twice)
-        const shortName = modelId.includes("/") ? modelId.split("/").pop()! : modelId
-        if (seen.has(shortName)) return null
-        seen.add(shortName)
-        return { providerSlug, providerName: provider.name, modelId }
+        // Don't show models already in favourites, including aliased provider
+        // keys such as openai-codex:... versus openai:....
+        if (hasFavourite(favourites, provider.slug, modelId)) return null
+        // Deduplicate by provider route + model ID, not model ID alone. The
+        // same model served by OpenAI and OpenCode is two useful recent routes.
+        const identity = `${canonicalModelProviderSlug(provider.slug)}:${shortModelId(modelId)}`
+        if (seen.has(identity)) return null
+        seen.add(identity)
+        return { providerSlug: provider.slug, providerName: provider.name, modelId }
       })
       .filter((v): v is { providerSlug: string; providerName: string; modelId: string } => v !== null)
   }, [recentModels, favourites, providers, normalizedQuery])
 
-  if (modelLoading) return <div className="h-6 w-24 animate-pulse rounded-md bg-muted/40" />
+  if (modelLoading) return <div className="h-8 w-24 animate-pulse rounded-lg bg-muted/40" />
   if (!currentModel) return null
 
   const noResults = sections.length === 0 && normalizedQuery.length > 0
   const isEmpty = sections.length === 0
 
-  const dropdown = open && pos ? createPortal(
-    <div
-      ref={dropdownRef}
-      className="refractive-backdrop"
-      style={{
-        position: "fixed",
-        ...(pos.above
-          ? { bottom: window.innerHeight - pos.top }
-          : { top: pos.top }),
-        left: pos.left,
-        width: DROPDOWN_WIDTH,
-        maxHeight: DROPDOWN_MAX_H,
-        zIndex: 9999,
-        borderRadius: 12,
-        overflowY: "auto",
-        background: "color-mix(in srgb, var(--popover, #1c1c1e) 60%, transparent)",
-        border: "1px solid color-mix(in srgb, var(--border, #444) 55%, transparent)",
-        boxShadow: "0 8px 40px rgba(0,0,0,0.28)",
-      }}
-    >
+  const dropdown = pos ? createPortal(
+    <AnimatePresence>
+      {open && (
+      <motion.div
+        key="model-picker-panel"
+        ref={dropdownRef}
+        role="dialog"
+        aria-label="Choose a model"
+        initial={{ opacity: 0, y: pos.above ? 6 : -6, scale: 0.97 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        exit={{ opacity: 0, y: pos.above ? 4 : -4, scale: 0.97 }}
+        transition={{ duration: 0.16, ease: "easeOut" }}
+        className="fixed z-[100] max-h-[calc(100vh-1rem)] overflow-y-auto rounded-xl border border-border/60 bg-background/80 p-0 shadow-2xl backdrop-blur-2xl"
+        style={{
+          top: pos.top,
+          left: pos.left,
+          width: DROPDOWN_WIDTH,
+          maxHeight: Math.min(DROPDOWN_MAX_H, Math.max(0, window.innerHeight - VIEWPORT_MARGIN * 2)),
+          transformOrigin: pos.above ? "bottom right" : "top right",
+        }}
+      >
       {/* Header with search */}
-      <div className="refractive-backdrop" style={{
-        padding: "8px 10px",
-        borderBottom: "1px solid color-mix(in srgb, var(--border, #444) 45%, transparent)",
-        position: "sticky", top: 0, zIndex: 1,
-        background: "color-mix(in srgb, var(--popover, #1c1c1e) 75%, transparent)",
-      }}>
-        <div style={{
-          display: "flex", alignItems: "center", gap: 6,
-          borderRadius: 6,
-          border: "1px solid color-mix(in srgb, var(--border, #555) 50%, transparent)",
-          background: "rgba(255,255,255,0.04)",
-          padding: "4px 8px",
-        }}>
-          <Search style={{ width: 12, height: 12, color: "#888", flexShrink: 0 }} />
+      <div className="refractive-backdrop sticky top-0 z-10 border-b border-border/60 bg-background p-4 backdrop-blur-2xl">
+        <div className="mb-3 flex items-start justify-between gap-3">
+          <div>
+            <div className="text-xs font-semibold text-foreground">Model</div>
+            <div className="mt-0.5 text-[11px] text-muted-foreground">Choose the model for the next turn</div>
+          </div>
+          <motion.div
+            key={currentModel}
+            initial={{ opacity: 0, y: 3 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="max-w-[150px] truncate rounded-md bg-primary/10 px-2 py-1 text-[11px] font-semibold text-primary"
+            title={currentModel || displayModel}
+          >
+            {displayModel}
+          </motion.div>
+        </div>
+
+        <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-muted/40 px-2.5 py-1.5 transition-colors focus-within:border-primary/50">
+          <Search className="size-3.5 shrink-0 text-muted-foreground" />
           <input
             ref={searchRef}
             type="text"
@@ -309,22 +378,15 @@ export function ModelPicker({
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search models..."
             onKeyDown={(e) => e.stopPropagation()}
-            style={{
-              flex: 1, minWidth: 0,
-              background: "transparent",
-              border: "none", outline: "none",
-              fontSize: 12, color: "#e4e4e4",
-              fontFamily: "inherit",
-            }}
+            aria-label="Search models"
+            className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/60"
           />
           {search && (
             <button
               type="button"
               onClick={() => { setSearch(""); searchRef.current?.focus() }}
-              style={{
-                background: "none", border: "none", cursor: "pointer",
-                color: "#888", fontSize: 13, padding: 0, lineHeight: 1,
-              }}
+              aria-label="Clear model search"
+              className="shrink-0 text-sm leading-none text-muted-foreground transition-colors hover:text-foreground"
             >
               ×
             </button>
@@ -361,9 +423,10 @@ export function ModelPicker({
               </span>
             </div>
             {favEntries.map(({ providerSlug, providerName, modelId }) => {
-              const shortName = modelId.includes("/") ? modelId.split("/").pop()! : modelId
-              const isActive = modelId === currentModel && providerSlug === currentProvider
-              const meta = modelsData[shortName] || modelsData[modelId]
+              const shortName = shortModelId(modelId)
+              const isActive = sameModelId(modelId, currentModel)
+                && canonicalModelProviderSlug(providerSlug) === canonicalModelProviderSlug(currentProvider)
+              const meta = getModelMetaFor(modelsData, providerSlug, modelId)
               return (
                 <div
                   key={`fav-${providerSlug}-${modelId}`}
@@ -442,9 +505,10 @@ export function ModelPicker({
               </span>
             </div>
             {recentEntries.map(({ providerSlug, providerName, modelId }) => {
-              const shortName = modelId.includes("/") ? modelId.split("/").pop()! : modelId
-              const isActive = modelId === currentModel && providerSlug === currentProvider
-              const meta = modelsData[shortName] || modelsData[modelId]
+              const shortName = shortModelId(modelId)
+              const isActive = sameModelId(modelId, currentModel)
+                && canonicalModelProviderSlug(providerSlug) === canonicalModelProviderSlug(currentProvider)
+              const meta = getModelMetaFor(modelsData, providerSlug, modelId)
               return (
                 <div
                   key={`recent-${providerSlug}-${modelId}`}
@@ -557,10 +621,11 @@ export function ModelPicker({
 
           {/* Models — hidden when collapsed (and not searching) */}
           {(!collapsedSections[section.slug] || normalizedQuery) && section.displayModels.map((modelId) => {
-            const shortName = modelId.includes("/") ? modelId.split("/").pop()! : modelId
-            const isActive = modelId === currentModel && section.slug === currentProvider
-            const meta = modelsData[shortName] || modelsData[modelId]
-            const isFav = favourites.includes(buildFavKey(section.slug, modelId))
+            const shortName = shortModelId(modelId)
+            const isActive = sameModelId(modelId, currentModel)
+              && canonicalModelProviderSlug(section.slug) === canonicalModelProviderSlug(currentProvider)
+            const meta = getModelMetaFor(modelsData, section.slug, modelId)
+            const isFav = hasFavourite(favourites, section.slug, modelId)
             return (
               <div
                 key={`${section.slug}-${modelId}`}
@@ -692,34 +757,40 @@ export function ModelPicker({
       ))}
         </>
       )}
-    </div>,
-    document.body
+      </motion.div>
+      )}
+    </AnimatePresence>,
+    document.body,
   ) : null
 
   return (
     <div style={{ position: "relative", display: "inline-flex" }}>
-      <button
+      <motion.button
         ref={triggerRef}
         type="button"
         onClick={() => open ? setOpen(false) : openDropdown()}
         disabled={modelChanging}
+        whileTap={{ scale: 0.97 }}
+        transition={{ duration: 0.12 }}
         className={`
-          flex items-center gap-1.5 rounded-md border px-2 py-1
-          text-[11px] font-medium transition-all duration-150
+          inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg
+          border border-transparent px-2 text-xs font-medium text-muted-foreground/80
+          transition-all outline-none hover:bg-muted hover:text-foreground
+          focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30
+          disabled:pointer-events-none disabled:opacity-50
           ${open
-            ? "border-border bg-accent/60 text-foreground"
-            : "border-border/40 bg-transparent text-muted-foreground hover:border-border hover:bg-accent/40 hover:text-foreground"
+            ? "bg-muted text-foreground"
+            : ""
           }
-          disabled:opacity-40
         `}
         title={currentModel}
       >
-        {ModelIcon}
+        {modelChanging ? <Loader2 className="size-3.5 animate-spin" /> : ModelIcon}
         <span className="max-w-[120px] truncate">{displayModel}</span>
         <ChevronDown
           className={`size-3 shrink-0 opacity-50 transition-transform duration-200 ${open ? "rotate-180" : ""}`}
         />
-      </button>
+      </motion.button>
       {dropdown}
     </div>
   )

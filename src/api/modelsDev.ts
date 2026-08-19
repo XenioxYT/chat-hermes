@@ -15,7 +15,7 @@
  *   const meta = useModelMeta()   // Record<string, ModelMeta>, always defined
  */
 
-import { useEffect, useState, useSyncExternalStore } from "react"
+import { useEffect, useSyncExternalStore } from "react"
 import { MODELS_DATA as STATIC_DATA, ModelMeta } from "../data/modelsData"
 
 // ── types ──────────────────────────────────────────────────────────────────
@@ -27,7 +27,10 @@ interface ModelsDevCatalog {
 
 // ── cache ──────────────────────────────────────────────────────────────────
 
-const CACHE_KEY = "hermes_models_dev_v1"
+// v2 stores provider-scoped metadata as well as the short-ID fallback.  The
+// v1 cache flattened every provider into one record, so the last provider
+// visited could overwrite the real price for the route the user selected.
+const CACHE_KEY = "hermes_models_dev_v2"
 const CACHE_TTL = 3_600_000 // 1 hour
 
 interface CacheEntry {
@@ -56,6 +59,39 @@ function saveCache(data: Record<string, ModelMeta>) {
   } catch { /* quota exceeded, silently skip */ }
 }
 
+/** Return the model ID used by models.dev provider model maps. */
+export function shortModelId(modelId: string): string {
+  const clean = String(modelId || "").trim()
+  const slash = clean.lastIndexOf("/")
+  return slash >= 0 ? clean.slice(slash + 1) : clean
+}
+
+/**
+ * Map Hermes provider aliases to the corresponding models.dev provider slug.
+ * The inference route, not the model name, determines which price is correct.
+ */
+export function canonicalModelProviderSlug(providerSlug: string | null | undefined): string {
+  const slug = String(providerSlug || "").trim().toLowerCase()
+  if (slug === "openai-codex" || slug === "openai-api") return "openai"
+  if (slug === "opencode-zen") return "opencode"
+  return slug
+}
+
+function providerCandidates(providerSlug: string): string[] {
+  const raw = String(providerSlug || "").trim().toLowerCase()
+  const canonical = canonicalModelProviderSlug(raw)
+  const aliases = canonical === "openai"
+    ? ["openai-codex", "openai-api"]
+    : canonical === "opencode"
+      ? ["opencode-zen"]
+      : []
+  return Array.from(new Set([canonical, raw, ...aliases].filter(Boolean)))
+}
+
+function providerMetaKey(providerSlug: string, modelId: string): string {
+  return `${canonicalModelProviderSlug(providerSlug)}:${shortModelId(modelId)}`
+}
+
 // ── normaliser ─────────────────────────────────────────────────────────────
 
 function normalise(
@@ -64,7 +100,7 @@ function normalise(
   provName?: string,
   cost?: any,
 ): ModelMeta {
-  const shortId = fullId.includes("/") ? fullId.split("/").pop()! : fullId
+  const shortId = shortModelId(fullId)
   const modalities = m.modalities || {}
   return {
     displayName: m.name || shortId,
@@ -103,6 +139,30 @@ export function getModelMeta(): Record<string, ModelMeta> {
   return liveData
 }
 
+/**
+ * Resolve metadata for the actual provider route first, then fall back to the
+ * generic short-ID record. This prevents OpenCode/Codex rows from inheriting
+ * whichever provider happened to be iterated last in catalog.json.
+ */
+export function getModelMetaFor(
+  data: Record<string, ModelMeta>,
+  providerSlug: string | null | undefined,
+  modelId: string,
+): ModelMeta | undefined {
+  const rawId = String(modelId || "").trim()
+  const ids = rawId === shortModelId(rawId) ? [rawId] : [rawId, shortModelId(rawId)]
+  for (const provider of providerCandidates(providerSlug || "")) {
+    for (const id of ids) {
+      const scoped = data[providerMetaKey(provider, id)]
+      if (scoped) return scoped
+    }
+  }
+  for (const id of ids) {
+    if (data[id]) return data[id]
+  }
+  return undefined
+}
+
 /** Subscribe to updates (for useSyncExternalStore). */
 function subscribeModelMeta(cb: () => void): () => void {
   subscribers.add(cb)
@@ -118,12 +178,22 @@ async function fetchAndMerge(): Promise<Record<string, ModelMeta>> {
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
 
   const raw: ModelsDevCatalog = await res.json()
-  const merged: Record<string, ModelMeta> = {}
+  const merged: Record<string, ModelMeta> = { ...STATIC_DATA }
 
   // 1st pass: general model data from catalog.models
   for (const [fullId, m] of Object.entries(raw.models || {})) {
-    const shortId = fullId.includes("/") ? fullId.split("/").pop()! : fullId
-    merged[shortId] = normalise(fullId, m)
+    const shortId = shortModelId(fullId)
+    const next = normalise(fullId, m)
+    const previous = merged[shortId]
+    // The general catalogue carries capabilities but no provider pricing.
+    // Preserve a useful static price when the live general entry is empty.
+    merged[shortId] = {
+      ...previous,
+      ...next,
+      priceIn: next.priceIn || previous?.priceIn || "",
+      priceOut: next.priceOut || previous?.priceOut || "",
+      priceCacheRead: next.priceCacheRead || previous?.priceCacheRead || "",
+    }
   }
 
   // 2nd pass: provider-specific data (richer names + cost info)
@@ -133,16 +203,19 @@ async function fetchAndMerge(): Promise<Record<string, ModelMeta>> {
     for (const [modelId, m] of Object.entries(p.models || {})) {
       const md = m as any
       const cost = md.cost
-      merged[modelId] = normalise(
+      const providerMeta = normalise(
         modelId,
         md,
         provName,
         cost,
       )
+      // Keep every route's metadata. A short ID such as
+      // deepseek-v4-flash is served by many providers at different prices.
+      merged[providerMetaKey(provSlug, modelId)] = providerMeta
     }
   }
 
-  return { ...STATIC_DATA, ...merged }
+  return merged
 }
 
 /**
