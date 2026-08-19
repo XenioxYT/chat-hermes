@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState, useEffect, useRef, useTransition, useLayoutEffect } from "react"
-import { motion, AnimatePresence } from "framer-motion"
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion"
 import {
   Check,
   ChevronDown,
@@ -1484,7 +1484,19 @@ const TodoDisclosure = React.memo(function TodoDisclosure({
 }) {
   const [open, setOpen] = useState(false)
   const [labelTodo, setLabelTodo] = useState<TodoItem | null>(null)
+  const [appReduceMotion, setAppReduceMotion] = useState(false)
   const holdTimerRef = useRef<number | null>(null)
+  const systemReduceMotion = useReducedMotion()
+  const reduceMotion = Boolean(systemReduceMotion || appReduceMotion)
+
+  useEffect(() => {
+    const root = document.documentElement
+    const update = () => setAppReduceMotion(root.classList.contains("reduce-motion"))
+    update()
+    const observer = new MutationObserver(update)
+    observer.observe(root, { attributes: true, attributeFilter: ["class"] })
+    return () => observer.disconnect()
+  }, [])
 
   const currentTodo = useMemo(
     () => todos.find((t) => t.status === "pending" || t.status === "in_progress") || null,
@@ -1595,25 +1607,50 @@ const TodoDisclosure = React.memo(function TodoDisclosure({
               {todos.map((t) => {
                 const ItemIcon = TODO_STATUS_ICONS[t.status] ?? Square
                 const terminal = t.status === "completed" || t.status === "cancelled"
+                const active = t.status === "in_progress"
                 return (
-                  <li
+                  <motion.li
                     key={t.id}
+                    layout="position"
+                    initial={reduceMotion ? false : { opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: reduceMotion ? 0 : 0.2, ease: [0.4, 0, 0.2, 1] }}
                     className={cn(
-                      "flex items-start gap-2 text-sm",
+                      "flex items-start gap-2 rounded-lg text-sm transition-colors duration-300",
+                      active && "bg-primary/[0.06] px-1.5 py-1 -mx-1.5",
                       terminal ? "text-muted-foreground/60" : "text-foreground",
                     )}
                   >
-                    <ItemIcon
-                      aria-hidden="true"
-                      className={cn(
-                        "mt-0.5 size-4 shrink-0",
-                        t.status === "in_progress" && "text-primary",
+                    <span className="relative mt-0.5 flex size-4 shrink-0 items-center justify-center">
+                      {active && !reduceMotion && (
+                        <motion.span
+                          aria-hidden="true"
+                          className="absolute inset-0 rounded-md bg-primary/20"
+                          initial={{ opacity: 0, scale: 0.7 }}
+                          animate={{ opacity: [0.35, 0, 0.35], scale: [0.8, 1.35, 0.8] }}
+                          transition={{ duration: 2, ease: "easeInOut", repeat: Infinity }}
+                        />
                       )}
-                    />
+                      <AnimatePresence initial={false} mode="wait">
+                        <motion.span
+                          key={t.status}
+                          className="relative flex size-4 items-center justify-center"
+                          initial={reduceMotion ? false : { opacity: 0, scale: 0.65, rotate: -15 }}
+                          animate={{ opacity: 1, scale: 1, rotate: 0 }}
+                          exit={reduceMotion ? undefined : { opacity: 0, scale: 0.65, rotate: 15 }}
+                          transition={{ duration: reduceMotion ? 0 : 0.18, ease: [0.4, 0, 0.2, 1] }}
+                        >
+                          <ItemIcon
+                            aria-hidden="true"
+                            className={cn("size-4", active && "text-primary")}
+                          />
+                        </motion.span>
+                      </AnimatePresence>
+                    </span>
                     <span className={cn("min-w-0", t.status === "cancelled" && "line-through")}>
                       {t.content}
                     </span>
-                  </li>
+                  </motion.li>
                 )
               })}
             </ul>
