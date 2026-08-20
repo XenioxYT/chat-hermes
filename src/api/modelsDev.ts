@@ -124,6 +124,7 @@ function normalise(
 let liveData: Record<string, ModelMeta> = { ...STATIC_DATA }
 const subscribers = new Set<() => void>()
 let fetchPromise: Promise<void> | null = null
+let lastFetchAt = 0
 
 function notify() {
   subscribers.forEach((fn) => fn())
@@ -223,6 +224,7 @@ async function fetchAndMerge(): Promise<Record<string, ModelMeta>> {
  */
 export function refreshModelMeta(): Promise<void> {
   if (fetchPromise) return fetchPromise
+  if (lastFetchAt && Date.now() - lastFetchAt < CACHE_TTL) return Promise.resolve()
 
   const cached = loadCache()
   if (cached) {
@@ -234,6 +236,7 @@ export function refreshModelMeta(): Promise<void> {
       const data = await fetchAndMerge()
       setLiveData(data)
       saveCache(data)
+      lastFetchAt = Date.now()
     } catch (err) {
       console.warn("models.dev fetch failed, using fallback:", err)
       // fall back to whatever we already have (STATIC_DATA or stale cache)
@@ -261,6 +264,23 @@ export function useModelMeta(): Record<string, ModelMeta> {
  */
 export function useModelMetaInit(): void {
   useEffect(() => {
-    refreshModelMeta()
+    let cancelled = false
+    let scheduled = false
+    let idleId: number | undefined
+    let timeoutId: number
+    const load = () => {
+      if (cancelled || scheduled) return
+      scheduled = true
+      if (idleId !== undefined) (window as any).cancelIdleCallback?.(idleId)
+      window.clearTimeout(timeoutId)
+      void refreshModelMeta()
+    }
+    idleId = (window as any).requestIdleCallback?.(load, { timeout: 5_000 })
+    timeoutId = window.setTimeout(load, 4_000)
+    return () => {
+      cancelled = true
+      if (idleId !== undefined) (window as any).cancelIdleCallback?.(idleId)
+      window.clearTimeout(timeoutId)
+    }
   }, [])
 }

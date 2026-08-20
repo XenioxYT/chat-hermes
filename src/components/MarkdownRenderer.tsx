@@ -17,10 +17,6 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
-import remarkMath from "remark-math"
-import rehypeKatex from "rehype-katex"
-import { Prism as SyntaxHighlighter } from "react-syntax-highlighter"
-import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism"
 import { ArrowUpDown, Check, ChevronDown, ChevronUp, Copy, CornerDownRight, PanelRightOpen, Search, X } from "lucide-react"
 import { motion } from "framer-motion"
 import { cn } from "@/lib/utils"
@@ -28,7 +24,6 @@ import { parseChartSpec } from "@/lib/chartSpec"
 import { parseDiffSpec } from "@/lib/diffSpec"
 import { parseStepsSpec } from "@/lib/stepsSpec"
 import { parseSourceCardSpec } from "@/lib/sourceCardSpec"
-import CalloutBox, { parseCalloutType } from "./CalloutBox"
 import QuoteCard, { parseQuoteSpec } from "./QuoteCard"
 import DiffViewer from "./DiffViewer"
 import StepsTimeline from "./StepsTimeline"
@@ -38,12 +33,12 @@ import CitationChip from "./CitationChip"
 import MapEmbed from "./MapEmbed"
 import { parseMapSpec } from "@/lib/mapSpec"
 import type { Source } from "@/lib/sources"
+import { parseCalloutType } from "@/lib/callout"
 
 const MermaidRenderer = lazy(() => import("./MermaidRenderer"))
 const ChartWidget = lazy(() => import("./ChartWidget"))
-
-// Import KaTeX CSS for math rendering
-import "katex/dist/katex.min.css"
+const SyntaxHighlighter = lazy(() => import("./SyntaxHighlightedCode"))
+const CalloutBox = lazy(() => import("./CalloutBox"))
 
 // ---------------------------------------------------------------------------
 // Types
@@ -188,21 +183,22 @@ function CodeBlock({
           layout
           transition={{ duration: 0.3, ease: "easeInOut" }}
         >
-          <SyntaxHighlighter
-            style={oneDark}
-            language={language || "text"}
-            PreTag="div"
-            customStyle={{
-              margin: 0,
-              borderRadius: 0,
-              padding: "1rem",
-              fontSize: "0.875rem",
-              lineHeight: "1.5",
-            }}
-            {...props}
-          >
-            {displayCode}
-          </SyntaxHighlighter>
+          <Suspense fallback={<pre className="m-0 overflow-x-auto p-4 text-sm">{displayCode}</pre>}>
+            <SyntaxHighlighter
+              language={language || "text"}
+              PreTag="div"
+              customStyle={{
+                margin: 0,
+                borderRadius: 0,
+                padding: "1rem",
+                fontSize: "0.875rem",
+                lineHeight: "1.5",
+              }}
+              {...props}
+            >
+              {displayCode}
+            </SyntaxHighlighter>
+          </Suspense>
         </motion.div>
 
         {/* Gradient fade overlay when collapsed */}
@@ -968,16 +964,36 @@ export default function MarkdownRenderer({
   // raw JSON/DSL doesn't flash as a code block; render a placeholder instead.
   const { main, tail } = splitStreamingTail(streaming ? content : "")
   const renderContent = streaming ? main : content
+  const containsMath = /(^|[^\\])\$\$|\\(?:\(|\[|begin\{)/.test(renderContent)
+  const [mathPlugins, setMathPlugins] = useState<typeof import("../lib/markdownMath") | null>(null)
+
+  // Keep remark-math, rehype-katex and the KaTeX stylesheet out of the initial
+  // bundle. A plain Markdown response never needs them; import them once when
+  // the content actually contains block or escaped math syntax.
+  useEffect(() => {
+    if (!containsMath || mathPlugins) return
+    let cancelled = false
+    void import("../lib/markdownMath").then((module) => {
+      if (!cancelled) setMathPlugins(module)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [containsMath, mathPlugins])
 
   // Plugin lists are static — memoize them so the components map below keeps
   // a stable identity across streaming deltas (see note there).
   const remarkPlugins: import("unified").PluggableList = useMemo(
-    () => [remarkGfm, [remarkMath, { singleDollarTextMath: false }]],
-    [],
+    () => mathPlugins
+      ? [remarkGfm, mathPlugins.getRemarkMathPlugin()]
+      : [remarkGfm],
+    [mathPlugins],
   )
   const rehypePlugins: import("unified").PluggableList = useMemo(
-    () => [[rehypeKatex, { throwOnError: false, strict: false }]],
-    [],
+    () => mathPlugins
+      ? [mathPlugins.getRehypeKatexPlugin()]
+      : [],
+    [mathPlugins],
   )
 
   // Live streaming flag via ref: the components map is memoized below so that
@@ -1051,13 +1067,15 @@ export default function MarkdownRenderer({
       const calloutType = parseCalloutType(className, props.node?.data?.meta)
       if (calloutType) {
         return (
-          <CalloutBox
-            type={calloutType}
-            sources={sources}
-            onSuggestionClick={onSuggestionClick}
-          >
-            {code}
-          </CalloutBox>
+          <Suspense fallback={<StreamingFencePlaceholder label="callout" />}>
+            <CalloutBox
+              type={calloutType}
+              sources={sources}
+              onSuggestionClick={onSuggestionClick}
+            >
+              {code}
+            </CalloutBox>
+          </Suspense>
         )
       }
       // ```tree → file tree

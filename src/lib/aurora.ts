@@ -142,14 +142,25 @@ export function createAuroraRenderer(
   if (!ctx) return { start: () => {}, stop: () => {}, destroy: () => {} }
 
   const parent = canvas.parentElement
-  const reduceMotion =
-    window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  const motionQuery = window.matchMedia?.("(prefers-reduced-motion: reduce)")
+  let reduceMotion = Boolean(motionQuery?.matches || document.documentElement.classList.contains("reduce-motion"))
+  const device = navigator as Navigator & {
+    deviceMemory?: number
+    connection?: { saveData?: boolean }
+  }
+  const lowPower = Boolean(
+    (device.deviceMemory !== undefined && device.deviceMemory <= 4)
+      || navigator.hardwareConcurrency <= 4
+      || device.connection?.saveData,
+  )
 
   let raf = 0
   let running = false
   let fadingOut = false
+  let suspended = false
   let fade = 0
   let lastNow = 0
+  let lastPaint = 0
   let t0 = 0
   const FADE = 0.45 // seconds for the whole effect to fade in/out
   let w = 0
@@ -219,8 +230,8 @@ export function createAuroraRenderer(
     // Vertical: rays spaced roughly every 62px across the box width.
     const n =
       mode === "radial"
-        ? Math.max(16, Math.round(360 / 14))
-        : Math.max(12, Math.round(w / 62))
+        ? Math.max(lowPower ? 12 : 16, Math.round(360 / (lowPower ? 18 : 14)))
+        : Math.max(lowPower ? 8 : 12, Math.round(w / (lowPower ? 78 : 62)))
     spacing = mode === "radial" ? 360 / n : w / n
     rays = []
     for (let i = 0; i < n; i++) {
@@ -234,7 +245,7 @@ export function createAuroraRenderer(
 
   const resize = () => {
     if (!parent) return
-    dpr = Math.min(window.devicePixelRatio || 1, 1.5)
+    dpr = Math.min(window.devicePixelRatio || 1, lowPower ? 1.15 : 1.5)
     w = parent.clientWidth
     h = parent.clientHeight
     canvas.width = Math.max(1, Math.round(w * dpr))
@@ -376,8 +387,11 @@ export function createAuroraRenderer(
 
   const loop = (now: number) => {
     raf = requestAnimationFrame(loop)
+    const frameInterval = lowPower ? 1000 / 24 : 1000 / 30
+    if (lastPaint && now - lastPaint < frameInterval) return
     const dt = Math.min(0.1, (now - lastNow) / 1000)
     lastNow = now
+    lastPaint = now
     const t = (now - t0) / 1000
     if (fadingOut) {
       fade = Math.max(0, fade - dt / FADE)
@@ -398,6 +412,7 @@ export function createAuroraRenderer(
   }
 
   const refreshTheme = () => {
+    reduceMotion = Boolean(motionQuery?.matches || document.documentElement.classList.contains("reduce-motion"))
     dark = isDarkTheme()
     dim = dark ? 1 : 0.85
     composite = dark ? "lighter" : "source-over"
@@ -432,8 +447,47 @@ export function createAuroraRenderer(
     themeObserver = null
   }
 
+  const handleVisibilityChange = () => {
+    if (document.hidden) {
+      suspended = running
+      if (raf) cancelAnimationFrame(raf)
+      raf = 0
+      return
+    }
+    if (!running || !suspended) return
+    suspended = false
+    refreshTheme()
+    if (reduceMotion) {
+      fade = 1
+      draw(7)
+      return
+    }
+    lastNow = performance.now()
+    lastPaint = 0
+    raf = requestAnimationFrame(loop)
+  }
+
+  const handleMotionChange = () => {
+    refreshTheme()
+    if (!running) return
+    if (reduceMotion) {
+      if (raf) cancelAnimationFrame(raf)
+      raf = 0
+      fade = 1
+      draw(7)
+    } else if (!document.hidden && !raf) {
+      lastNow = performance.now()
+      lastPaint = 0
+      raf = requestAnimationFrame(loop)
+    }
+  }
+
+  document.addEventListener("visibilitychange", handleVisibilityChange)
+  motionQuery?.addEventListener?.("change", handleMotionChange)
+
   const stop = () => {
     if (!running) return
+    suspended = false
     if (reduceMotion || !raf) {
       // No animation loop (reduced motion): blank immediately.
       running = false
@@ -452,6 +506,10 @@ export function createAuroraRenderer(
       running = true
       fadingOut = false
       refreshTheme()
+      if (document.hidden) {
+        suspended = true
+        return
+      }
       if (reduceMotion) {
         fade = 1
         draw(7) // static frame for prefers-reduced-motion
@@ -473,6 +531,8 @@ export function createAuroraRenderer(
       fade = 0
       ctx.clearRect(0, 0, canvas.width, canvas.height)
       if (themeObserver) themeObserver.disconnect()
+      document.removeEventListener("visibilitychange", handleVisibilityChange)
+      motionQuery?.removeEventListener?.("change", handleMotionChange)
       if (themeTimer) {
         clearTimeout(themeTimer)
         themeTimer = 0

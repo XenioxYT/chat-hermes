@@ -43,11 +43,11 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import UsagePanel from "./UsagePanel"
 import FilePreviewPanel from "./FilePreviewPanel"
 import type { PreviewFile } from "./FilePreviewPanel"
 import { Download, FileJson, FileText as FileTextIcon } from "lucide-react"
 
+const UsagePanel = lazy(() => import("./UsagePanel"))
 const ArtifactRenderer = lazy(() => import("./ArtifactRenderer"))
 import type { ArtifactRendererHandle } from "./ArtifactRenderer"
 const ConnectionsDataPanel = lazy(() => import("./connections/ConnectionsDataPanel"))
@@ -269,7 +269,6 @@ export default function ChatPage({
   const [isStreaming, setIsStreaming] = useState(false)
   const isStreamingRef = useRef(false)
   const resumingStreamsRef = useRef<Set<string>>(new Set())
-  const sendT0Ref = useRef(0)
   // Session that owns the currently running stream (set when a send/resume
   // starts, cleared when the stream ends). Lets the user start a new chat or
   // switch sessions mid-stream: the streaming placeholder only renders in
@@ -404,7 +403,7 @@ export default function ChatPage({
   useEffect(() => {
     if (pendingSessionId) {
       setActiveSessionId(pendingSessionId)
-      loadMessages(pendingSessionId, "select-pending")
+      loadMessages(pendingSessionId)
       // Update URL hash
       window.history.replaceState(
         null,
@@ -421,7 +420,7 @@ export default function ChatPage({
     const found = sessions.find((s) => s.session_id === defaultSessionId)
     if (found) {
       setActiveSessionId(found.session_id)
-      loadMessages(found.session_id, "select-default")
+      loadMessages(found.session_id)
       window.history.replaceState(
         null,
         "",
@@ -441,7 +440,7 @@ export default function ChatPage({
       if (!resolved) return
       setSessions((current) => [resolved, ...current.filter((session) => session.session_id !== resolved.session_id)])
       setActiveSessionId(resolved.session_id)
-      loadMessages(resolved.session_id, "select-default")
+      loadMessages(resolved.session_id)
       window.history.replaceState(null, "", `#session=${defaultSessionId.slice(0, 12)}`)
     }).catch(() => {
       // The normal first-page load remains usable if the direct lookup fails.
@@ -570,9 +569,8 @@ export default function ChatPage({
     void loadSessions({ reset: true, search })
   }, [loadSessions])
 
-  const loadMessages = async (sessionId: string, source: string = "unknown") => {
+  const loadMessages = async (sessionId: string) => {
     try {
-      console.log(`[LOADMSG] loading latest page from="${source}" session=${sessionId.slice(-12)}`)
       const page = await fetchMessagePage(sessionId, { limit: 10 })
       messagesBySession.set(sessionId, page.messages)
       messagePageBySessionRef.current.set(sessionId, {
@@ -637,7 +635,7 @@ export default function ChatPage({
   const loadNewerMessages = useCallback(async (sessionId: string) => {
     const pageState = messagePageBySessionRef.current.get(sessionId)
     if (!pageState?.newest) {
-      await loadMessages(sessionId, "poll-initial")
+      await loadMessages(sessionId)
       return
     }
     const page = await fetchMessagePage(sessionId, { limit: 10, after: pageState.newest })
@@ -663,27 +661,28 @@ export default function ChatPage({
     return () => container.removeEventListener("scroll", onScroll)
   }, [loadOlderMessages, scrollContainerRef])
 
-  const loadModelInfo = async (sessionId?: string) => {
-    try {
-      setModelLoading(true)
-      const info = await fetchModelInfo(sessionId)
+  const loadModelInfo = useCallback(async (sessionId?: string) => {
+    setModelLoading(true)
+    const [modelResult, reasoningResult] = await Promise.allSettled([
+      fetchModelInfo(sessionId),
+      fetchReasoningInfo(sessionId),
+    ])
+    if (modelResult.status === "fulfilled") {
+      const info = modelResult.value
       setCurrentModel(info.current_model)
       setCurrentProvider(info.current_provider)
       setCurrentProviderLabel(info.current_provider_label)
       setProviders(info.providers)
-    } catch (err) {
-      console.error("[ModelSelector] Failed to load model info:", err)
-    } finally {
-      setModelLoading(false)
+    } else {
+      console.error("[ModelSelector] Failed to load model info:", modelResult.reason)
     }
-    try {
-      const reasoning = await fetchReasoningInfo(sessionId)
-      setCurrentReasoning(reasoning.level)
-    } catch (err) {
-      console.error("[ReasoningSelector] Failed to load reasoning info:", err)
+    if (reasoningResult.status === "fulfilled") {
+      setCurrentReasoning(reasoningResult.value.level)
+    } else {
+      console.error("[ReasoningSelector] Failed to load reasoning info:", reasoningResult.reason)
     }
-  }
-
+    setModelLoading(false)
+  }, [])
   const handleReasoningChange = useCallback(async (level: ReasoningLevel) => {
     if (reasoningChanging) return
     try {
@@ -700,13 +699,8 @@ export default function ChatPage({
   }, [activeSessionId, reasoningChanging])
 
   useEffect(() => {
-    // Load model info in a separate effect so it doesn't delay chat rendering
-    void loadModelInfo()
-  }, [])
-
-  useEffect(() => {
     if (activeSessionId) void loadModelInfo(activeSessionId)
-  }, [activeSessionId])
+  }, [activeSessionId, loadModelInfo])
 
   // ── Toast auto-dismiss ──────────────────────────────────────────────
   useEffect(() => {
@@ -731,10 +725,7 @@ export default function ChatPage({
     lastCheckedTsRef.current = Date.now() / 1000
 
     sessionPollRef.current = setInterval(async () => {
-      if (isStreamingRef.current) {
-        console.log(`[POLL] skip — still streaming at t=${performance.now().toFixed(0)}ms`)
-        return
-      }
+      if (isStreamingRef.current) return
       // Grace period after streaming ends: skip loadMessages for 5s to avoid
       // replacing the locally-committed message with a DB fetch, which causes
       // a visible jump/pop. The local commit already has the authoritative
@@ -742,15 +733,12 @@ export default function ChatPage({
       // not post-stream reconciliation.
       const sinceStreamEnd = performance.now() - streamingEndedAtRef.current
       if (streamingEndedAtRef.current > 0 && sinceStreamEnd < 5000) {
-        console.log(`[POLL] skip — grace period (${(5 - sinceStreamEnd / 1000).toFixed(1)}s remaining)`)
         return
       }
       const since = lastCheckedTsRef.current
       try {
         const result = await checkSession(sessionId, since)
-        console.log(`[POLL] tick t=${performance.now().toFixed(0)}ms isStreaming=${isStreamingRef.current} has_new=${result.has_new} since=${since} last_timestamp=${result.last_timestamp} has_new_type=${typeof result.has_new}`)
         if (result.has_new && result.last_timestamp) {
-          console.log(`[POLL] has_new=true at t=${performance.now().toFixed(0)}ms — fetching newer page`)
           lastCheckedTsRef.current = result.last_timestamp
           await loadNewerMessages(sessionId)
         } else if (result.last_timestamp) {
@@ -773,7 +761,7 @@ export default function ChatPage({
     setActiveSessionId(sessionId)
     setError(null)
     if (!messagesBySession.has(sessionId)) {
-      loadMessages(sessionId, "select-session")
+      loadMessages(sessionId)
     } else {
       requestAnimationFrame(() => onContent())
     }
@@ -821,7 +809,11 @@ export default function ChatPage({
     const session = { session_id: activeSessionId, title: sessionTitle }
     setExportMenuOpen(false)
     if (format === "markdown") {
-      const md = sessionToMarkdown(session, msgs.map((m) => ({ role: m.role, content: m.content, created_at: m.created_at })))
+      const md = sessionToMarkdown(session, msgs.map((m) => ({
+        role: m.role,
+        content: m.content,
+        created_at: new Date(m.timestamp).getTime() / 1000,
+      })))
       downloadBlob(`${activeSessionId}.md`, md, "text/markdown")
     } else {
       const json = JSON.stringify(
@@ -907,19 +899,10 @@ export default function ChatPage({
 
   const handleStreamEvent = (event: StreamEvent) => {
     const content = event.content || ""
-    const evtT0 = performance.now()
-    if (event.type === "typing") {
-      console.log(`[TTFT-stream] typing event received at t=${(evtT0 - sendT0Ref.current).toFixed(0)}ms`)
-    }
-    if (event.type === "status") {
-      console.log(`[TTFT-stream] status="${event.status}" event received at t=${(evtT0 - sendT0Ref.current).toFixed(0)}ms`)
-    }
-    // Issue 3 debug: track done event
     if (event.type === "done") {
       if (event.message_created_at) {
         streamingCursorCreatedAtRef.current = event.message_created_at
       }
-      console.log("[FINALIZE] done event received, session:", event.session_id, "msgId:", event.message_id, "createdAt:", event.message_created_at)
     }
     // Set message_id from the first event that has one, then never
     // change it. Stable ID means the streaming placeholder and finalized
@@ -952,9 +935,6 @@ export default function ChatPage({
                 interactions: [...streamingToolCallsRef.current],
                 blocks: [...streamingBlocksRef.current],
               })
-              console.log(
-                `[SSE RESP] SAVED variant #${streamingVariantsRef.current.length} len=${prevContent.length} think_len=${streamingThinkingRef.current.length}`,
-              )
             }
             // Start a fresh *response-text* segment only. Reasoning, ordered
             // reasoning/tool blocks, and tool-call history describe the whole
@@ -970,20 +950,13 @@ export default function ChatPage({
           // the streaming placeholder's React key never changes. Changing it
           // would cause AnimatePresence to animate the old key out and the
           // new key in, making both visible simultaneously (= message split).
-          console.log(
-            `[SSE RESP] ${isNewSegment ? "NEW" : "APPEND"} prev=${streamingContentRef.current.length - content.length} added=${content.length} new=${streamingContentRef.current.length} msg_id=${(event.message_id || "-").slice(-12)}`,
-          )
         }
         setStreamingDisplay(streamingContentRef.current)
         onContent()
         break
       case "replace":
         {
-          const prevLen = streamingContentRef.current.length
           streamingContentRef.current = content
-          console.log(
-            `[SSE REPL] SET    prev=${prevLen} new=${content.length} final=${event.final} msg_id=${(event.message_id || "-").slice(-12)}`,
-          )
         }
         setStreamingDisplay(streamingContentRef.current)
         onContent()
@@ -1165,24 +1138,18 @@ export default function ChatPage({
 
   async function resumeLiveStream(sessionId: string) {
     if (isStreamingRef.current || resumingStreamsRef.current.has(sessionId)) {
-      console.log(`[RESUME] skip — isStreaming=${isStreamingRef.current} alreadyResuming=${resumingStreamsRef.current.has(sessionId)} session=${sessionId.slice(-12)}`)
       return
     }
 
     resumingStreamsRef.current.add(sessionId)
-    const resumeT0 = performance.now()
-    console.log(`[RESUME] entered for session=${sessionId.slice(-12)} at t=${resumeT0.toFixed(0)}ms`)
     resetStreamingBuffers()
     setLoading(true)
     updateStreamingState(true)
     streamingSessionIdRef.current = sessionId
 
     try {
-      console.log(`[RESUME] calling streamSession at t=${performance.now().toFixed(0)}ms`)
       const { attached } = await streamSession(sessionId, handleStreamEvent)
-      console.log(`[RESUME] streamSession returned attached=${attached} at t=${performance.now().toFixed(0)}ms delta=${(performance.now() - resumeT0).toFixed(0)}ms`)
       if (!attached) {
-        console.log(`[RESUME] no live stream to attach to — exiting at t=${performance.now().toFixed(0)}ms`)
         return
       }
 
@@ -1270,10 +1237,6 @@ export default function ChatPage({
   const handleSend = useCallback(async (files: File[] = []) => {
     const text = input.trim()
     if ((!text && files.length === 0) || (loading && !isStreamingRef.current)) return
-
-    const sendT0 = performance.now()
-    sendT0Ref.current = sendT0
-    console.log(`[TTFT-handleSend t0] handleSend invoked`)
 
     // If the agent is currently streaming, send as a /steer command
     if (isStreamingRef.current) {
@@ -1403,10 +1366,7 @@ export default function ChatPage({
     // Always scroll to bottom when user sends — don't rely on sticky state
     scrollToBottom()
 
-    console.log(`[TTFT-handleSend] pre-send UI update took ${(performance.now() - sendT0).toFixed(0)}ms, now calling sendMessage()`)
-
     try {
-      const t_await_msg = performance.now()
       const returnedSessionId = await sendMessage(
         text,
         currentSessionId,
@@ -1423,10 +1383,6 @@ export default function ChatPage({
           onReconnecting: () => setToast({ text: "Connection lost — reconnecting…", variant: "info" }),
         },
       )
-      const t_post_stream = performance.now()
-      console.log(`[TTFT-handleSend] sendMessage() returned at t=${t_post_stream.toFixed(0)}ms (took ${(t_post_stream - sendT0).toFixed(0)}ms total)`)
-      console.log(`[STREAM-FINAL] SSE stream finished at t=${t_post_stream.toFixed(0)}ms, msg_id=${(streamingMessageIdRef.current || '-').slice(-12)}, starting post-stream commit`)
-
       const finalSessionId = returnedSessionId || currentSessionId || ""
 
       // If the server assigned a different session ID, migrate all messages
@@ -1452,10 +1408,6 @@ export default function ChatPage({
 
       const finalContent = streamingContentRef.current
       const finalThinking = streamingThinkingRef.current
-
-      console.log(
-        `[SSE FINAL] content_len=${finalContent.length} thinking_len=${finalThinking.length} interactions=${streamingInteractionsRef.current.length} saved_variants=${streamingVariantsRef.current.length} preview=«${finalContent.slice(0, 120).replace(/\n/g, "\\n")}»`,
-      )
 
       if (finalContent || finalThinking || streamingInteractionsRef.current.length > 0) {
         const sessionMessages = messagesBySession.get(finalSessionId) || []
@@ -1493,12 +1445,6 @@ export default function ChatPage({
             ]
           }
         }
-        if (responseVariants) {
-          console.log(
-            `[SSE VARS] ${responseVariants.length} variants: sizes=${responseVariants.map(v => v.content.length).join(",")}`,
-          )
-        }
-
         const assistantMessage: ChatMessage = {
           role: "assistant",
           content: finalContent,
@@ -1548,9 +1494,6 @@ export default function ChatPage({
             loadingOlder: false,
           })
         }
-        const localCommitT = performance.now()
-        console.log(`[STREAM-FINAL] Local message committed at t=${localCommitT.toFixed(0)}ms msg_id=${(assistantMessage.id || '-').slice(-12)} content_len=${finalContent.length} think_len=${finalThinking.length} interactions=${streamingInteractionsRef.current.length} variants=${responseVariants?.length || 0}`)
-
         // CRITICAL: Clear streaming state BEFORE forceUpdate. If we don't,
         // the streaming placeholder (id: "streaming") is still appended to
         // allDisplayMessages because isStreamingRef is still true, creating
@@ -1584,16 +1527,14 @@ export default function ChatPage({
         setActiveSessionId(finalSessionId)
       }
 
-      const t_loadSessions = performance.now()
       await loadSessions({ reset: true })
-      console.log(`[TTFT-handleSend] loadSessions() took ${(performance.now() - t_loadSessions).toFixed(0)}ms`)
 
       // Update URL hash with the session ID fragment
       const sid = finalSessionId || currentSessionId
       if (sid) {
         window.history.replaceState(null, "", `#session=${sid.slice(0, 12)}`)
       }
-      console.log(`[STREAM-FINAL] handleSend complete at t=${performance.now().toFixed(0)}ms — poll will fire in ~3s or sooner`)
+
     } catch (err: any) {
       const errorMsg =
         err instanceof Error ? err.message : "Failed to send message"
@@ -1728,7 +1669,7 @@ export default function ChatPage({
     if (activeSessionId !== targetSessionId) {
       setActiveSessionId(targetSessionId)
       if (!messagesBySession.has(targetSessionId)) {
-        loadMessages(targetSessionId, "bookmark-jump")
+        loadMessages(targetSessionId)
       }
     }
     // Defer the scroll target until after the session switch + render
@@ -2561,7 +2502,7 @@ export default function ChatPage({
                 onModelChange={handleModelChange}
                 modelChanging={modelChanging}
                 modelLoading={modelLoading}
-                modelsReady={!modelLoading && !!currentModel}
+                onModelPickerOpen={() => void loadModelInfo(activeSessionId || undefined)}
                 currentReasoning={currentReasoning}
                 onReasoningChange={handleReasoningChange}
                 reasoningChanging={reasoningChanging}
@@ -2690,11 +2631,13 @@ export default function ChatPage({
 
       <AnimatePresence>
         {showUsagePanel && (
-          <UsagePanel
-            key={usagePanelDefaultTab}
-            defaultTab={usagePanelDefaultTab}
-            onClose={() => setShowUsagePanel(false)}
-          />
+          <Suspense fallback={<div className="fixed inset-0 z-50 flex items-center justify-center bg-background/60 text-sm text-muted-foreground">Loading usage…</div>}>
+            <UsagePanel
+              key={usagePanelDefaultTab}
+              defaultTab={usagePanelDefaultTab}
+              onClose={() => setShowUsagePanel(false)}
+            />
+          </Suspense>
         )}
       </AnimatePresence>
     </div>

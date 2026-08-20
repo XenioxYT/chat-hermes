@@ -1,15 +1,18 @@
-import { useEffect, useRef, useState } from "react"
+import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import { motion, AnimatePresence } from "framer-motion"
 import { BarChart3, Brain, Bug, Cable, Palette, Users, X } from "lucide-react"
 import { Tabs, TabsContent } from "./ui/tabs"
 import { cn } from "../lib/utils"
-import ConnectionsTab from "./connections/ConnectionsTab"
-import AppearanceTab from "./connections/AppearanceTab"
-import DevTab from "./connections/DevTab"
-import MemoryTab from "./MemoryTab"
-import UsagePanel from "./UsagePanel"
-import { UserManagementBody } from "./UserManagementDialog"
 import { getStoredUser } from "../api/client"
+
+const ConnectionsTab = lazy(() => import("./connections/ConnectionsTab"))
+const AppearanceTab = lazy(() => import("./connections/AppearanceTab"))
+const DevTab = lazy(() => import("./connections/DevTab"))
+const MemoryTab = lazy(() => import("./MemoryTab"))
+const UserManagementBody = lazy(() =>
+  import("./UserManagementDialog").then((module) => ({ default: module.UserManagementBody })),
+)
+const UsagePanel = lazy(() => import("./UsagePanel"))
 
 
 interface SettingsPageProps {
@@ -151,26 +154,28 @@ export default function SettingsPage({ open, onClose }: SettingsPageProps) {
 
                 {/* Tab content */}
                 <div className="flex-1 overflow-y-auto px-6 py-4 scroll-container">
-                  <TabsContent value="connections" className="mt-0">
-                    <ConnectionsTab />
-                  </TabsContent>
-                  <TabsContent value="appearance" className="mt-0">
-                    <AppearanceTab onClose={onClose} />
-                  </TabsContent>
-                  <TabsContent value="usage" className="mt-0">
-                    <UsagePanel embedded defaultTab="overview" onClose={onClose} />
-                  </TabsContent>
-                  {isAdmin && (
-                    <TabsContent value="users" className="mt-0">
-                      {user && <UserManagementBody currentUserId={user.user_id} />}
+                  <Suspense fallback={<div className="py-12 text-center text-sm text-muted-foreground">Loading settings…</div>}>
+                    <TabsContent value="connections" className="mt-0">
+                      <ConnectionsTab />
                     </TabsContent>
-                  )}
-                  <TabsContent value="dev" className="mt-0">
-                    <DevTab />
-                  </TabsContent>
-                  <TabsContent value="memory" className="mt-0 flex h-full flex-col">
-                    <MemoryTab />
-                  </TabsContent>
+                    <TabsContent value="appearance" className="mt-0">
+                      <AppearanceTab onClose={onClose} />
+                    </TabsContent>
+                    <TabsContent value="usage" className="mt-0">
+                      <UsagePanel embedded defaultTab="overview" onClose={onClose} />
+                    </TabsContent>
+                    {isAdmin && (
+                      <TabsContent value="users" className="mt-0">
+                        {user && <UserManagementBody currentUserId={user.user_id} />}
+                      </TabsContent>
+                    )}
+                    <TabsContent value="dev" className="mt-0">
+                      <DevTab />
+                    </TabsContent>
+                    <TabsContent value="memory" className="mt-0 flex h-full flex-col">
+                      <MemoryTab />
+                    </TabsContent>
+                  </Suspense>
                 </div>
               </div>
             </Tabs>

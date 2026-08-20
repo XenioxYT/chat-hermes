@@ -40,7 +40,7 @@ import MarkdownRenderer from "./MarkdownRenderer"
 import type { Source } from "@/lib/sources"
 import { orderSourcesByCitations } from "@/lib/sources"
 import ReasoningMarkdown from "./ReasoningMarkdown"
-import type { ChatAttachment, ChatInteraction, ChatMessage, MessageExtras, ResponseVariant, SubagentRun, TodoItem } from "../api/client"
+import type { ChatAttachment, ChatInteraction, ChatMessage, MessageExtras, ResponseVariant, TodoItem } from "../api/client"
 import { authedFileUrl, fetchMessageExtras, localMediaUrl, mediaFileUrl } from "../api/client"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -282,19 +282,12 @@ function parseMediaMarkers(content: string): MediaSegment[] {
     const path = urlPrefix + pathBase
     if (!path) continue
 
-    // Determine which pattern matched
-    const fullMatch = match[0]
-    const markerType = fullMatch.startsWith("MEDIA:") ? "MEDIA:" : "emoji"
-
     // Text segment before this marker
     if (match.index > lastIndex) {
       const text = content.slice(lastIndex, match.index).trim()
       if (text) segments.push({ type: "text", content: text })
     }
     segments.push({ type: "media", content: "", path })
-    console.log(
-      `[MEDIA] Marker: ${JSON.stringify(fullMatch)} (type: ${markerType}) → path: ${path}`,
-    )
     lastIndex = match.index + match[0].length
   }
 
@@ -1246,6 +1239,8 @@ const ThinkingDisclosure = React.memo(function ThinkingDisclosure({
   elapsedMs,
   startTimeMs,
   hasThinking = false,
+  hasInteractions = false,
+  hasBlocks = false,
   thinkingLoading = false,
   onOpenThinking,
 }: {
@@ -1260,6 +1255,9 @@ const ThinkingDisclosure = React.memo(function ThinkingDisclosure({
   startTimeMs?: number
   /** Thinking exists server-side but is not loaded yet (lazy /extras). */
   hasThinking?: boolean
+  /** Rich activity exists server-side but is not loaded yet. */
+  hasInteractions?: boolean
+  hasBlocks?: boolean
   thinkingLoading?: boolean
   /** Called when the user first opens the disclosure. */
   onOpenThinking?: () => void
@@ -1355,6 +1353,8 @@ const ThinkingDisclosure = React.memo(function ThinkingDisclosure({
   const hasContent = Boolean(
     thinking.trim() ||
     hasThinking ||
+    hasInteractions ||
+    hasBlocks ||
     interactions?.some((interaction) => interaction.kind === "tool_call") ||
     blocks?.some((block) => block?.type === "text" && block?.content?.trim()),
   )
@@ -2230,7 +2230,23 @@ function MessageRow({
     // The streaming placeholder (id "streaming", or a real id that isn't
     // persisted yet in Chat mode) has no server-side message — never
     // lazy-load extras for it (404). Real ids only, after streaming ends.
-    if (extrasRef.current || extrasLoading || !sessionId || !message.id || isStreaming || message.id === "streaming") return
+    const needsVariants = variantCount > 1 && !variants
+    const needsRichFields = Boolean(
+      (message.has_thinking && !message.thinking) ||
+      (message.has_interactions && !message.interactions) ||
+      (message.has_blocks && !message.blocks) ||
+      (message.has_sources && !message.sources) ||
+      (message.has_subagents && !message.subagents),
+    )
+    if (
+      extrasRef.current ||
+      extrasLoading ||
+      !sessionId ||
+      !message.id ||
+      isStreaming ||
+      message.id === "streaming" ||
+      (!needsVariants && !needsRichFields)
+    ) return
     setExtrasLoading(true)
     try {
       const data = await fetchMessageExtras(sessionId, message.id)
@@ -2241,7 +2257,7 @@ function MessageRow({
     } finally {
       setExtrasLoading(false)
     }
-  }, [sessionId, message.id, extrasLoading])
+  }, [sessionId, message.id, extrasLoading, isStreaming, message.has_thinking, message.thinking, message.has_interactions, message.interactions, message.has_blocks, message.blocks, message.has_sources, message.sources, message.has_subagents, message.subagents, variantCount, variants])
   const [variantIndex, setVariantIndex] = useState(() =>
     variantCount > 1 ? variantCount - 1 : 0
   )
@@ -2259,13 +2275,12 @@ function MessageRow({
   const loadedVariants = extras?.responseVariants ?? variants
   const activeVariant = loadedVariants && loadedVariants.length > 1 ? loadedVariants[variantIndex] : null
   const displayContent = activeVariant ? activeVariant.content : message.content
-  const displayThinking =
-    message.thinking ?? (message.has_thinking ? extras?.thinking ?? "" : "")
+  const displayThinking = message.thinking || extras?.thinking || ""
   const displayInteractions =
     activeVariant && activeVariant.interactions
       ? activeVariant.interactions
-      : message.interactions
-  const displayBlocks = (message as any).blocks
+      : extras?.interactions ?? message.interactions
+  const displayBlocks = extras?.blocks ?? message.blocks
 
   const parsed = useMemo(
     () => extractThinking(displayContent, displayThinking),
@@ -2304,7 +2319,8 @@ function MessageRow({
   // the text (cited sources first, by citation number; uncited after). Kept
   // raw while streaming — citation set isn't final until the message commits,
   // and the panel only renders when streaming finishes anyway.
-  const rawSources = (message as any).sources as Source[] | undefined
+  const rawSources = (extras?.sources ?? message.sources) as Source[] | undefined
+  const subagents = extras?.subagents ?? message.subagents
   const orderedSources = useMemo(() => {
     if (isStreaming || !rawSources?.length) return rawSources
     return orderSourcesByCitations(rawSources, textOnlyContent)
@@ -2371,12 +2387,14 @@ function MessageRow({
           <ThinkingDisclosure
             thinking={parsed.thinking}
             streaming={isStreaming}
-            interactions={message.interactions}
+            interactions={displayInteractions}
             blocks={displayBlocks}
             truncated={message.reasoningTruncated}
             elapsedMs={thoughtElapsedMs}
             startTimeMs={startTimeMs}
             hasThinking={Boolean(message.has_thinking) && !message.thinking}
+            hasInteractions={Boolean(message.has_interactions) && !message.interactions}
+            hasBlocks={Boolean(message.has_blocks) && !message.blocks}
             thinkingLoading={extrasLoading}
             onOpenThinking={loadExtras}
           />
@@ -2414,9 +2432,18 @@ function MessageRow({
               <SourcesPanel sources={orderedSources} />
             </div>
           )}
+          {!isStreaming && message.has_sources && !rawSources?.length && !extras && (
+            <button
+              type="button"
+              onClick={() => void loadExtras()}
+              className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-border/50 bg-card/40 px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            >
+              <Globe className="size-3.5" />
+              {extrasLoading ? "Loading sources…" : "Show sources"}
+            </button>
+          )}
           {/* ── Subagent activity panel ── */}
           {(() => {
-            const subagents = (message as any).subagents as SubagentRun[] | undefined
             if (!subagents || subagents.length === 0) return null
             // Inline collapsible panel for both streaming and completed messages,
             // mirroring how SourcesPanel renders inline under the message.
@@ -2426,6 +2453,16 @@ function MessageRow({
               </div>
             )
           })()}
+          {!isStreaming && message.has_subagents && !subagents?.length && !extras && (
+            <button
+              type="button"
+              onClick={() => void loadExtras()}
+              className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-border/50 bg-card/40 px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            >
+              <Layers className="size-3.5" />
+              {extrasLoading ? "Loading delegated work…" : "Show delegated work"}
+            </button>
+          )}
           <div className="mt-2 flex items-center gap-2">
             <span className="text-xs text-muted-foreground/60">{formatTime(message.timestamp)}</span>
             <MessageActions message={{ ...message, content: textOnlyContent }} onEdit={onEdit} onDelete={onDelete} onBookmark={onBookmark} isBookmarked={message.bookmarked} />

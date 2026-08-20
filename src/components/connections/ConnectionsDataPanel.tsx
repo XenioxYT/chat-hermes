@@ -201,9 +201,9 @@ export default function ConnectionsDataPanel({ onClose }: { onClose: () => void 
       const calConn = connForTab(group, "calendar")
       const driveConn = connForTab(group, "drive")
       const tasksConn = connForTab(group, "tasks")
-      if (emailConn) fetchers.push(fetchConnectionEmails(emailConn.id).then((d) => { setEmails(d.items || []); setEmailNextPageToken(d.next_page_token || "") }).catch((e: unknown) => setEmails([]) || console.error(e)))
-      if (driveConn) fetchers.push(fetchConnectionDrive(driveConn.id).then((d) => { setDrive(d.items || []); setDriveNextPageToken(d.next_page_token || "") }).catch((e: unknown) => setDrive([]) || console.error(e)))
-      if (tasksConn) fetchers.push(fetchConnectionTasks(tasksConn.id).then((d) => setTasks(d)).catch((e: unknown) => setTasks([]) || console.error(e)))
+      if (emailConn) fetchers.push(fetchConnectionEmails(emailConn.id).then((d) => { setEmails(d.items || []); setEmailNextPageToken(d.next_page_token || "") }).catch((e: unknown) => { setEmails([]); console.error(e) }))
+      if (driveConn) fetchers.push(fetchConnectionDrive(driveConn.id).then((d) => { setDrive(d.items || []); setDriveNextPageToken(d.next_page_token || "") }).catch((e: unknown) => { setDrive([]); console.error(e) }))
+      if (tasksConn) fetchers.push(fetchConnectionTasks(tasksConn.id).then((d) => setTasks(d)).catch((e: unknown) => { setTasks([]); console.error(e) }))
       try {
         await Promise.all(fetchers)
       } catch {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { motion, AnimatePresence } from "framer-motion"
 import {
   Bot,
@@ -18,7 +18,7 @@ import { cn } from "@/lib/utils"
 import MessageList from "./MessageList"
 import MessageInput from "./MessageInput"
 import SlashCommandMenu from "./SlashCommandMenu"
-import UsagePanel from "./UsagePanel"
+
 import { useAutoScroll } from "../hooks/useAutoScroll"
 import type {
   ChatInteraction,
@@ -49,6 +49,8 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { useThemeSettings } from "./theme/ThemeProvider"
 import { Alert, AlertDescription } from "@/components/ui/alert"
+
+const UsagePanel = lazy(() => import("./UsagePanel"))
 
   // ── Command panel configurations ──────────────────────────────────────────
 
@@ -556,32 +558,24 @@ export default function ChatConversation() {
             // NOTE: streamingMessageIdRef.current is NOT updated here — same
             // fix as ChatPage.tsx. See ChatPage.tsx line 731 for full rationale.
             // streamingMessageIdRef.current = event.message_id || streamingMessageIdRef.current
-            console.log(
-              `[SSE RESP] ${isNewSegment ? "NEW" : "APPEND"} prev=${streamingContentRef.current.length - content.length} added=${content.length} new=${streamingContentRef.current.length} msg_id=${(event.message_id || "-").slice(-12)}`,
-            )
+
           }
           setStreamingDisplay(streamingContentRef.current)
           onContent()
           break
         case "replace":
-          {
-            const prevLen = streamingContentRef.current.length
-            streamingContentRef.current = content
-            console.log(
-              `[SSE REPL] SET    prev=${prevLen} new=${content.length} final=${event.final} msg_id=${(event.message_id || "-").slice(-12)}`,
-            )
+        {
+          streamingContentRef.current = content
+
           }
           setStreamingDisplay(streamingContentRef.current)
           onContent()
           break
         case "thinking":
         case "reasoning":
-          {
-            const wasEmpty = !streamingThinkingRef.current
-            streamingThinkingRef.current += content
-            if (wasEmpty && content.trim()) {
-              console.log(`[SSE THNK] FIRST chunk len=${content.length} total=${streamingThinkingRef.current.length}`)
-            }
+        {
+          streamingThinkingRef.current += content
+
           }
           setStreamingThinking(streamingThinkingRef.current)
           {
@@ -831,9 +825,7 @@ export default function ChatConversation() {
         const finalInteractions = streamingInteractionsRef.current
         const finalBlocks = streamingBlocksRef.current
 
-        console.log(
-          `[SSE FINAL] content_len=${finalContent.length} thinking_len=${finalThinking.length} interactions=${finalInteractions.length} saved_variants=${streamingVariantsRef.current.length} preview=«${finalContent.slice(0, 120).replace(/\n/g, "\\n")}»`,
-        )
+
 
         if (finalContent || finalThinking || finalInteractions.length > 0 || streamingSubagentsRef.current.size > 0) {
           const ttftTiming = getLastTtftTiming()
@@ -855,11 +847,7 @@ export default function ChatConversation() {
               },
             ]
           }
-          if (responseVariants) {
-            console.log(
-              `[SSE VARS] ${responseVariants.length} variants: sizes=${responseVariants.map(v => v.content.length).join(",")}`,
-            )
-          }
+
           const assistantMessage: ConversationMessage = {
             role: "assistant",
             content: finalContent,
@@ -1291,7 +1279,6 @@ export default function ChatConversation() {
             onModelChange={handleModelChange}
             modelChanging={modelChanging}
             modelLoading={modelLoading}
-            modelsReady={!modelLoading && !!currentModel}
           />
         </div>
       </div>
@@ -1322,7 +1309,9 @@ export default function ChatConversation() {
               >
                 <X className="size-4" />
               </button>
-              <UsagePanel onClose={() => setShowUsagePanel(false)} />
+              <Suspense fallback={<div className="py-12 text-center text-sm text-muted-foreground">Loading usage…</div>}>
+                <UsagePanel onClose={() => setShowUsagePanel(false)} />
+              </Suspense>
             </motion.div>
           </motion.div>
         )}

@@ -252,6 +252,24 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const saveSequenceRef = useRef(0)
   const lastPatchRef = useRef<Partial<UserSettings> | null>(null)
 
+  useEffect(() => {
+    const root = document.documentElement
+    const device = navigator as Navigator & {
+      deviceMemory?: number
+      connection?: { saveData?: boolean }
+    }
+    const lowPower = Boolean(
+      (device.deviceMemory !== undefined && device.deviceMemory <= 4)
+        || navigator.hardwareConcurrency <= 4
+        || device.connection?.saveData,
+    )
+    root.dataset.performance = lowPower ? "lite" : "full"
+    applyBlurStrength(settingsRef.current.blurStrength, settingsRef.current.blurOverrides)
+    return () => {
+      delete root.dataset.performance
+    }
+  }, [])
+
   const enqueueSave = useCallback((patch: Partial<UserSettings>) => {
     const sequence = ++saveSequenceRef.current
     lastPatchRef.current = patch

@@ -28,7 +28,7 @@ interface MessageInputProps {
   onModelChange?: (provider: string, model: string) => void
   modelChanging?: boolean
   modelLoading?: boolean
-  modelsReady?: boolean
+  onModelPickerOpen?: () => void
   currentReasoning?: ReasoningLevel
   onReasoningChange?: (level: ReasoningLevel) => void
   reasoningChanging?: boolean
@@ -47,7 +47,7 @@ export default function MessageInput({
   onModelChange,
   modelChanging = false,
   modelLoading = false,
-  modelsReady = true,
+  onModelPickerOpen,
   currentReasoning = "medium",
   onReasoningChange,
   reasoningChanging = false,
@@ -171,8 +171,7 @@ export default function MessageInput({
     setFiles([])
   }
 
-  const modelsBlocking = !modelsReady && !isStreaming
-  const canSend = (value.trim().length > 0 || files.length > 0) && (!loading || isStreaming) && !modelsBlocking
+  const canSend = (value.trim().length > 0 || files.length > 0) && (!loading || isStreaming)
   const canStop = isStreaming
   const hasTextOrFiles = value.trim().length > 0 || files.length > 0
 
@@ -244,8 +243,8 @@ export default function MessageInput({
             onChange={(e) => onChange(e.target.value)}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
-            placeholder={modelsBlocking ? "Loading model..." : "Write a message..."}
-            disabled={(loading && !isStreaming) || modelsBlocking}
+            placeholder="Write a message..."
+            disabled={loading && !isStreaming}
             rows={1}
             className="message-input-field max-h-48 min-h-10 w-full resize-none bg-transparent px-2 py-1.5 text-sm leading-6 text-foreground outline-none placeholder:text-muted-foreground/50 disabled:opacity-40"
           />
@@ -293,6 +292,7 @@ export default function MessageInput({
                 modelChanging={modelChanging}
                 displayModel={displayModel}
                 onModelChange={(provider, model) => onModelChange?.(provider, model)}
+                onOpen={onModelPickerOpen}
               />
 
               <ReasoningPicker

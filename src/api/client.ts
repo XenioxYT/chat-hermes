@@ -39,6 +39,11 @@ export interface ChatMessage {
   /** True when a reasoning trace exists server-side but is not in this payload
    *  (lazy-loaded via fetchMessageExtras on disclosure open). */
   has_thinking?: boolean
+  /** Rich fields are omitted from paginated history and fetched as one extras payload. */
+  has_interactions?: boolean
+  has_blocks?: boolean
+  has_sources?: boolean
+  has_subagents?: boolean
   /** True while this message is still receiving SSE events. UI-only. */
   streaming?: boolean
   attachments?: ChatAttachment[]
@@ -51,7 +56,7 @@ export interface ChatMessage {
   /** Chronologically-ordered blocks for streaming — text + tool_call segments */
   blocks?: any[]
   sources?: Array<{title?: string; url?: string; favicon?: string; snippet?: string}>
-  token_usage?: {input?: number; output?: number; total?: number; cost?: number; input_tokens?: number; output_tokens?: number; total_tokens?: number; estimated_cost_usd?: number; duration_ms?: number}
+  token_usage?: {input?: number; output?: number; total?: number; cost?: number; input_tokens?: number; output_tokens?: number; total_tokens?: number; estimated_cost_usd?: number; duration_ms?: number; tps?: number}
   bookmarked?: boolean
   /** Model name used for this response */
   model?: string
@@ -172,7 +177,7 @@ export interface Source {
 
 /** SSE event received from the streaming response */
 export interface StreamEvent {
-  type: "typing" | "response" | "replace" | "thinking" | "reasoning" | "interaction" | "status" | "done" | "error" | "media" | "sources_update" | "system_toast" | "subagent"
+  type: "typing" | "response" | "replace" | "thinking" | "reasoning" | "interaction" | "status" | "todos" | "done" | "error" | "media" | "sources_update" | "system_toast" | "subagent"
   content?: string
   session_id?: string
   message_id?: string
@@ -180,6 +185,7 @@ export interface StreamEvent {
   message_created_at?: number
   final?: boolean
   interaction?: ChatInteraction
+  todos?: TodoItem[]
   status?: string
   /** Path to a media file (for type: "media" events) */
   path?: string
@@ -273,6 +279,12 @@ export interface ReasoningInfo {
   model: string
   levels: Array<"off" | "low" | "medium" | "high" | "xhigh" | "max">
 }
+
+const BOOT_METADATA_CACHE_TTL_MS = 45_000
+const modelInfoCache = new Map<string, { expiresAt: number; value: ModelInfo }>()
+const modelInfoRequests = new Map<string, Promise<ModelInfo>>()
+const reasoningInfoCache = new Map<string, { expiresAt: number; value: ReasoningInfo }>()
+const reasoningInfoRequests = new Map<string, Promise<ReasoningInfo>>()
 
 /** Response from POST /api/model */
 export interface SetModelResponse {
@@ -506,14 +518,12 @@ export async function reconnectToLiveStream(
   const maxAttempts = options.maxAttempts ?? backoff.length
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const delay = backoff[Math.min(attempt, backoff.length - 1)]
-    console.log(`[RECONNECT] attempt ${attempt + 1}/${maxAttempts} session=${sessionId.slice(-12)} delay=${delay}ms`)
     await reconnectDelay(delay)
     try {
       const { attached, sawDone } = await streamSession(sessionId, onEvent, {
         onReconnect: options.onReconnect,
       })
       if (sawDone) {
-        console.log(`[RECONNECT] attempt ${attempt + 1}/${maxAttempts} — stream completed`)
         return "completed"
       }
       if (!attached) {
@@ -522,10 +532,8 @@ export async function reconnectToLiveStream(
         // the poll's DB fetch (which dedupes by message id) shows the
         // complete message instead of a stuck partial commit.
         options.onReconnect?.()
-        console.log(`[RECONNECT] attempt ${attempt + 1}/${maxAttempts} — no live stream server-side`)
         return "no-live-stream"
       }
-      console.log(`[RECONNECT] attempt ${attempt + 1}/${maxAttempts} — reconnected but dropped again`)
     } catch (err) {
       if (err instanceof ChatError && err.status === 401) {
         clearToken()
@@ -579,9 +587,6 @@ export async function sendMessage(
   let t_first_reasoning: number | null = null
   let t_first_response: number | null = null
   let t_done: number | null = null
-  let firstEventType: string | null = null
-
-  console.log("[TTFT t0=" + (performance.now() - t0).toFixed(1) + "] Sending message (session=" + (sessionId || "new") + ', text="' + message.slice(0, 50) + '")')
 
   const channel = isMobileApp() ? "mobile" : "web"
 
@@ -640,7 +645,6 @@ export async function sendMessage(
   }
 
   t_headers = performance.now()
-  console.log(`[TTFT t0→headers: ${(t_headers - t0).toFixed(1)}ms] HTTP ${response.status} received`)
 
   if (!response.ok) {
     if (response.status === 401) {
@@ -704,35 +708,20 @@ export async function sendMessage(
         try {
           const event: StreamEvent = JSON.parse(jsonStr)
 
-          // ---- [SSE] Event tracking: skip reasoning/typing spam, log first only ----
-          const evtNow = performance.now()
-          const cLen = event.content ? event.content.length : 0
-          if (event.type !== "reasoning" && event.type !== "typing") {
-            console.log(
-              `[SSE] t=${(evtNow - t0).toFixed(0)}ms type=${event.type.padEnd(12)} c_len=${String(cLen).padStart(5)} msg_id=${(event.message_id || "-").slice(-12)}`,
-            )
-          }
-
           // ---- TTFT: track first events ----
           const now = performance.now()
           if (t_first_event === null) {
             t_first_event = now
-            firstEventType = event.type
-            console.log(`[TTFT t0→first_event: ${(t_first_event - t0).toFixed(1)}ms] type="${event.type}"`)
           }
           if (event.type === "reasoning" && t_first_reasoning === null) {
             t_first_reasoning = now
-            console.log(`[TTFT t0→first_reasoning: ${(t_first_reasoning - t0).toFixed(1)}ms]`)
           }
           if ((event.type === "response" || event.type === "replace") && t_first_response === null) {
             t_first_response = now
-            console.log(`[TTFT t0→first_response: ${(t_first_response - t0).toFixed(1)}ms] "${(event.content || "").slice(0, 40)}"`)
           }
           if (event.type === "done") {
             sawDone = true
             t_done = now
-            console.log(`[TTFT t0→done: ${(t_done - t0).toFixed(1)}ms] msgId=${event.message_id} abs_t=${now.toFixed(0)}ms`)
-            console.log(`[TTFT SUMMARY] headers=${(t_headers! - t0).toFixed(0)}ms | first_event(${firstEventType})=${(t_first_event! - t0).toFixed(0)}ms | first_reasoning=${t_first_reasoning ? (t_first_reasoning - t0).toFixed(0) : "N/A"}ms | first_response=${t_first_response ? (t_first_response - t0).toFixed(0) : "N/A"}ms | done=${(t_done - t0).toFixed(0)}ms`)
             // Expose TTFT timing to the UI
             try {
               setLastTtftTiming({
@@ -744,15 +733,6 @@ export async function sendMessage(
                 total_duration_ms: Math.round((t_done - t0)),
               })
             } catch {}
-          }
-
-          // Debug: log key events for interactive features
-          if (event.type === "interaction" && event.interaction) {
-            console.log(`📡 SSE interaction: kind=${event.interaction.kind} id=${event.interaction.id} title="${event.interaction.title}" controls=${event.interaction.controls.map(c => c.label).join(",")}`)
-          } else if (event.type === "sources_update") {
-            console.log(`📡 SSE sources_update: ${event.sources?.length || 0} sources`)
-          } else if (event.type === "done") {
-            console.log(`📡 SSE done: session=${event.session_id} msgId=${event.message_id}`)
           }
 
           // Capture the session_id from the response if provided
@@ -873,13 +853,6 @@ export async function streamSession(
         try {
           const evt = JSON.parse(jsonStr) as StreamEvent
           if (evt.type === "done") sawDone = true
-          // ---- [SSE] Event tracking: skip reasoning/typing spam ----
-          const cLen = evt.content ? evt.content.length : 0
-          if (evt.type !== "reasoning" && evt.type !== "typing") {
-            console.log(
-              `[SSE] type=${evt.type.padEnd(12)} c_len=${String(cLen).padStart(5)} msg_id=${(evt.message_id || "-").slice(-12)}`,
-            )
-          }
           onEvent?.(evt)
         } catch {
           console.warn("Failed to parse SSE event:", jsonStr)
@@ -908,7 +881,6 @@ export async function sendCommand(
   const token = getToken()
   if (!token) throw new ChatError("Not authenticated", 401)
 
-  console.log("[SENDCMD] POST /api/command:", JSON.stringify({ message: message.slice(0, 80), session_id: sessionId }))
   const res = await fetch(`${API_BASE}/api/command`, {
     method: "POST",
     headers: {
@@ -919,10 +891,8 @@ export async function sendCommand(
   })
   if (!res.ok) {
     const body = await res.text().catch(() => "")
-    console.log("[SENDCMD] Response:", res.status, body.slice(0, 200))
     throw new ChatError(`sendCommand failed: ${res.status} ${body.slice(0, 100)}`, res.status)
   }
-  console.log("[SENDCMD] OK —", res.status)
 }
 
 /** Fetch one page of conversation sessions. */
@@ -978,10 +948,14 @@ export async function fetchMessagePage(
   return apiRequest<MessagePage>(`/api/sessions/${sessionId}/messages?${params}`)
 }
 
-/** Lazy-loaded per-message extras: reasoning trace + response variants. */
+/** Rich fields fetched only when a persisted message's disclosure is opened. */
 export interface MessageExtras {
   thinking: string
   responseVariants: ResponseVariant[]
+  interactions: ChatInteraction[]
+  blocks: any[]
+  sources: Array<{title?: string; url?: string; favicon?: string; snippet?: string}>
+  subagents: SubagentRun[]
 }
 
 export async function fetchMessageExtras(
@@ -1048,10 +1022,22 @@ export async function deleteSession(sessionId: string): Promise<void> {
  * Pass sessionId to get session-accurate model info (after switches).
  */
 export async function fetchModelInfo(sessionId?: string): Promise<ModelInfo> {
+  const cacheKey = sessionId || "global"
+  const cached = modelInfoCache.get(cacheKey)
+  if (cached && cached.expiresAt > Date.now()) return cached.value
+  const pending = modelInfoRequests.get(cacheKey)
+  if (pending) return pending
   const path = sessionId
     ? `/api/model?session_id=${encodeURIComponent(sessionId)}`
     : "/api/model"
-  return apiRequest<ModelInfo>(path)
+  const request = apiRequest<ModelInfo>(path)
+    .then((value) => {
+      modelInfoCache.set(cacheKey, { value, expiresAt: Date.now() + BOOT_METADATA_CACHE_TTL_MS })
+      return value
+    })
+    .finally(() => modelInfoRequests.delete(cacheKey))
+  modelInfoRequests.set(cacheKey, request)
+  return request
 }
 
 /**
@@ -1062,27 +1048,43 @@ export async function setModel(
   model: string,
   sessionId?: string,
 ): Promise<SetModelResponse> {
-  return apiRequest<SetModelResponse>("/api/model", {
+  const response = await apiRequest<SetModelResponse>("/api/model", {
     method: "POST",
     body: JSON.stringify({ provider, model, session_id: sessionId }),
   })
+  modelInfoCache.clear()
+  return response
 }
 
 export async function fetchReasoningInfo(sessionId?: string): Promise<ReasoningInfo> {
+  const cacheKey = sessionId || "global"
+  const cached = reasoningInfoCache.get(cacheKey)
+  if (cached && cached.expiresAt > Date.now()) return cached.value
+  const pending = reasoningInfoRequests.get(cacheKey)
+  if (pending) return pending
   const path = sessionId
     ? `/api/reasoning?session_id=${encodeURIComponent(sessionId)}`
     : "/api/reasoning"
-  return apiRequest<ReasoningInfo>(path)
+  const request = apiRequest<ReasoningInfo>(path)
+    .then((value) => {
+      reasoningInfoCache.set(cacheKey, { value, expiresAt: Date.now() + BOOT_METADATA_CACHE_TTL_MS })
+      return value
+    })
+    .finally(() => reasoningInfoRequests.delete(cacheKey))
+  reasoningInfoRequests.set(cacheKey, request)
+  return request
 }
 
 export async function setReasoning(
   level: ReasoningInfo["level"],
   sessionId?: string,
 ): Promise<ReasoningInfo & { status: string; message?: string }> {
-  return apiRequest<ReasoningInfo & { status: string; message?: string }>("/api/reasoning", {
+  const response = await apiRequest<ReasoningInfo & { status: string; message?: string }>("/api/reasoning", {
     method: "POST",
     body: JSON.stringify({ level, session_id: sessionId || "" }),
   })
+  reasoningInfoCache.clear()
+  return response
 }
 
 /**
@@ -1377,13 +1379,6 @@ export async function sendChatMessage(
   if (!token) {
     throw new ChatError("Not authenticated", 401)
   }
-
-  const t0 = performance.now()
-  console.log(
-    `[CHAT] Sending (conv=${
-      conversationId || "new"
-    }, text="${message.slice(0, 50)}")`,
-  )
 
   const channel = isMobileApp() ? "mobile" : "web"
 

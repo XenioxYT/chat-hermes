@@ -251,8 +251,10 @@ export function effectiveBlurPx(key: BlurSurface, master: number, overrides: Blu
 export function applyBlurStrength(px: number, overrides: BlurOverrides = {}): void {
   const master = Math.min(100, Math.max(0, Number.isFinite(px) ? px : DEFAULT_BLUR_STRENGTH))
   const root = rootElement()
+  const performanceScale = root.dataset.performance === "lite" ? 0.65 : 1
   for (const layer of BLUR_LAYERS) {
-    root.style.setProperty(layer.variable, `${effectiveBlurPx(layer.key, master, overrides)}px`)
+    const effective = effectiveBlurPx(layer.key, master, overrides)
+    root.style.setProperty(layer.variable, `${Math.round(effective * performanceScale)}px`)
   }
 }
 

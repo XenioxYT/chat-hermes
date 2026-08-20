@@ -749,12 +749,6 @@ function PerfChart({ perf }: { perf: PerfRecord[] }) {
   const models = Array.from(new Set(perf.map((p) => p.model)))
   const ttftGradId = useMemo(() => nextGradId("ttft-grad"), [perf])
 
-  // Debug: log perf data
-  useEffect(() => {
-    const validTps = perf.filter((p) => p.tps >= 0)
-    console.log("[PerfChart] perf records:", perf.length, "models:", models, "valid TPS:", validTps.length)
-  }, [perf, models])
-
   // Filter valid TTFT records
   const ttftPerf = perf.filter((p) => p.ttft_ms >= 0).slice(-60)
 

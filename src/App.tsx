@@ -1,16 +1,19 @@
-import { useCallback, useEffect, useState } from "react"
-import { AnimatePresence, motion } from "framer-motion"
+import { lazy, Suspense, useCallback, useEffect, useState } from "react"
+import { AnimatePresence, MotionConfig, motion } from "framer-motion"
 import LoginPage from "./components/LoginPage"
 import ChatPage from "./components/ChatPage"
-import SettingsPage from "./components/SettingsPage"
 import LegalPage from "./components/LegalPage"
 import { isLoggedIn } from "./api/client"
 import { useModelMetaInit } from "./api/modelsDev"
+import { useThemeSettings } from "./components/theme/ThemeProvider"
+
+const SettingsPage = lazy(() => import("./components/SettingsPage"))
 
 export default function App() {
   const [loggedIn, setLoggedIn] = useState(isLoggedIn)
   const [pendingSessionId, setPendingSessionId] = useState<string | null>(null)
   const [showSettings, setShowSettings] = useState(false)
+  const { reducedMotion } = useThemeSettings()
 
   // Prime the Models.dev API cache on startup
   useModelMetaInit()
@@ -48,36 +51,44 @@ export default function App() {
   }
 
   if (!loggedIn) {
-    return <LoginPage onLoginSuccess={handleAuthChange} />
+    return (
+      <MotionConfig reducedMotion={reducedMotion ? "always" : "user"}>
+        <LoginPage onLoginSuccess={handleAuthChange} />
+      </MotionConfig>
+    )
   }
 
   return (
-    <div className="flex h-dvh flex-col bg-background text-foreground">
-      {/* ── Content ─────────────────────────────────────────────────── */}
-      <div className="flex-1 overflow-hidden">
-        <AnimatePresence mode="wait">
-          <motion.div
-            key="workspace"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2, ease: "easeOut" }}
-            className="h-full"
-          >
-            <ChatPage
-              pendingSessionId={pendingSessionId}
-              onSessionOpened={handleSessionOpened}
-              onToggleSettings={() => setShowSettings((v) => !v)}
-            />
-          </motion.div>
-        </AnimatePresence>
-      </div>
+    <MotionConfig reducedMotion={reducedMotion ? "always" : "user"}>
+      <div className="flex h-dvh flex-col bg-background text-foreground">
+        {/* ── Content ─────────────────────────────────────────────────── */}
+        <div className="flex-1 overflow-hidden">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key="workspace"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2, ease: "easeOut" }}
+              className="h-full"
+            >
+              <ChatPage
+                pendingSessionId={pendingSessionId}
+                onSessionOpened={handleSessionOpened}
+                onToggleSettings={() => setShowSettings((v) => !v)}
+              />
+            </motion.div>
+          </AnimatePresence>
+        </div>
 
-      {/* Settings overlay */}
-      <SettingsPage
-        open={showSettings}
-        onClose={() => setShowSettings(false)}
-      />
-    </div>
+        {/* Settings overlay */}
+        <Suspense fallback={null}>
+          <SettingsPage
+            open={showSettings}
+            onClose={() => setShowSettings(false)}
+          />
+        </Suspense>
+      </div>
+    </MotionConfig>
   )
 }

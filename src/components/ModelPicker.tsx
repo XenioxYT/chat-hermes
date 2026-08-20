@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } fr
 import { createPortal } from "react-dom"
 import { AnimatePresence, motion } from "framer-motion"
 import { Check, ChevronDown, ChevronRight, Zap, Cpu, Search, Eye, Sparkles, Code, Star, Clock, Loader2 } from "lucide-react"
-import { canonicalModelProviderSlug, getModelMetaFor, shortModelId, useModelMeta } from "../api/modelsDev"
+import { canonicalModelProviderSlug, getModelMetaFor, refreshModelMeta, shortModelId, useModelMeta } from "../api/modelsDev"
 
 interface ProviderSection {
   slug: string
@@ -20,6 +20,7 @@ interface ModelPickerProps {
   modelChanging: boolean
   displayModel: string
   onModelChange: (provider: string, model: string) => void
+  onOpen?: () => void
 }
 
 interface DropdownPos {
@@ -117,6 +118,7 @@ export function ModelPicker({
   modelChanging,
   displayModel,
   onModelChange,
+  onOpen,
 }: ModelPickerProps) {
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState<DropdownPos | null>(null)
@@ -192,7 +194,13 @@ export function ModelPicker({
     ))
   }, [])
 
-  const openDropdown = () => { calcPos(); setSearch(""); setOpen(true) }
+  const openDropdown = () => {
+    void refreshModelMeta()
+    onOpen?.()
+    calcPos()
+    setSearch("")
+    setOpen(true)
+  }
 
   useEffect(() => {
     if (!open) return
