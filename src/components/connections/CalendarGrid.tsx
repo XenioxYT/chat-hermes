@@ -200,13 +200,13 @@ export default function CalendarGrid({ connectionId }: CalendarGridProps) {
                       "flex min-h-[96px] flex-col gap-1 rounded-lg border border-border/40 p-1.5 text-left transition-colors hover:bg-accent/30",
                     )}
                   >
-                    <span className={cn("text-[9px] font-medium", isToday ? "text-primary" : "text-muted-foreground/70")}>
+                    <span className={cn("text-[9px] font-medium", isToday ? "text-accent-text" : "text-muted-foreground/70")}>
                       {DAY_NAMES[d.getDay()]} {d.getDate()}
                     </span>
                     {dayEvents.slice(0, 3).map((ev) => (
                       <span
                         key={ev.id}
-                        className="truncate rounded bg-primary/10 px-1 py-0.5 text-[8px] leading-tight text-primary"
+                        className="truncate rounded bg-primary/10 px-1 py-0.5 text-[8px] leading-tight text-accent-text"
                         title={ev.summary || ev.subject}
                       >
                         {eventTimeLabel(ev.start)}{eventTimeLabel(ev.start) ? " " : ""}{ev.summary || ev.subject}
@@ -270,13 +270,13 @@ export default function CalendarGrid({ connectionId }: CalendarGridProps) {
                     isToday ? "border-primary/50 bg-primary/5" : "border-border/40",
                   )}
                 >
-                  <span className={cn("text-[9px] font-medium", isToday ? "text-primary" : "text-muted-foreground/70")}>
+                  <span className={cn("text-[9px] font-medium", isToday ? "text-accent-text" : "text-muted-foreground/70")}>
                     {d.getDate()}
                   </span>
                   {dayEvents.slice(0, 2).map((ev) => (
                     <span
                       key={ev.id}
-                      className="truncate rounded bg-primary/10 px-1 py-0.5 text-[8px] leading-tight text-primary"
+                      className="truncate rounded bg-primary/10 px-1 py-0.5 text-[8px] leading-tight text-accent-text"
                       title={ev.summary || ev.subject}
                     >
                       {eventTimeLabel(ev.start)}{eventTimeLabel(ev.start) ? " " : ""}{ev.summary || ev.subject}
@@ -332,7 +332,7 @@ function CalendarToolbar({
             onClick={() => setMode(m)}
             className={cn(
               "rounded px-1.5 py-0.5 text-[9px] font-medium capitalize transition-colors",
-              mode === m ? "bg-primary/15 text-primary" : "text-muted-foreground/60 hover:text-muted-foreground",
+              mode === m ? "bg-primary/15 text-accent-text" : "text-muted-foreground/60 hover:text-muted-foreground",
             )}
           >
             {m}

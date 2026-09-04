@@ -2181,7 +2181,7 @@ export default function ChatPage({
                   size="icon-sm"
                   onClick={toggleSearch}
                   title="Search messages (Ctrl+Shift+F)"
-                  className={cn(showSearch && "text-primary")}
+                  className={cn(showSearch && "text-accent-text")}
                 >
                   <Search className="size-3.5" />
                 </Button>
@@ -2201,7 +2201,7 @@ export default function ChatPage({
               size="icon-sm"
               onClick={() => setShowConnectionsPanel((v) => !v)}
               title="Connections data"
-              className={cn(showConnectionsPanel && "text-primary")}
+              className={cn(showConnectionsPanel && "text-accent-text")}
             >
               <Cable className="size-4" />
             </Button>
@@ -2223,7 +2223,7 @@ export default function ChatPage({
                 title="Activity and automations"
                 className="relative"
               >
-                <Zap className={cn("size-4", activityUnread > 0 && "text-primary")} />
+                <Zap className={cn("size-4", activityUnread > 0 && "text-accent-text")} />
                 {activityUnread > 0 && (
                   <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-primary" aria-label={`${activityUnread} unread activity items`} />
                 )}
@@ -2501,7 +2501,7 @@ export default function ChatPage({
                   ) : toast.variant === "warning" ? (
                     <AlertCircle className="size-4 shrink-0 text-amber-500" />
                   ) : (
-                    <Info className="size-4 shrink-0 text-primary" />
+                    <Info className="size-4 shrink-0 text-accent-text" />
                   )}
                   <p className="text-sm text-foreground/90">{toast.text}</p>
                 </div>
@@ -2613,7 +2613,7 @@ export default function ChatPage({
               />
               <div className="flex items-center justify-between gap-2 border-b border-border/70 px-4 py-2">
                 <div className="flex min-w-0 items-center gap-2">
-                  <Play className="size-4 shrink-0 text-primary" />
+                  <Play className="size-4 shrink-0 text-accent-text" />
                   <span
                     className="truncate text-sm font-medium text-foreground"
                     title={sidebarArtifact.title ?? "Untitled artifact"}

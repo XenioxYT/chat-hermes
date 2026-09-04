@@ -5,8 +5,8 @@ import type { StepItem, StepStatus, StepsSpec } from "@/lib/stepsSpec"
 type StepsTimelineMode = "steps" | "timeline"
 
 const STATUS_STYLES: Record<StepStatus, { marker: string; text: string }> = {
-  done: { marker: "border-primary bg-primary text-primary-foreground", text: "text-primary" },
-  current: { marker: "border-primary/70 bg-primary/10 text-primary", text: "text-primary" },
+  done: { marker: "border-primary bg-primary text-accent-text-foreground", text: "text-accent-text" },
+  current: { marker: "border-primary/70 bg-primary/10 text-accent-text", text: "text-accent-text" },
   pending: { marker: "border-border bg-muted text-muted-foreground", text: "text-muted-foreground" },
   failed: { marker: "border-destructive/60 bg-destructive/10 text-destructive", text: "text-destructive" },
   blocked: { marker: "border-destructive/45 bg-destructive/10 text-destructive", text: "text-destructive" },
@@ -33,7 +33,7 @@ export default function StepsTimeline({ spec, mode }: { spec: StepsSpec; mode: S
     <div className="my-3 overflow-hidden rounded-xl border border-border/70 bg-card shadow-sm not-prose">
       {(spec.title || spec.description) && (
         <div className="flex items-start gap-2.5 border-b border-border/60 bg-muted/20 px-4 py-3">
-          <Icon className="mt-0.5 size-4 shrink-0 text-primary" />
+          <Icon className="mt-0.5 size-4 shrink-0 text-accent-text" />
           <div className="min-w-0">
             {spec.title && <p className="text-sm font-medium text-foreground">{spec.title}</p>}
             {spec.description && <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{spec.description}</p>}

@@ -29,6 +29,7 @@ const config: Config = {
         destructive: {
           DEFAULT: "var(--destructive)",
           foreground: "var(--destructive-foreground)",
+          text: "var(--destructive-text)",
         },
         muted: {
           DEFAULT: "var(--muted)",
@@ -39,6 +40,7 @@ const config: Config = {
         accent: {
           DEFAULT: "var(--accent)",
           foreground: "var(--accent-foreground)",
+          text: "var(--accent-text)",
         },
         popover: {
           DEFAULT: "var(--popover)",

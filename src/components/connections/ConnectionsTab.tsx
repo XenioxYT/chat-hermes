@@ -557,7 +557,7 @@ export default function ConnectionsTab() {
       >
         <div className="flex items-center gap-3">
           <div className="flex size-9 items-center justify-center rounded-xl bg-primary/10">
-            <Bot className="size-5 text-primary" />
+            <Bot className="size-5 text-accent-text" />
           </div>
           <div className="flex-1 min-w-0">
             <p className="text-sm font-semibold">Connections</p>
@@ -709,7 +709,7 @@ export default function ConnectionsTab() {
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="h-7 gap-1 text-xs text-primary/70"
+                      className="h-7 gap-1 text-xs text-accent-text/70"
                       onClick={() => handleLinkAll(provider.id)}
                       disabled={actionLoading === `link-all-${provider.id}`}
                     >
@@ -887,7 +887,7 @@ export default function ConnectionsTab() {
               <div className="bg-card/20 rounded-lg p-3 space-y-1.5">
                 {INSTRUCTIONS[credModal.providerId]?.steps.map((step, i) => (
                   <p key={i} className="text-[11px] text-muted-foreground flex gap-1.5">
-                    <span className="text-primary/60 shrink-0 mt-px">{i + 1}.</span>
+                    <span className="text-accent-text/60 shrink-0 mt-px">{i + 1}.</span>
                     <span>{step.replace(/\{origin\}/g, origin)}</span>
                   </p>
                 ))}
@@ -899,7 +899,7 @@ export default function ConnectionsTab() {
                         href={url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="text-[10px] text-primary/70 hover:text-primary inline-flex items-center gap-1"
+                        className="text-[10px] text-accent-text/70 hover:text-accent-text inline-flex items-center gap-1"
                       >
                         <ExternalLink className="size-2.5" />
                         {label}
@@ -1013,7 +1013,7 @@ export default function ConnectionsTab() {
           >
             <div className="flex items-center gap-2">
               {toast.type === "success" ? (
-                <Check className="size-4 text-primary" />
+                <Check className="size-4 text-accent-text" />
               ) : (
                 <AlertCircle className="size-4 text-destructive" />
               )}

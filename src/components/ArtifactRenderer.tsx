@@ -75,7 +75,7 @@ function fallbackThemeTokens(theme: "light" | "dark"): Record<string, string> {
     "--muted": dark ? "rgb(25 27 27)" : "rgb(245 245 245)",
     "--muted-foreground": dark ? "rgb(128 128 128)" : "rgb(82 82 82)",
     "--accent": dark ? "rgb(5 63 18)" : "rgb(251 255 252)",
-    "--accent-foreground": dark ? "rgb(254 254 254)" : "rgb(0 181 39)",
+    "--accent-foreground": dark ? "rgb(254 254 254)" : "rgb(0 141 27)",
     "--destructive": dark ? "rgb(255 139 216)" : "rgb(255 80 202)",
     "--destructive-foreground": "rgb(255 255 255)",
     "--border": dark ? "rgb(33 37 37)" : "rgb(234 234 234)",

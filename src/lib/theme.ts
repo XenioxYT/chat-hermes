@@ -214,6 +214,40 @@ function readableForegroundOnMixed(accent: string, percentage: number): string {
     : "oklch(1 0 0)"
 }
 
+/**
+ * Derive an accent shade that passes as TEXT on the theme background (accent
+ * chips, icon tints, inline labels). Full-strength accents land around 3:1 on
+ * the light background, so the shade is stepped darker (light mode) or
+ * brighter (dark mode) until it reaches `target` contrast. Hue is preserved.
+ */
+function readableAccentText(accent: string, target: number): string {
+  const parsed = parseOklch(accent)
+  if (!parsed) return accent
+  const backgroundValue = getComputedStyle(rootElement()).getPropertyValue("--background").trim()
+  const backgroundParsed = parseOklch(backgroundValue)
+  if (!backgroundParsed) return accent
+
+  const backgroundHex = oklchToHex(`${backgroundParsed.L} ${backgroundParsed.C} ${backgroundParsed.H}`)
+  let L = parsed.L
+  if (contrastRatio(oklchToHex(`${L} ${parsed.C} ${parsed.H}`), backgroundHex) >= target) {
+    return `${round3(L)} ${round3(parsed.C)} ${round3(parsed.H)}`
+  }
+  // Move away from the background lightness until the target is met.
+  const direction = L < backgroundParsed.L ? -1 : 1
+  let bestL = L
+  for (let step = 0; step < 18; step += 1) {
+    L += direction * 0.02
+    if (L <= 0.05 || L >= 0.99) break
+    bestL = L
+    if (contrastRatio(oklchToHex(`${L} ${parsed.C} ${parsed.H}`), backgroundHex) >= target) break
+  }
+  return `${round3(bestL)} ${round3(parsed.C)} ${round3(parsed.H)}`
+}
+
+function round3(value: number): string {
+  return String(Math.round(value * 1000) / 1000)
+}
+
 function mixedColour(accent: string, percentage: number, base: string): string {
   return `color-mix(in srgb, ${accent} ${percentage}%, ${base})`
 }
@@ -405,6 +439,10 @@ export function applyAccent(oklch: string): void {
   // readable text for any accent hue.
   root.style.setProperty("--secondary-foreground", readableForegroundOnMixed(accent, dark ? 42 : 8))
   root.style.setProperty("--accent-foreground", readableForegroundOnMixed(accent, dark ? 24 : 8))
+  // Accent used as text (chips, icons, inline labels) must pass 4.5:1 against
+  // the background it renders on, which the raw accent shade does not do in
+  // light mode. Derived per accent so it follows dynamic colour changes.
+  root.style.setProperty("--accent-text", `oklch(${readableAccentText(accent, dark ? 5 : 4.7)})`)
   root.style.setProperty("--sidebar-accent", mixedColour(accent, dark ? 30 : 8, "var(--sidebar)"))
   // The sidebar-accent chip is always a dark tint in dark mode and a light tint
   // in light mode, so its foreground is theme-fixed rather than accent-derived.
@@ -429,6 +467,7 @@ export function resetAccent(): void {
     "--sidebar-primary-foreground",
     "--accent-foreground",
     "--secondary-foreground",
+    "--accent-text",
     "--sidebar-accent-foreground",
     "--accent",
     "--secondary",

@@ -53,7 +53,11 @@ html.reduce-motion .aurora-glow {
     --text-strong: oklch(0.40 0 0);
     --accent: oklch(1.0000 0 0);
     --accent-foreground: oklch(0.6712 0.2168 144.1256);
+    /* Accent shade for TEXT/icons; applyAccent() overrides per active accent. */
+    --accent-text: oklch(0.47 0.18 145);
     --destructive: oklch(0.7106 0.2415 342.3498);
+    /* Text-on-card destructive shade (the fill token is too pale for light bg). */
+    --destructive-text: oklch(0.585 0.226 12);
     --destructive-foreground: oklch(1.0000 0 0);
     --border: oklch(1.0000 0 0);
     --input: oklch(0.9401 0 0);
@@ -111,7 +115,9 @@ html.reduce-motion .aurora-glow {
     --text-strong: oklch(0.76 0 0);
     --accent: oklch(0.3216 0.0929 146.2133);
     --accent-foreground: oklch(0.9970 0 0);
+    --accent-text: oklch(0.72 0.17 145);
     --destructive: oklch(0.7859 0.1660 341.3487);
+    --destructive-text: oklch(0.7859 0.1660 341.3487);
     --destructive-foreground: oklch(1.0000 0 0);
     --border: oklch(0.26 0.006 200);
     --input: oklch(0.22 0.004 200);

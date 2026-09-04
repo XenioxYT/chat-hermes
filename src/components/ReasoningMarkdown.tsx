@@ -81,7 +81,7 @@ export default function ReasoningMarkdown({ content }: { content: string }) {
               href={href}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-primary underline underline-offset-2"
+              className="text-accent-text underline underline-offset-2"
             >
               {children}
             </a>

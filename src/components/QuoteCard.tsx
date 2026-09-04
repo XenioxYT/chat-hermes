@@ -226,7 +226,7 @@ function EmailQuote({ spec }: { spec: QuoteSpec }) {
   if (data.state === "loading") {
     return (
       <div className={`${emailCardClass()} flex items-center gap-2 text-xs text-muted-foreground`}>
-        <Loader2 className="size-4 animate-spin text-primary" />
+        <Loader2 className="size-4 animate-spin text-accent-text" />
         Loading email…
       </div>
     )
@@ -237,7 +237,7 @@ function EmailQuote({ spec }: { spec: QuoteSpec }) {
     return (
       <div className={emailCardClass()}>
         <div className="flex items-center gap-2">
-          <Mail className="size-4 shrink-0 text-primary" />
+          <Mail className="size-4 shrink-0 text-accent-text" />
           <span className="truncate text-sm font-medium text-foreground">{data.subject || "Email"}</span>
         </div>
         {spec.snippet && (
@@ -255,7 +255,7 @@ function EmailQuote({ spec }: { spec: QuoteSpec }) {
   return (
     <div className={emailCardClass()}>
       <div className="flex items-center gap-2">
-        <Mail className="size-4 shrink-0 text-primary" />
+        <Mail className="size-4 shrink-0 text-accent-text" />
         <span className="min-w-0 truncate text-sm font-medium text-foreground" title={data.subject}>
           {data.subject}
         </span>
@@ -294,7 +294,7 @@ function EmailQuote({ spec }: { spec: QuoteSpec }) {
         <DialogContent className="flex max-h-[88vh] flex-col sm:max-w-[min(1500px,92vw)]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-sm">
-              <Mail className="size-4 text-primary" />
+              <Mail className="size-4 text-accent-text" />
               <span className="truncate">{data.subject}</span>
             </DialogTitle>
           </DialogHeader>
@@ -392,7 +392,7 @@ function FileQuote({ spec }: { spec: QuoteSpec }) {
       <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-[min(1500px,92vw)]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-sm">
-            <FileText className="size-4 text-primary" />
+            <FileText className="size-4 text-accent-text" />
             <span className="truncate">{spec.name}</span>
           </DialogTitle>
         </DialogHeader>
@@ -417,7 +417,7 @@ function FileQuote({ spec }: { spec: QuoteSpec }) {
     <div className={quoteCardClass()}>
       {fullscreenDialog}
       <div className="flex items-center gap-2">
-        <FileText className="size-4 shrink-0 text-primary" />
+        <FileText className="size-4 shrink-0 text-accent-text" />
         <span className="min-w-0 truncate text-sm font-medium text-foreground" title={spec.name}>
           {spec.name}
         </span>
@@ -439,7 +439,7 @@ function FileQuote({ spec }: { spec: QuoteSpec }) {
         <button
           type="button"
           onClick={() => setFullscreen(true)}
-          className="mt-1.5 inline-flex items-center gap-1 text-[10px] text-primary hover:underline"
+          className="mt-1.5 inline-flex items-center gap-1 text-[10px] text-accent-text hover:underline"
           title="Open fullscreen"
         >
           <Maximize2 className="size-3" /> View file
@@ -460,7 +460,7 @@ function FileQuote({ spec }: { spec: QuoteSpec }) {
           href={url}
           target="_blank"
           rel="noreferrer"
-          className="no-underline mt-1.5 inline-flex items-center gap-1 text-[10px] text-primary hover:underline"
+          className="no-underline mt-1.5 inline-flex items-center gap-1 text-[10px] text-accent-text hover:underline"
         >
           <ExternalLink className="size-3" /> View file
         </a>

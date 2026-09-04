@@ -49,9 +49,9 @@ export default function SourceCardFence({ spec, sources }: { spec: SourceCardSpe
                   {spec.date}
                 </span>
               )}
-              <ArrowUpRight className="ml-auto size-3.5 text-subtle transition-colors group-hover:text-primary" aria-hidden="true" />
+              <ArrowUpRight className="ml-auto size-3.5 text-subtle transition-colors group-hover:text-accent-text" aria-hidden="true" />
             </div>
-            <p className="mt-2 text-sm font-medium leading-snug text-foreground transition-colors group-hover:text-primary">
+            <p className="mt-2 text-sm font-medium leading-snug text-foreground transition-colors group-hover:text-accent-text">
               {title}
             </p>
             <p className="mt-1 truncate text-[11px] text-muted-foreground/70">{domain}</p>
@@ -62,7 +62,7 @@ export default function SourceCardFence({ spec, sources }: { spec: SourceCardSpe
       {quote && (
         <div className="mx-3.5 mb-3 rounded-xl border border-border/50 bg-background/25 px-3 py-2.5">
           <div className="flex gap-2.5">
-            <Quote className="mt-0.5 size-3.5 shrink-0 text-primary/75" aria-hidden="true" />
+            <Quote className="mt-0.5 size-3.5 shrink-0 text-accent-text/75" aria-hidden="true" />
             <blockquote className="min-w-0 text-xs leading-relaxed text-strong">{quote}</blockquote>
           </div>
         </div>

@@ -18,7 +18,7 @@ export default function LegalPage({ kind }: LegalPageProps) {
             <Bot className="size-4" />
             Xeniox Chat
           </a>
-          <a href="/" className="text-sm font-medium text-primary hover:underline">
+          <a href="/" className="text-sm font-medium text-accent-text hover:underline">
             Back to chat
           </a>
         </div>
@@ -50,7 +50,7 @@ export default function LegalPage({ kind }: LegalPageProps) {
             ))}
 
             <div className="mt-10 border-t border-border/60 pt-6 text-xs text-muted-foreground">
-              <a href="/" className="text-primary hover:underline">Return to Xeniox Chat</a>
+              <a href="/" className="text-accent-text hover:underline">Return to Xeniox Chat</a>
             </div>
           </CardContent>
         </Card>

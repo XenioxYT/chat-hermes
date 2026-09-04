@@ -271,7 +271,7 @@ function MultiPlaceMap({
           >
             <span
               className={cn(
-                "flex size-9 items-center justify-center rounded-full border-2 border-primary-foreground/80 bg-primary text-xs font-bold text-primary-foreground shadow-md transition-transform duration-150 group-hover:scale-125 group-focus-visible:scale-125",
+                "flex size-9 items-center justify-center rounded-full border-2 border-primary-foreground/80 bg-primary text-xs font-bold text-accent-text-foreground shadow-md transition-transform duration-150 group-hover:scale-125 group-focus-visible:scale-125",
                 active && "ring-4 ring-primary/30",
               )}
             >
@@ -288,7 +288,7 @@ function MultiPlaceMap({
               <span className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
                 {rating && (
                   <span className="inline-flex items-center gap-1 font-medium text-foreground">
-                    <Star className="size-3 fill-primary text-primary" aria-hidden="true" />
+                    <Star className="size-3 fill-primary text-accent-text" aria-hidden="true" />
                     {rating}
                     {place.reviewCount !== undefined && <span className="font-normal text-muted-foreground">({place.reviewCount.toLocaleString()} reviews)</span>}
                   </span>
@@ -299,7 +299,7 @@ function MultiPlaceMap({
                   </span>
                 )}
               </span>
-              <span className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-primary">
+              <span className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-accent-text">
                 Open in Google Maps
                 <ExternalLink className="size-3" aria-hidden="true" />
               </span>
@@ -368,7 +368,7 @@ function PlaceList({ places, selectedIndex, onSelect }: { places: MapPlace[]; se
                   <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
                     {rating && (
                       <span className="inline-flex items-center gap-1 font-medium text-foreground">
-                        <Star className="size-3 fill-primary text-primary" aria-hidden="true" />
+                        <Star className="size-3 fill-primary text-accent-text" aria-hidden="true" />
                         {rating}
                         {place.reviewCount !== undefined && <span className="font-normal text-muted-foreground">({place.reviewCount.toLocaleString()})</span>}
                       </span>
@@ -441,7 +441,7 @@ export default function MapEmbed({ spec }: { spec: MapSpec }) {
           className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
           aria-expanded={!collapsed}
         >
-          <div className="mt-0.5 rounded-lg bg-primary/10 p-2 text-primary">
+          <div className="mt-0.5 rounded-lg bg-primary/10 p-2 text-accent-text">
             <Icon className="size-4" aria-hidden="true" />
           </div>
           <div className="min-w-0 flex-1">

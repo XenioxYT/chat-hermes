@@ -375,7 +375,7 @@ export function ModelPicker({
             key={currentModel}
             initial={{ opacity: 0, y: 3 }}
             animate={{ opacity: 1, y: 0 }}
-            className="max-w-[150px] truncate rounded-md bg-primary/10 px-2 py-1 text-[11px] font-semibold text-primary"
+            className="max-w-[150px] truncate rounded-md bg-primary/10 px-2 py-1 text-[11px] font-semibold text-accent-text"
             title={currentModel || displayModel}
           >
             {displayModel}
@@ -450,7 +450,7 @@ export function ModelPicker({
                           {meta?.displayName || shortName}
                         </span>
                         {isActive && (
-                          <Check className="size-[11px] shrink-0 text-primary" />
+                          <Check className="size-[11px] shrink-0 text-accent-text" />
                         )}
                       </div>
                       <div className="mt-0.5 text-[10px] text-muted-foreground/70">
@@ -505,7 +505,7 @@ export function ModelPicker({
                           {meta?.displayName || shortName}
                         </span>
                         {isActive && (
-                          <Check className="size-[11px] shrink-0 text-primary" />
+                          <Check className="size-[11px] shrink-0 text-accent-text" />
                         )}
                       </div>
                       <div className="mt-0.5 text-[10px] text-muted-foreground/70">
@@ -597,7 +597,7 @@ export function ModelPicker({
                           {meta?.displayName || shortName}
                       </span>
                       {isActive && (
-                        <Check className="size-[11px] shrink-0 text-primary" />
+                        <Check className="size-[11px] shrink-0 text-accent-text" />
                       )}
                     </div>
 

@@ -539,9 +539,9 @@ function Table({ children }: { children?: React.ReactNode }) {
                           <span className="min-w-0 truncate">{cell}</span>
                           {sortKey === c ? (
                             sortDir === "asc" ? (
-                              <ChevronUp className="h-3 w-3 shrink-0 text-primary" />
+                              <ChevronUp className="h-3 w-3 shrink-0 text-accent-text" />
                             ) : (
-                              <ChevronDown className="h-3 w-3 shrink-0 text-primary" />
+                              <ChevronDown className="h-3 w-3 shrink-0 text-accent-text" />
                             )
                           ) : (
                             <ArrowUpDown className="h-3 w-3 shrink-0 text-subtle opacity-0 transition-opacity group-hover:opacity-100" />
@@ -555,7 +555,7 @@ function Table({ children }: { children?: React.ReactNode }) {
                               aria-label={filterOpen || query !== "" ? "Hide filter" : "Filter rows"}
                               className={cn(
                                 "shrink-0 rounded-md p-1.5 text-muted-foreground/60 transition-colors hover:bg-muted/30 hover:text-foreground",
-                                (filterOpen || query !== "") && "text-primary hover:text-primary",
+                                (filterOpen || query !== "") && "text-accent-text hover:text-accent-text",
                               )}
                             >
                               <Search className="h-3.5 w-3.5" />
@@ -709,7 +709,7 @@ function Link({
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className="text-primary underline decoration-primary/30 underline-offset-2 transition-colors hover:decoration-primary/70"
+      className="text-accent-text underline decoration-primary/30 underline-offset-2 transition-colors hover:decoration-primary/70"
       {...props}
     >
       {children}
@@ -735,7 +735,7 @@ function TaskListItem({
         type="checkbox"
         checked={checked}
         readOnly
-        className="mt-1 h-4 w-4 rounded border-border bg-muted text-primary"
+        className="mt-1 h-4 w-4 rounded border-border bg-muted text-accent-text"
       />
       <span>{children}</span>
     </li>
@@ -828,7 +828,7 @@ function SuggestionChips({
           title="Add to message box"
           className="group inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/60 bg-card px-3 py-1.5 text-xs font-medium text-foreground/90 shadow-xs transition-colors hover:border-primary/40 hover:bg-accent"
         >
-          <CornerDownRight className="size-3 shrink-0 text-muted-foreground transition-colors group-hover:text-primary" />
+          <CornerDownRight className="size-3 shrink-0 text-muted-foreground transition-colors group-hover:text-accent-text" />
           <span className="truncate">{text}</span>
         </button>
       ))}
@@ -930,7 +930,7 @@ function StreamingFencePlaceholder({ label }: { label: string }) {
 function BlockquotePanel({ children }: { children?: React.ReactNode }) {
   return (
     <blockquote className="not-prose my-3 flex items-start gap-3 rounded-xl border border-input bg-muted px-4 py-3 shadow-sm">
-      <Quote className="mt-0.5 size-4 shrink-0 text-primary/75" aria-hidden="true" />
+      <Quote className="mt-0.5 size-4 shrink-0 text-accent-text/75" aria-hidden="true" />
       <div
         className={cn(
           "min-w-0 flex-1 text-sm leading-relaxed text-foreground/90",

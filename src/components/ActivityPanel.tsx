@@ -93,7 +93,7 @@ function ActivityDetail({
     <div className="mb-4 rounded-xl border border-primary/25 bg-primary/[0.035] p-4" role="region" aria-label="Activity details">
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-2">
-          <FileText className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+          <FileText className="mt-0.5 h-4 w-4 shrink-0 text-accent-text" />
           <div className="min-w-0">
             <p className="text-sm font-semibold">{item.title}</p>
             <p className="mt-1 text-[11px] capitalize text-muted-foreground">{statusLabel(item.status)} · {formatWhen(item.created_at)}</p>
@@ -163,7 +163,7 @@ function ActivityRow({
       <div className="flex items-start gap-3">
         <span className={cn(
           "mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full",
-          failed ? "bg-destructive/12 text-destructive" : "bg-primary/10 text-primary",
+          failed ? "bg-destructive/12 text-destructive" : "bg-primary/10 text-accent-text",
         )}>
           {failed ? <X className="h-4 w-4" /> : <Zap className="h-4 w-4" />}
         </span>
@@ -422,9 +422,9 @@ export default function ActivityPanel({
         <header className="flex items-start justify-between border-b border-border px-5 py-4 sm:px-6">
           <div>
             <div className="flex items-center gap-2">
-              <Zap className="h-4 w-4 text-primary" />
+              <Zap className="h-4 w-4 text-accent-text" />
               <h2 className="text-base font-semibold">Activity</h2>
-              {unread > 0 && <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-semibold text-primary-foreground">{unread}</span>}
+              {unread > 0 && <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-semibold text-accent-text-foreground">{unread}</span>}
             </div>
             <p className="mt-1 text-xs text-muted-foreground">What Hermes is watching, running, and waiting to tell you.</p>
           </div>

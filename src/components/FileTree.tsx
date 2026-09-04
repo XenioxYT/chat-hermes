@@ -70,7 +70,7 @@ const FileTree = memo(function FileTree({ code }: { code: string }) {
             style={{ paddingLeft: row.depth * 18 }}
           >
             {row.isDir ? (
-              <Folder className="size-3.5 shrink-0 text-primary" />
+              <Folder className="size-3.5 shrink-0 text-accent-text" />
             ) : (
               <FileText className="size-3.5 shrink-0 text-muted-foreground" />
             )}

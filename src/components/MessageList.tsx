@@ -583,7 +583,7 @@ function ToolCallBubble({ interaction }: { interaction?: ChatInteraction }) {
           hasDetails ? "cursor-pointer hover:opacity-80" : "cursor-default",
         )}
       >
-        <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[11px] font-medium text-primary">
+        <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[11px] font-medium text-accent-text">
           {toolName}
         </span>
         {argsPreview && (
@@ -1502,7 +1502,7 @@ const ThinkingDisclosure = React.memo(function ThinkingDisclosure({
                 aria-hidden="true"
                 className={cn(
                   "size-4 shrink-0 transition-colors duration-300",
-                  streaming && "text-primary",
+                  streaming && "text-accent-text",
                 )}
               />
               {toolActivity ? (
@@ -1696,7 +1696,7 @@ const TodoDisclosure = React.memo(function TodoDisclosure({
             >
               <LabelIcon
                 aria-hidden="true"
-                className={cn("size-4 shrink-0", streaming && "text-primary")}
+                className={cn("size-4 shrink-0", streaming && "text-accent-text")}
               />
               <span className={cn("min-w-0 truncate", streaming && "thinking-gradient")}>
                 {labelText}
@@ -1748,7 +1748,7 @@ const TodoDisclosure = React.memo(function TodoDisclosure({
                         >
                           <ItemIcon
                             aria-hidden="true"
-                            className={cn("size-4", active && "text-primary")}
+                            className={cn("size-4", active && "text-accent-text")}
                           />
                         </motion.span>
                       </AnimatePresence>
@@ -2247,7 +2247,7 @@ function AttachmentList({ attachments }: { attachments?: ChatAttachment[] }) {
         {isPdf ? (
           <FileText className="size-3 shrink-0 text-destructive/70" />
         ) : isCode ? (
-          <FileCode className="size-3 shrink-0 text-primary/70" />
+          <FileCode className="size-3 shrink-0 text-accent-text/70" />
         ) : (
           <File className="size-3 shrink-0 text-muted-foreground" />
         )}
@@ -2508,14 +2508,14 @@ function MessageRow({
       className="group/msg flex justify-end px-4 py-3"
     >
       <div className="flex max-w-[85%] flex-col items-end gap-2 sm:max-w-[72%]">
-        <div className="rounded-2xl rounded-br-md bg-primary px-4 py-3 text-sm leading-6 text-primary-foreground shadow-sm">
+        <div className="rounded-2xl rounded-br-md bg-primary px-4 py-3 text-sm leading-6 text-accent-text-foreground shadow-sm">
           <AttachmentList attachments={message.attachments} />
           <p className="message-content whitespace-pre-wrap break-words">{userBodyText}</p>
           {isLongUserMessage && (
             <button
               type="button"
               onClick={() => setUserMessageExpanded((v) => !v)}
-              className="mt-1.5 flex items-center gap-1 text-xs font-medium text-primary-foreground/70 transition-colors hover:text-primary-foreground"
+              className="mt-1.5 flex items-center gap-1 text-xs font-medium text-accent-text-foreground/70 transition-colors hover:text-accent-text-foreground"
             >
               <ChevronDown
                 className={cn(

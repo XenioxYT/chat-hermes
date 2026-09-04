@@ -391,7 +391,7 @@ export default function DesktopPage({ onClose }: DesktopPageProps) {
 
           <header className="glass z-20 flex shrink-0 items-center justify-between border-x-0 border-t-0 border-b border-border/40 px-3 py-2.5">
             <div className="flex min-w-0 items-center gap-2">
-              <Monitor className="size-4 shrink-0 text-primary" />
+              <Monitor className="size-4 shrink-0 text-accent-text" />
               <div className="min-w-0">
                 <div className="flex min-w-0 items-center gap-2 text-sm font-medium">
                   <span>Remote desktop</span>
@@ -570,7 +570,7 @@ export default function DesktopPage({ onClose }: DesktopPageProps) {
                     {status === "error" ? (
                       <AlertCircle className="size-4 text-destructive" />
                     ) : (
-                      <Loader2 className="size-4 animate-spin text-primary" />
+                      <Loader2 className="size-4 animate-spin text-accent-text" />
                     )}
                     <p className="text-sm">
                       {status === "error" ? "Desktop unavailable" : `${statusLabel(status)}…`}

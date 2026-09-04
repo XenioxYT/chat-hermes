@@ -33,7 +33,7 @@ function statusConfig(status: string) {
     case "interrupted":
       return { icon: AlertCircle, color: "text-amber-500", label: "Interrupted" }
     case "running":
-      return { icon: Loader2, color: "text-primary", label: "Running", spin: true }
+      return { icon: Loader2, color: "text-accent-text", label: "Running", spin: true }
     default:
       return { icon: Clock, color: "text-muted-foreground", label: "Queued" }
   }
@@ -170,7 +170,7 @@ function SubagentTab({
 
       {/* Active tool indicator while streaming */}
       {streaming && activeTool && (
-        <div className="flex items-center gap-1.5 text-xs text-primary/70">
+        <div className="flex items-center gap-1.5 text-xs text-accent-text/70">
           <Wrench className="size-3" />
           <span className="truncate">
             {activeTool.tool || "tool"}
@@ -190,7 +190,7 @@ function SubagentTab({
           <div className="flex flex-col gap-1.5">
             {tools.map((t, i) => (
               <div key={i} className="flex items-start gap-2 text-xs">
-                <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[11px] font-medium text-primary">
+                <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[11px] font-medium text-accent-text">
                   {t.tool || "tool"}
                 </span>
                 <span className="min-w-0 flex-1 truncate text-muted-foreground">

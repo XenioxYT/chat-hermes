@@ -158,7 +158,7 @@ function FtsResults({ query, results, loading, error, staged, searched, onJump }
                   {r.role === "user" ? (
                     <User className="mt-0.5 size-2.5 shrink-0 text-subtle" />
                   ) : (
-                    <Bot className="mt-0.5 size-2.5 shrink-0 text-primary/60" />
+                    <Bot className="mt-0.5 size-2.5 shrink-0 text-accent-text/60" />
                   )}
                   <span className="min-w-0 flex-1 text-[10px] leading-relaxed text-strong">
                     {text}
@@ -565,7 +565,7 @@ export default function SessionSidebar({
             {/* Pin indicator */}
             {!!session.pinned && !isRenaming && (
               <span className="mt-0.5 shrink-0">
-                <Pin className="size-2.5 fill-primary text-primary" />
+                <Pin className="size-2.5 fill-primary text-accent-text" />
               </span>
             )}
           </button>
@@ -643,7 +643,7 @@ export default function SessionSidebar({
                     className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-accent"
                   >
                     <Pin
-                      className={cn("size-3.5", session.pinned && "fill-primary text-primary")}
+                      className={cn("size-3.5", session.pinned && "fill-primary text-accent-text")}
                     />
                     {session.pinned ? "Unpin" : "Pin"}
                   </button>
@@ -795,7 +795,7 @@ export default function SessionSidebar({
     } else if (row.headingIcon === "pinned") {
       content = (
         <div className="flex items-center gap-2 px-3 pb-1 pt-2">
-          <Pin className="size-2.5 fill-primary/50 text-primary/50" />
+          <Pin className="size-2.5 fill-primary/50 text-accent-text/50" />
           <span className="text-[10px] font-semibold uppercase tracking-widest text-strong">{row.label}</span>
         </div>
       )

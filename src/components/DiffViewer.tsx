@@ -6,7 +6,7 @@ import type { DiffFile, DiffLine } from "@/lib/diffSpec"
 const PREVIEW_LINES = 80
 
 function lineClass(kind: DiffLine["kind"]): string {
-  if (kind === "add") return "bg-primary/10 text-primary"
+  if (kind === "add") return "bg-primary/10 text-accent-text"
   if (kind === "remove") return "bg-destructive/10 text-destructive"
   if (kind === "hunk") return "bg-muted/45 text-muted-foreground"
   if (kind === "meta") return "text-muted-foreground/70"
@@ -14,7 +14,7 @@ function lineClass(kind: DiffLine["kind"]): string {
 }
 
 function LinePrefix({ kind }: { kind: DiffLine["kind"] }) {
-  if (kind === "add") return <span className="text-primary">+</span>
+  if (kind === "add") return <span className="text-accent-text">+</span>
   if (kind === "remove") return <span className="text-destructive">−</span>
   if (kind === "context") return <span className="text-subtle"> </span>
   return <span className="text-subtle"> </span>
@@ -99,7 +99,7 @@ export default function DiffViewer({ files, raw }: { files: DiffFile[]; raw: str
     <div className="my-3 overflow-hidden rounded-xl border border-border/70 bg-card shadow-sm not-prose">
       <div className="flex items-center justify-between gap-3 border-b border-border/70 bg-muted/35 px-3 py-2">
         <div className="flex min-w-0 items-center gap-2 text-xs font-medium text-foreground/85">
-          <FileDiff className="size-3.5 shrink-0 text-primary" />
+          <FileDiff className="size-3.5 shrink-0 text-accent-text" />
           <span>Diff</span>
           <span className="text-muted-foreground">{files.length} {files.length === 1 ? "file" : "files"}</span>
         </div>
@@ -109,7 +109,7 @@ export default function DiffViewer({ files, raw }: { files: DiffFile[]; raw: str
           className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
           title="Copy diff"
         >
-          {copied ? <Check className="size-3.5 text-primary" /> : <Copy className="size-3.5" />}
+          {copied ? <Check className="size-3.5 text-accent-text" /> : <Copy className="size-3.5" />}
           <span>{copied ? "Copied" : "Copy"}</span>
         </button>
       </div>

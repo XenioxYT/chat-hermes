@@ -453,7 +453,7 @@ export default function ConnectionsDataPanel({ onClose }: { onClose: () => void 
       {/* Header */}
       <div className="flex items-center justify-between gap-2 border-b border-border/70 px-4 py-2">
         <div className="flex min-w-0 items-center gap-2">
-          <HardDrive className="size-4 shrink-0 text-primary" />
+          <HardDrive className="size-4 shrink-0 text-accent-text" />
           <span className="truncate text-sm font-medium text-foreground">Connections</span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
@@ -476,7 +476,7 @@ export default function ConnectionsDataPanel({ onClose }: { onClose: () => void 
               onClick={() => setActiveKey(g.key)}
               className={cn(
                 "flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors",
-                g.key === activeKey ? "bg-primary/10 text-primary" : "text-muted-foreground hover:bg-accent/40",
+                g.key === activeKey ? "bg-primary/10 text-accent-text" : "text-muted-foreground hover:bg-accent/40",
               )}
               title={g.account_email}
             >
@@ -828,7 +828,7 @@ export default function ConnectionsDataPanel({ onClose }: { onClose: () => void 
                             </div>
                             {item.subtitle && <p className="truncate text-[10px] text-muted-foreground/70">{item.subtitle}</p>}
                             {item.description && <p className="mt-0.5 line-clamp-2 text-[10px] leading-relaxed text-muted-foreground/60">{item.description}</p>}
-                            {item.state && <span className="mt-1 inline-flex rounded-full bg-primary/10 px-1.5 py-0.5 text-[9px] text-primary">{item.state}</span>}
+                            {item.state && <span className="mt-1 inline-flex rounded-full bg-primary/10 px-1.5 py-0.5 text-[9px] text-accent-text">{item.state}</span>}
                           </div>
                           {item.url && (
                             <Button variant="ghost" size="icon-xs" onClick={() => window.open(item.url, "_blank", "noopener")} title="Open in provider">

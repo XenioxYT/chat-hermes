@@ -133,7 +133,7 @@ function SuggestionChips({
           title="Add to message box"
           className="group inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/60 bg-card px-3 py-1.5 text-xs font-medium text-foreground/90 shadow-xs transition-colors hover:border-primary/40 hover:bg-accent"
         >
-          <CornerDownRight className="size-3 shrink-0 text-muted-foreground transition-colors group-hover:text-primary" />
+          <CornerDownRight className="size-3 shrink-0 text-muted-foreground transition-colors group-hover:text-accent-text" />
           <span className="truncate">{text}</span>
         </button>
       ))}
@@ -173,7 +173,7 @@ export default function CalloutBox({
                     href={href}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-primary underline decoration-primary/30 underline-offset-2 transition-colors hover:decoration-primary/70"
+                    className="text-accent-text underline decoration-primary/30 underline-offset-2 transition-colors hover:decoration-primary/70"
                   >
                     {linkChildren}
                   </a>

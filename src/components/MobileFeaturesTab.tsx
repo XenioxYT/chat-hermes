@@ -19,7 +19,7 @@ function CapabilityRow({
   return (
     <div className="flex items-center justify-between gap-4 rounded-xl border border-border/40 bg-card/30 px-4 py-3">
       <div className="flex min-w-0 items-start gap-3">
-        <Icon className="mt-0.5 size-4 shrink-0 text-primary" />
+        <Icon className="mt-0.5 size-4 shrink-0 text-accent-text" />
         <div className="min-w-0">
           <p className="text-sm font-medium text-foreground">{title}</p>
           <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground/70">{description}</p>

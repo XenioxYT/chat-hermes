@@ -364,7 +364,7 @@ function resolveModelCost(
 // Light mode needs darker steps for AA text contrast on near-white cards
 // (measured: -400 shades land at 1.6-2.7:1); dark mode keeps the -400s.
 const KPI_TONES = {
-  primary: { icon: "bg-primary/12 text-primary", value: "text-primary" },
+  primary: { icon: "bg-primary/12 text-accent-text", value: "text-accent-text" },
   cyan: { icon: "bg-cyan-400/10 text-cyan-700 dark:text-cyan-400", value: "text-cyan-700 dark:text-cyan-400" },
   emerald: { icon: "bg-emerald-400/10 text-emerald-700 dark:text-emerald-400", value: "text-emerald-700 dark:text-emerald-400" },
   pink: { icon: "bg-pink-400/10 text-pink-700 dark:text-pink-400", value: "text-pink-700 dark:text-pink-400" },
@@ -421,8 +421,8 @@ function SectionHeading({
     <div className="flex items-start justify-between gap-3">
       <div className="min-w-0">
         <div className="flex items-center gap-2">
-          {icon && <span className="text-primary/80">{icon}</span>}
-          {eyebrow && <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-primary/70">{eyebrow}</span>}
+          {icon && <span className="text-accent-text/80">{icon}</span>}
+          {eyebrow && <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-accent-text/70">{eyebrow}</span>}
         </div>
         <h3 className="mt-1 text-sm font-semibold tracking-tight">{title}</h3>
         {description && <p className="mt-1 max-w-2xl text-xs leading-5 text-muted-foreground/65">{description}</p>}
@@ -478,12 +478,12 @@ function PricingHero({
     <div className="overflow-hidden rounded-2xl border border-primary/25 bg-primary/[0.045]">
       <div className="flex flex-col gap-5 p-4 sm:flex-row sm:items-start sm:justify-between sm:p-5">
         <div className="flex min-w-0 gap-3">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/12 text-primary">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/12 text-accent-text">
             <ReceiptText className="size-5" />
           </span>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-primary/80">Pricing basis</span>
+              <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-accent-text/80">Pricing basis</span>
               <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">models.dev list rates</Badge>
             </div>
             <h3 className="mt-1.5 text-base font-semibold tracking-tight">API-equivalent usage value</h3>
@@ -781,7 +781,7 @@ function ActivityChart({ data, fmtCost }: { data: DailyView[]; fmtCost: (value: 
               onClick={() => setMetric(option)}
               className={cn(
                 "rounded-md px-2.5 py-1 text-[10px] font-medium transition-colors",
-                metric === option ? "bg-primary/15 text-primary" : "text-muted-foreground/60 hover:text-foreground",
+                metric === option ? "bg-primary/15 text-accent-text" : "text-muted-foreground/60 hover:text-foreground",
               )}
             >
               {option === "tokens" ? "Token volume" : "API value"}
@@ -1091,7 +1091,7 @@ function ModelDetail({ model, history, metadata, fmtCost, currency }: { model: E
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-primary/70">Selected model</span>
+            <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-accent-text/70">Selected model</span>
             <Badge variant={model.resolvedCost.source === "models.dev" ? "secondary" : "outline"} className="text-[10px]">
               {model.resolvedCost.source === "models.dev" ? "Models.dev" : "Gateway fallback"}
             </Badge>
@@ -1126,7 +1126,7 @@ function ModelDetail({ model, history, metadata, fmtCost, currency }: { model: E
         <DetailMetric label="Token volume" value={fmtTokens(model.volume)} detail={`${fmtExactTokens(model.volume)} exact`} />
         <DetailMetric label="Cache hit" value={fmtPercent(model.cacheHit)} tone="text-cyan-700 dark:text-cyan-400" />
         <DetailMetric label="Reasoning" value={fmtTokens(model.reasoning_tokens)} detail="included in output" tone="text-violet-700 dark:text-violet-400" />
-        <DetailMetric label="Sessions" value={fmtExactTokens(model.sessions)} tone="text-primary" />
+        <DetailMetric label="Sessions" value={fmtExactTokens(model.sessions)} tone="text-accent-text" />
       </div>
 
       <div className="mt-4 space-y-2">
@@ -1216,7 +1216,7 @@ function ModelBreakdownTab({ models, history, metadata, fmtCost, currency }: { m
                   <td className="px-3 py-3 text-right font-mono tabular-nums text-cyan-700 dark:text-cyan-400">{fmtPercent(model.cacheHit)}</td>
                   <td className="px-3 py-3 text-right font-mono tabular-nums text-amber-700 dark:text-amber-400">{fmtMs(model.avg_ttft_ms)}</td>
                   <td className="px-3 py-3 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400">{fmtTps(model.avg_tps)}</td>
-                  <td className="px-2 py-3 text-right text-subtle"><ChevronRight className={cn("size-3.5 transition-transform", selected && "rotate-90 text-primary")} /></td>
+                  <td className="px-2 py-3 text-right text-subtle"><ChevronRight className={cn("size-3.5 transition-transform", selected && "rotate-90 text-accent-text")} /></td>
                 </tr>
               )
             })}
@@ -1259,7 +1259,7 @@ function LatestRequestCard() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex items-center gap-2 text-xs font-semibold">
-            <Activity className="size-3.5 text-primary" />
+            <Activity className="size-3.5 text-accent-text" />
             Latest browser request
           </div>
           <p className="mt-1 text-[10px] leading-4 text-muted-foreground/60">Live timing from the last send, before it becomes part of the persisted performance history.</p>
@@ -1267,7 +1267,7 @@ function LatestRequestCard() {
         <Badge variant="outline" className="text-[10px]">live client timing</Badge>
       </div>
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <DetailMetric label="TTFT" value={fmtMs(ttft)} tone="text-primary" />
+        <DetailMetric label="TTFT" value={fmtMs(ttft)} tone="text-accent-text" />
         <DetailMetric label="Total" value={fmtMs(timing.total_duration_ms)} tone="text-emerald-700 dark:text-emerald-400" />
         <DetailMetric label="Headers" value={fmtMs(timing.ttft_headers_ms)} tone="text-amber-700 dark:text-amber-400" />
         <DetailMetric label="First event" value={fmtMs(timing.ttft_first_event_ms)} tone="text-cyan-700 dark:text-cyan-400" />
@@ -1293,7 +1293,7 @@ function PerformanceMetricChart({ perf, metric }: { perf: PerfRecord[]; metric: 
     return (
       <div className="rounded-xl border border-dashed border-border/30 bg-card/20 p-4">
         <div className="flex items-center gap-2 text-xs font-medium">
-          {metric === "ttft" ? <Clock className="size-3.5 text-primary" /> : <Zap className="size-3.5 text-emerald-700 dark:text-emerald-400" />}
+          {metric === "ttft" ? <Clock className="size-3.5 text-accent-text" /> : <Zap className="size-3.5 text-emerald-700 dark:text-emerald-400" />}
           {metric === "ttft" ? "Time to first token" : "Generation speed"}
         </div>
         <div className="flex min-h-[190px] flex-col items-center justify-center text-center text-xs text-subtle">
@@ -1309,7 +1309,7 @@ function PerformanceMetricChart({ perf, metric }: { perf: PerfRecord[]; metric: 
       <div className="flex items-start justify-between gap-3">
         <div>
           <div className="flex items-center gap-2 text-xs font-medium">
-            {metric === "ttft" ? <Clock className="size-3.5 text-primary" /> : <Zap className="size-3.5 text-emerald-700 dark:text-emerald-400" />}
+            {metric === "ttft" ? <Clock className="size-3.5 text-accent-text" /> : <Zap className="size-3.5 text-emerald-700 dark:text-emerald-400" />}
             {metric === "ttft" ? "Time to first token" : "Generation speed"}
           </div>
           <div className="mt-1 text-[10px] text-subtle">{metric === "ttft" ? "Earliest reasoning or response token, latest samples" : "Per-model samples, measured over generation time"}</div>
@@ -1379,7 +1379,7 @@ function RecentPerformance({ perf }: { perf: PerfRecord[] }) {
               <tr key={`${record.ts}-${record.session_id}-${index}`} className="border-b border-border/15 last:border-b-0">
                 <td className="px-3 py-2 text-muted-foreground/70">{timestampLabel(record.ts)}</td>
                 <td className="max-w-[220px] truncate px-3 py-2 font-mono text-strong">{shortModelId(record.model)}</td>
-                <td className="px-3 py-2 text-right font-mono tabular-nums text-primary">{fmtMs(record.ttft_ms)}</td>
+                <td className="px-3 py-2 text-right font-mono tabular-nums text-accent-text">{fmtMs(record.ttft_ms)}</td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400">{fmtTps(record.tps)}</td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-muted-foreground/70">{fmtTokens(record.output_tokens)}</td>
               </tr>
@@ -1661,7 +1661,7 @@ export default function UsagePanel({ onClose, defaultTab = "overview", embedded 
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border/30 px-4 py-4 sm:px-5">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
-            <BarChart3 className="size-5 shrink-0 text-primary" />
+            <BarChart3 className="size-5 shrink-0 text-accent-text" />
             <h2 className="text-base font-semibold tracking-tight">Usage</h2>
             {totals && <Badge variant="secondary" className="text-[10px]">{totals.sessions} sessions</Badge>}
             {loading && <RefreshCw className="size-3.5 animate-spin text-subtle" />}

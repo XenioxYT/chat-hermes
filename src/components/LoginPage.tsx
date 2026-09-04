@@ -54,7 +54,7 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
       <div className="flex w-full max-w-sm flex-col items-center">
         <Card className="w-full border-border/80 shadow-xl">
         <CardHeader className="text-center">
-          <div className="mx-auto mb-3 flex size-14 items-center justify-center rounded-3xl border border-border bg-primary/20 text-primary">
+          <div className="mx-auto mb-3 flex size-14 items-center justify-center rounded-3xl border border-border bg-primary/20 text-accent-text">
             <Bot className="size-6" />
           </div>
           <h1 className="text-2xl font-semibold leading-none tracking-tight">Xeniox Chat</h1>

@@ -86,7 +86,7 @@ export default function SettingsPage({ open, onClose }: SettingsPageProps) {
       className={cn(
         "flex items-center gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-medium transition-colors",
         activeTab === item.value
-          ? "bg-card/70 text-primary shadow-sm"
+          ? "bg-card/70 text-accent-text shadow-sm"
           : "text-muted-foreground hover:bg-card/40 hover:text-foreground",
       )}
     >
@@ -126,7 +126,7 @@ export default function SettingsPage({ open, onClose }: SettingsPageProps) {
             {/* Header */}
             <div className="flex items-center justify-between px-6 py-4 border-b border-border/30 shrink-0">
               <div className="flex items-center gap-2">
-                <Palette className="size-4 text-primary" />
+                <Palette className="size-4 text-accent-text" />
                 <span id="settings-dialog-title" className="text-sm font-semibold">Settings</span>
               </div>
               <button

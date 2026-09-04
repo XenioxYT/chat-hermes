@@ -280,7 +280,7 @@ export default function AppearanceTab(_props: AppearanceTabProps) {
           onClick={() => handleRemoveCustomColour(colour)}
           aria-label={`Remove ${label}`}
           title={`Remove ${label}`}
-          className="absolute -right-1 -top-1 hidden size-4 items-center justify-center rounded-full bg-destructive text-destructive-foreground group-hover:flex"
+          className="absolute -right-1 -top-1 hidden size-4 items-center justify-center rounded-full bg-destructive text-destructive-text group-hover:flex"
         >
           <X className="size-2.5" />
         </button>
@@ -301,7 +301,7 @@ export default function AppearanceTab(_props: AppearanceTabProps) {
       {/* Theme */}
       <Card className="border-border/30 bg-card/25 p-4">
         <div className="mb-3 flex items-start gap-3">
-          <div className="rounded-lg bg-primary/10 p-2 text-primary"><Paintbrush className="size-4" /></div>
+          <div className="rounded-lg bg-primary/10 p-2 text-accent-text"><Paintbrush className="size-4" /></div>
           <div>
             <h2 className="text-sm font-semibold">Theme</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">Choose the base appearance. System follows your operating system.</p>
@@ -345,7 +345,7 @@ export default function AppearanceTab(_props: AppearanceTabProps) {
       {/* Accent */}
       <Card className="border-border/30 bg-card/25 p-4">
         <div className="mb-3 flex items-start gap-3">
-          <div className="rounded-lg bg-primary/10 p-2 text-primary"><Palette className="size-4" /></div>
+          <div className="rounded-lg bg-primary/10 p-2 text-accent-text"><Palette className="size-4" /></div>
           <div className="min-w-0 flex-1">
             <h2 className="text-sm font-semibold">Accent colour</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">Vivid colours are gamut-mapped before display, so saturated accents do not turn pastel or muddy.</p>
@@ -395,7 +395,7 @@ export default function AppearanceTab(_props: AppearanceTabProps) {
       {/* Colour behaviour */}
       <Card className="border-border/30 bg-card/25 p-4">
         <div className="mb-3 flex items-start gap-3">
-          <div className="rounded-lg bg-primary/10 p-2 text-primary"><Sparkles className="size-4" /></div>
+          <div className="rounded-lg bg-primary/10 p-2 text-accent-text"><Sparkles className="size-4" /></div>
           <div>
             <h2 className="text-sm font-semibold">Colour behaviour</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">Dynamic modes change the current colour only. Your base colour remains saved separately.</p>
@@ -412,13 +412,13 @@ export default function AppearanceTab(_props: AppearanceTabProps) {
             >
               <Icon className="size-4 shrink-0" />
               <span className="min-w-0 flex-1"><strong className="block text-xs">{title}</strong><span className="block text-[11px] text-muted-foreground">{description}</span></span>
-              {colorMode === mode && <Check className="size-3.5 shrink-0 text-primary" />}
+              {colorMode === mode && <Check className="size-3.5 shrink-0 text-accent-text" />}
             </button>
           ))}
         </div>
         {colorMode === "time" && (
           <div className="mt-3 flex items-center gap-2 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-[11px] text-muted-foreground">
-            <Clock3 className="size-3.5 shrink-0 text-primary" /> {timeDescription}
+            <Clock3 className="size-3.5 shrink-0 text-accent-text" /> {timeDescription}
           </div>
         )}
         {colorMode === "message_count" && (
@@ -436,7 +436,7 @@ export default function AppearanceTab(_props: AppearanceTabProps) {
       {/* Fonts */}
       <Card className="border-border/30 bg-card/25 p-4">
         <div className="mb-3 flex items-start gap-3">
-          <div className="rounded-lg bg-primary/10 p-2 text-primary"><Type className="size-4" /></div>
+          <div className="rounded-lg bg-primary/10 p-2 text-accent-text"><Type className="size-4" /></div>
           <div>
             <h2 className="text-sm font-semibold">Fonts</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">Choose the typeface for the interface, chat messages, and reasoning separately.</p>
@@ -471,7 +471,7 @@ export default function AppearanceTab(_props: AppearanceTabProps) {
       {/* Glass effects */}
       <Card className="border-border/30 bg-card/25 p-4">
         <div className="mb-3 flex items-start gap-3">
-          <div className="rounded-lg bg-primary/10 p-2 text-primary"><SlidersHorizontal className="size-4" /></div>
+          <div className="rounded-lg bg-primary/10 p-2 text-accent-text"><SlidersHorizontal className="size-4" /></div>
           <div>
             <h2 className="text-sm font-semibold">Glass effects</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">Adjust native blur across glass surfaces. The master value scales every layer left on auto; each layer can be tuned individually below. Changes preview immediately and save after a short pause.</p>
@@ -500,7 +500,7 @@ export default function AppearanceTab(_props: AppearanceTabProps) {
               <div key={layer.key} className="rounded-md border border-border/20 bg-background/30 px-2 py-1.5">
                 <div className="mb-1 flex items-center justify-between gap-2">
                   <span className="text-xs text-foreground/90">{layer.label}</span>
-                  <span className={`text-[10px] ${overridden ? "text-primary" : "text-muted-foreground/60"}`}>
+                  <span className={`text-[10px] ${overridden ? "text-accent-text" : "text-muted-foreground/60"}`}>
                     {overridden ? "custom ·" : "auto ·"} {effective}px
                   </span>
                 </div>
@@ -532,7 +532,7 @@ export default function AppearanceTab(_props: AppearanceTabProps) {
         </div>
         <div className="mt-3 mb-1 flex items-center justify-between">
           <span className="text-xs font-medium">Chromatic aberration</span>
-          <span className={`text-[10px] ${caDraft > 0 ? "text-primary" : "text-muted-foreground/60"}`}>
+          <span className={`text-[10px] ${caDraft > 0 ? "text-accent-text" : "text-muted-foreground/60"}`}>
             {caDraft > 0 ? `${caDraft}%` : "off"}
           </span>
         </div>
@@ -560,7 +560,7 @@ export default function AppearanceTab(_props: AppearanceTabProps) {
                 onClick={() => handleCaDirectionChange(dir)}
                 aria-pressed={caDirDraft === dir}
                 className={`px-2 py-1 text-[10px] capitalize transition-colors ${
-                  caDirDraft === dir ? "bg-primary/15 text-primary" : "bg-transparent text-muted-foreground/60 hover:text-foreground"
+                  caDirDraft === dir ? "bg-primary/15 text-accent-text" : "bg-transparent text-muted-foreground/60 hover:text-foreground"
                 }`}
               >
                 {dir}
@@ -580,7 +580,7 @@ export default function AppearanceTab(_props: AppearanceTabProps) {
             </div>
             <div className="min-w-0 flex-1 space-y-2">
               <div className="w-fit rounded-xl rounded-bl-sm border border-border/30 bg-card/50 px-3 py-2 text-[10px] text-strong" style={{ backdropFilter: `blur(${effectiveBlurPx("glass", blurDraft, overrideDraft)}px)` }}>A real surface preview, not an empty rectangle.</div>
-              <div className="ml-auto w-2/3 rounded-xl rounded-br-sm bg-primary px-3 py-2 text-[10px] text-primary-foreground shadow-[0_0_18px_var(--glow-primary)]">Accent button and message</div>
+              <div className="ml-auto w-2/3 rounded-xl rounded-br-sm bg-primary px-3 py-2 text-[10px] text-accent-text-foreground shadow-[0_0_18px_var(--glow-primary)]">Accent button and message</div>
               <div className="relative rounded-xl border border-border/40 bg-card/45 px-3 py-2 text-[10px] text-muted-foreground" style={{ backdropFilter: `blur(${effectiveBlurPx("glass_input", blurDraft, overrideDraft)}px)` }}>
                 <span>Message input preview</span><span className="absolute right-2 top-1/2 size-3 -translate-y-1/2 rounded-full bg-primary" />
               </div>

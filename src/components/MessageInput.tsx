@@ -244,7 +244,7 @@ export default function MessageInput({
       {/* Drop zone overlay */}
       {isDragging && (
         <div className="absolute inset-0 z-20 flex items-center justify-center rounded-2xl bg-background/40 backdrop-blur-lg">
-          <div className="flex flex-col items-center gap-2 text-sm text-primary">
+          <div className="flex flex-col items-center gap-2 text-sm text-accent-text">
             <FileUp className="size-8" />
             <span className="font-medium">Drop files here</span>
           </div>
@@ -328,13 +328,13 @@ export default function MessageInput({
                   disabled={loading}
                   title={voiceListening ? "Listening…" : "Voice input"}
                   aria-label={voiceListening ? "Listening" : "Voice input"}
-                  className={cn("text-muted-foreground/60 hover:text-foreground", voiceListening && "text-primary animate-pulse")}
+                  className={cn("text-muted-foreground/60 hover:text-foreground", voiceListening && "text-accent-text animate-pulse")}
                 >
                   <Mic className="size-4" />
                 </Button>
               )}
               <span className="hidden items-center gap-1.5 px-2 text-[11px] text-subtle sm:flex">
-                <Sparkles className="size-3 text-primary/60" />
+                <Sparkles className="size-3 text-accent-text/60" />
                 Shift + Enter for new line
               </span>
             </div>

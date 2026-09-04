@@ -141,7 +141,7 @@ export function UserManagementBody({ currentUserId }: UserManagementBodyProps) {
                     className={cn(
                       "rounded-lg px-3 py-1.5 text-xs font-medium capitalize transition-colors",
                       newRole === role
-                        ? "bg-primary text-primary-foreground"
+                        ? "bg-primary text-accent-text-foreground"
                         : "bg-muted/50 text-muted-foreground hover:bg-muted",
                     )}
                   >
@@ -256,7 +256,7 @@ export default function UserManagementDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg">
         <DialogTitle className="flex items-center gap-2 text-base font-semibold">
-          <ShieldCheck className="size-4 text-primary" />
+          <ShieldCheck className="size-4 text-accent-text" />
           Manage users
         </DialogTitle>
         <UserManagementBody currentUserId={currentUserId} />
