@@ -141,7 +141,7 @@ export function UserManagementBody({ currentUserId }: UserManagementBodyProps) {
                     className={cn(
                       "rounded-lg px-3 py-1.5 text-xs font-medium capitalize transition-colors",
                       newRole === role
-                        ? "bg-primary text-accent-text-foreground"
+                        ? "bg-primary text-primary-foreground"
                         : "bg-muted/50 text-muted-foreground hover:bg-muted",
                     )}
                   >

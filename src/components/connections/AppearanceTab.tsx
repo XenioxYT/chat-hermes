@@ -580,7 +580,7 @@ export default function AppearanceTab(_props: AppearanceTabProps) {
             </div>
             <div className="min-w-0 flex-1 space-y-2">
               <div className="w-fit rounded-xl rounded-bl-sm border border-border/30 bg-card/50 px-3 py-2 text-[10px] text-strong" style={{ backdropFilter: `blur(${effectiveBlurPx("glass", blurDraft, overrideDraft)}px)` }}>A real surface preview, not an empty rectangle.</div>
-              <div className="ml-auto w-2/3 rounded-xl rounded-br-sm bg-primary px-3 py-2 text-[10px] text-accent-text-foreground shadow-[0_0_18px_var(--glow-primary)]">Accent button and message</div>
+              <div className="ml-auto w-2/3 rounded-xl rounded-br-sm bg-primary px-3 py-2 text-[10px] text-primary-foreground shadow-[0_0_18px_var(--glow-primary)]">Accent button and message</div>
               <div className="relative rounded-xl border border-border/40 bg-card/45 px-3 py-2 text-[10px] text-muted-foreground" style={{ backdropFilter: `blur(${effectiveBlurPx("glass_input", blurDraft, overrideDraft)}px)` }}>
                 <span>Message input preview</span><span className="absolute right-2 top-1/2 size-3 -translate-y-1/2 rounded-full bg-primary" />
               </div>

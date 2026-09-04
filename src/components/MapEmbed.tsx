@@ -271,7 +271,7 @@ function MultiPlaceMap({
           >
             <span
               className={cn(
-                "flex size-9 items-center justify-center rounded-full border-2 border-primary-foreground/80 bg-primary text-xs font-bold text-accent-text-foreground shadow-md transition-transform duration-150 group-hover:scale-125 group-focus-visible:scale-125",
+                "flex size-9 items-center justify-center rounded-full border-2 border-primary-foreground/80 bg-primary text-xs font-bold text-primary-foreground shadow-md transition-transform duration-150 group-hover:scale-125 group-focus-visible:scale-125",
                 active && "ring-4 ring-primary/30",
               )}
             >

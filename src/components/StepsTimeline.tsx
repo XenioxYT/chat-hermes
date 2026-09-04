@@ -5,7 +5,7 @@ import type { StepItem, StepStatus, StepsSpec } from "@/lib/stepsSpec"
 type StepsTimelineMode = "steps" | "timeline"
 
 const STATUS_STYLES: Record<StepStatus, { marker: string; text: string }> = {
-  done: { marker: "border-primary bg-primary text-accent-text-foreground", text: "text-accent-text" },
+  done: { marker: "border-primary bg-primary text-primary-foreground", text: "text-accent-text" },
   current: { marker: "border-primary/70 bg-primary/10 text-accent-text", text: "text-accent-text" },
   pending: { marker: "border-border bg-muted text-muted-foreground", text: "text-muted-foreground" },
   failed: { marker: "border-destructive/60 bg-destructive/10 text-destructive", text: "text-destructive" },

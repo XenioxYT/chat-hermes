@@ -2508,14 +2508,14 @@ function MessageRow({
       className="group/msg flex justify-end px-4 py-3"
     >
       <div className="flex max-w-[85%] flex-col items-end gap-2 sm:max-w-[72%]">
-        <div className="rounded-2xl rounded-br-md bg-primary px-4 py-3 text-sm leading-6 text-accent-text-foreground shadow-sm">
+        <div className="rounded-2xl rounded-br-md bg-primary px-4 py-3 text-sm leading-6 text-primary-foreground shadow-sm">
           <AttachmentList attachments={message.attachments} />
           <p className="message-content whitespace-pre-wrap break-words">{userBodyText}</p>
           {isLongUserMessage && (
             <button
               type="button"
               onClick={() => setUserMessageExpanded((v) => !v)}
-              className="mt-1.5 flex items-center gap-1 text-xs font-medium text-accent-text-foreground/70 transition-colors hover:text-accent-text-foreground"
+              className="mt-1.5 flex items-center gap-1 text-xs font-medium text-primary-foreground/70 transition-colors hover:text-primary-foreground"
             >
               <ChevronDown
                 className={cn(

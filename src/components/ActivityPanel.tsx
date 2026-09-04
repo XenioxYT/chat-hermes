@@ -424,7 +424,7 @@ export default function ActivityPanel({
             <div className="flex items-center gap-2">
               <Zap className="h-4 w-4 text-accent-text" />
               <h2 className="text-base font-semibold">Activity</h2>
-              {unread > 0 && <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-semibold text-accent-text-foreground">{unread}</span>}
+              {unread > 0 && <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-semibold text-primary-foreground">{unread}</span>}
             </div>
             <p className="mt-1 text-xs text-muted-foreground">What Hermes is watching, running, and waiting to tell you.</p>
           </div>
