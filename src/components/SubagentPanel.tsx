@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import type { SubagentRun, SubagentTimelineEntry } from "../api/client"
-import MarkdownRenderer from "./MarkdownRenderer"
+import MarkdownRenderer from "./LazyMarkdownRenderer"
 
 interface SubagentPanelProps {
   subagents: SubagentRun[]

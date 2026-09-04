@@ -152,6 +152,53 @@ export interface User {
   role?: "admin" | "user"
 }
 
+/** Short-lived, one-use ticket for the authenticated Web Chat desktop tunnel. */
+export interface VncTicket {
+  ticket: string
+  expires_in: number
+}
+
+export interface ActivityItem {
+  id: number
+  user_id: string
+  kind: "process" | "automation" | "message" | string
+  status: "info" | "running" | "completed" | "failed" | string
+  title: string
+  summary: string
+  detail?: string
+  session_id?: string
+  job_id?: string
+  event_type?: string
+  metadata?: Record<string, unknown>
+  created_at: number
+  updated_at: number
+  read_at?: number | null
+  read?: boolean
+}
+
+export interface Automation {
+  id: string
+  name: string
+  prompt: string
+  schedule: string | Record<string, unknown>
+  schedule_display?: string
+  repeat?: { times?: number | null; completed?: number }
+  enabled: boolean
+  state?: string
+  paused_at?: string | null
+  paused_reason?: string | null
+  created_at?: string
+  next_run_at?: string | null
+  last_run_at?: string | null
+  last_status?: string | null
+  last_error?: string | null
+  last_delivery_error?: string | null
+  deliver?: string
+  owner?: string
+  attach_to_session?: boolean | null
+  latest_execution?: Record<string, unknown> | null
+}
+
 /** A managed account (admin user list) */
 export interface ManagedUser {
   user_id: string
@@ -334,6 +381,14 @@ export class ChatError extends Error {
  */
 const API_BASE = import.meta.env.VITE_API_BASE_URL || ""
 
+/** Build a WebSocket URL against the same adapter used by the REST client. */
+export function websocketUrl(path: string): string {
+  const base = API_BASE || window.location.origin
+  const url = new URL(path, base)
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
+  return url.toString()
+}
+
 /** localStorage keys */
 const TOKEN_KEY = "webchat_token"
 const USER_KEY = "webchat_user"
@@ -463,6 +518,14 @@ export function logout(): void {
 /** Check if the user is currently logged in (has a stored token). */
 export function isLoggedIn(): boolean {
   return !!getToken()
+}
+
+/** Mint a short-lived ticket for the authenticated noVNC WebSocket. */
+export async function createVncTicket(): Promise<VncTicket> {
+  return apiRequest<VncTicket>("/api/vnc/ticket", {
+    method: "POST",
+    body: "{}",
+  })
 }
 
 /** Backoff delays (ms) between stream reconnect attempts. */
@@ -1183,14 +1246,16 @@ export function localMediaUrl(absolutePath: string): string {
 
 /** SSE process event received from /api/events */
 export interface ProcessEvent {
-  type: "process_event"
-  event_type: string
-  session_id: string
-  command: string
+  type?: "process_event" | string
+  event_type?: string
+  session_id?: string
+  command?: string
   exit_code?: number
-  output: string
+  output?: string
   pattern?: string
   message?: string
+  activity_id?: number | null
+  user_id?: string
 }
 
 /** Callback for process events */
@@ -1230,264 +1295,159 @@ export function connectProcessEvents(onEvent: OnProcessEvent): AbortController {
 }
 
 // ---------------------------------------------------------------------------
-// Chat mode API (sessionless conversations)
+// Activity and automation API
 // ---------------------------------------------------------------------------
 
-export interface Conversation {
-  conversation_id: string
-  last_preview: string
-  last_role: string
-  last_timestamp: string
+export async function fetchActivity(options: {
+  limit?: number
+  unread?: boolean
+  before?: number
+} = {}): Promise<{ items: ActivityItem[]; unread: number; has_more: boolean }> {
+  const params = new URLSearchParams()
+  if (options.limit) params.set("limit", String(options.limit))
+  if (options.unread) params.set("unread", "1")
+  if (options.before) params.set("before", String(options.before))
+  const suffix = params.toString() ? `?${params.toString()}` : ""
+  return apiRequest(`/api/activity${suffix}`)
 }
 
-export interface ConversationMessage {
-  id: string
-  role: "user" | "assistant" | "system"
-  content: string
-  thinking?: string
-  attachments?: ChatAttachment[]
-  interactions?: ChatInteraction[]
-  blocks?: any[]
-  sources?: Array<{title?: string; url?: string; favicon?: string; snippet?: string}>
-  token_usage?: {input?: number; output?: number; total?: number; cost?: number; input_tokens?: number; output_tokens?: number; total_tokens?: number; estimated_cost_usd?: number; duration_ms?: number}
-  bookmarked?: boolean
-  /** Model name used for this response */
-  model?: string
-  timestamp: string
-  /** Response variants — each segment of model output between tool-call boundaries.
-   *  When present with >1 entry, a variant selector is shown. */
-  responseVariants?: ResponseVariant[]
-  /** Subagent runs attached to this assistant message (delegation activity) */
-  subagents?: SubagentRun[]
+export async function markActivityRead(activityId: number): Promise<void> {
+  await apiRequest(`/api/activity/${encodeURIComponent(activityId)}/read`, {
+    method: "POST",
+  })
 }
 
-/** List all conversations for the current user. */
-export async function fetchConversations(): Promise<Conversation[]> {
-  const data = await apiRequest<{ conversations: Conversation[] }>(
-    "/api/chat/conversations",
+export async function markAllActivityRead(): Promise<void> {
+  await apiRequest("/api/activity/read-all", { method: "POST" })
+}
+
+export async function fetchAutomations(
+  includeDisabled = true,
+): Promise<Automation[]> {
+  const data = await apiRequest<{ automations: Automation[] }>(
+    `/api/automations?include_disabled=${includeDisabled ? "1" : "0"}`,
   )
-  return data.conversations
+  return data.automations
 }
 
-/** Get messages for a conversation, with optional pagination support. */
-export async function fetchConversationMessages(
-  conversationId: string,
-  limit?: number,
-  before?: string,
-): Promise<{ messages: ConversationMessage[]; has_more?: boolean }> {
-  let url = `/api/chat/conversations/${encodeURIComponent(conversationId)}`
-  const params: string[] = []
-  if (limit) params.push(`limit=${limit}`)
-  if (before) params.push(`before=${before}`)
-  if (params.length > 0) url += `?${params.join("&")}`
-  const data = await apiRequest<{ messages: ConversationMessage[]; has_more?: boolean }>(url)
-  return data
+export async function createAutomation(input: {
+  name?: string
+  prompt: string
+  schedule: string
+  repeat?: number | null
+  deliver?: "webui" | "origin"
+  session_id?: string
+}): Promise<Automation> {
+  const data = await apiRequest<{ automation: Automation }>("/api/automations", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+  return data.automation
 }
 
-/** Get or create the main conversation for the current user. */
-export async function fetchMainConversation(): Promise<{ conversation_id: string }> {
-  return apiRequest<{ conversation_id: string }>("/api/chat/conversation/main")
-}
-
-/** Edit a conversation message content. */
-export async function editConversationMessage(
-  conversationId: string,
-  messageId: string,
-  content: string,
-): Promise<void> {
-  await apiRequest<void>(
-    `/api/chat/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`,
-    {
-      method: "PATCH",
-      body: JSON.stringify({ content }),
-    },
+export async function updateAutomation(
+  id: string,
+  input: Partial<Pick<Automation, "name" | "prompt" | "schedule" | "repeat" | "deliver" | "attach_to_session">>,
+): Promise<Automation> {
+  const data = await apiRequest<{ automation: Automation }>(
+    `/api/automations/${encodeURIComponent(id)}`,
+    { method: "PATCH", body: JSON.stringify(input) },
   )
+  return data.automation
 }
 
-/** Delete a single conversation message. */
-export async function deleteConversationMessage(
-  conversationId: string,
-  messageId: string,
-): Promise<void> {
-  await apiRequest<void>(
-    `/api/chat/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`,
-    { method: "DELETE" },
+export async function automationAction(
+  id: string,
+  action: "pause" | "resume" | "run" | "delete",
+): Promise<Automation | void> {
+  const method = action === "delete" ? "DELETE" : "POST"
+  const path = action === "delete"
+    ? `/api/automations/${encodeURIComponent(id)}`
+    : `/api/automations/${encodeURIComponent(id)}/${action}`
+  const data = await apiRequest<{ automation?: Automation }>(path, { method })
+  return data.automation
+}
+
+export async function fetchAutomationExecutions(
+  id: string,
+): Promise<Record<string, unknown>[]> {
+  const data = await apiRequest<{ executions: Record<string, unknown>[] }>(
+    `/api/automations/${encodeURIComponent(id)}/executions`,
   )
+  return data.executions
 }
 
-/** Search messages within a conversation. */
-export async function searchConversationMessages(
-  conversationId: string,
-  query: string,
-): Promise<{ id: string; role: string; content: string; timestamp: string }[]> {
-  const data = await apiRequest<{ results: { id: string; role: string; content: string; timestamp: string }[] }>(
-    `/api/chat/conversations/${encodeURIComponent(conversationId)}/search?q=${encodeURIComponent(query)}`,
-  )
-  return data.results
+function vapidKeyBytes(value: string): ArrayBuffer {
+  const padded = `${value}${"=".repeat((4 - (value.length % 4)) % 4)}`
+  const binary = atob(padded.replace(/-/g, "+").replace(/_/g, "/"))
+  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0))
+  const buffer = new ArrayBuffer(bytes.byteLength)
+  new Uint8Array(buffer).set(bytes)
+  return buffer
 }
 
-/** Toggle bookmark on a conversation message. */
-export async function toggleBookmarkMessage(
-  conversationId: string,
-  messageId: string,
-): Promise<boolean> {
-  const data = await apiRequest<{ bookmarked: boolean }>(
-    `/api/chat/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/bookmark`,
-    { method: "POST" },
-  )
-  return data.bookmarked
+export interface WebPushStatus {
+  supported: boolean
+  permission: NotificationPermission | "unsupported"
+  subscribed: boolean
 }
 
-/** Get all bookmarked messages across all conversations. */
-export async function fetchBookmarkedMessages(): Promise<ConversationMessage[]> {
-  const data = await apiRequest<{ messages: ConversationMessage[] }>(
-    "/api/chat/conversations/bookmarked",
-  )
-  return data.messages
-}
-
-/** Delete a conversation and all its messages. */
-export async function deleteConversation(
-  conversationId: string,
-): Promise<void> {
-  await apiRequest<void>(
-    `/api/chat/conversations/${encodeURIComponent(conversationId)}`,
-    { method: "DELETE" },
-  )
-}
-
-/**
- * Send a message in Chat mode and stream the response back.
- *
- * Chat mode uses the gateway's normal session lifecycle (with timeout)
- * instead of pinned sessions. Messages are stored permanently server-side
- * in the conversation_messages table.
- *
- * @param conversationId - Existing conversation to continue, or omit for new
- * @param message - The user's message text
- * @param onEvent - Callback for each streaming SSE event
- * @param files - Optional file attachments
- * @returns The conversation_id for this conversation
- */
-export async function sendChatMessage(
-  conversationId: string | undefined,
-  message: string,
-  onEvent?: (event: StreamEvent) => void,
-  files: File[] = [],
-): Promise<string> {
-  const token = getToken()
-  if (!token) {
-    throw new ChatError("Not authenticated", 401)
+/** Return local browser capability without prompting for permission. */
+export async function getWebPushStatus(): Promise<WebPushStatus> {
+  const supported = "Notification" in window && "serviceWorker" in navigator && "PushManager" in window
+  if (!supported) {
+    return { supported: false, permission: "unsupported", subscribed: false }
   }
+  const registration = await navigator.serviceWorker.getRegistration("/")
+  const subscription = await registration?.pushManager.getSubscription()
+  return {
+    supported: true,
+    permission: Notification.permission,
+    subscribed: Boolean(subscription),
+  }
+}
 
-  const channel = isMobileApp() ? "mobile" : "web"
-
-  let response: Response
-  if (files.length > 0) {
-    const form = new FormData()
-    form.append("message", message)
-    if (conversationId) form.append("conversation_id", conversationId)
-    files.forEach((file) => form.append("files", file, file.name))
-    const params = new URLSearchParams()
-    if (conversationId) params.set("conversation_id", conversationId)
-    params.set("client", channel)
-    response = await fetch(`${API_BASE}/api/chat/send?${params.toString()}`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-      body: form,
+export async function enableWebPushNotifications(): Promise<void> {
+  if (!("Notification" in window) || !("serviceWorker" in navigator) || !("PushManager" in window)) {
+    throw new Error("This browser does not support Web Push notifications")
+  }
+  const config = await apiRequest<{ web_push: boolean; public_key: string }>("/api/push/config")
+  if (!config.web_push || !config.public_key) {
+    throw new Error("Web Push is not configured on the server yet")
+  }
+  const permission = Notification.permission === "default"
+    ? await Notification.requestPermission()
+    : Notification.permission
+  if (permission === "denied") {
+    throw new Error("Notifications are blocked for this site. Allow them in the browser site settings, then try again.")
+  }
+  if (permission !== "granted") throw new Error("Notification permission was not granted")
+  const registration = await navigator.serviceWorker.register("/sw.js", { scope: "/" })
+  await navigator.serviceWorker.ready
+  const subscription = await registration.pushManager.getSubscription()
+    || await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: vapidKeyBytes(config.public_key),
     })
-  } else {
-    response = await fetch(`${API_BASE}/api/chat/send`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        message,
-        conversation_id: conversationId,
-        client: channel,
-      }),
-    })
-  }
-
-  if (!response.ok) {
-    if (response.status === 401) {
-      clearToken()
-      throw new ChatError("Session expired. Please log in again.", 401)
-    }
-    if (response.status === 409) {
-      throw new ChatError(
-        "A response is already running for this conversation",
-        409,
-      )
-    }
-    throw new ChatError(
-      `Chat send failed with status ${response.status}`,
-      response.status,
-    )
-  }
-
-  // Parse SSE stream
-  const reader = response.body?.getReader()
-  if (!reader) {
-    throw new ChatError("Response body is not readable")
-  }
-
-  let buffer = ""
-  let resolvedConversationId = conversationId || ""
-  const decoder = new TextDecoder()
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-
-      buffer += decoder.decode(value, { stream: true })
-      const parts = buffer.split("\n\n")
-      buffer = parts.pop() || ""
-
-      for (const part of parts) {
-        const dataLine = part.trim()
-        if (!dataLine || dataLine.startsWith(":")) continue
-
-        const jsonStr = dataLine.startsWith("data: ")
-          ? dataLine.slice(6)
-          : dataLine
-
-        try {
-          const event: StreamEvent = JSON.parse(jsonStr)
-          if (event.session_id) {
-            // chat-sess-xxx -> strip prefix to get conversation_id
-            if (event.session_id.startsWith("chat-")) {
-              resolvedConversationId = event.session_id.slice(5)
-            }
-          }
-          onEvent?.(event)
-        } catch {
-          console.warn("[CHAT] Failed to parse SSE event:", jsonStr)
-        }
-      }
-    }
-  } finally {
-    reader.releaseLock()
-  }
-
-  return resolvedConversationId
+  await apiRequest("/api/push/register", {
+    method: "POST",
+    body: JSON.stringify({ platform: "web-push", subscription: subscription.toJSON() }),
+  })
 }
 
-/** Export a Chat conversation to a Workspace session. Returns the session_id. */
-export async function exportConversationToWorkspace(
-  conversationId: string,
-): Promise<string> {
-  const data = await apiRequest<{ status: string; session_id: string }>(
-    `/api/chat/export/${encodeURIComponent(conversationId)}`,
-    { method: "POST" },
-  )
-  return data.session_id
+export async function disableWebPushNotifications(): Promise<void> {
+  if (!("serviceWorker" in navigator)) return
+  const registration = await navigator.serviceWorker.getRegistration("/")
+  const subscription = await registration?.pushManager.getSubscription()
+  if (!subscription) return
+  await apiRequest("/api/push/unregister", {
+    method: "POST",
+    body: JSON.stringify({ platform: "web-push", subscription: subscription.toJSON() }),
+  })
+  await subscription.unsubscribe()
 }
+
+// Workspace session operations use the unified ChatMessage/session API.
 
 // ── Workspace session message operations ─────────────────────────────────
 
@@ -1530,8 +1490,8 @@ export async function toggleSessionMessageBookmark(
 }
 
 /** Get all bookmarked messages across all workspace sessions. */
-export async function fetchSessionBookmarkedMessages(): Promise<ConversationMessage[]> {
-  const data = await apiRequest<{ messages: ConversationMessage[] }>(
+export async function fetchSessionBookmarkedMessages(): Promise<ChatMessage[]> {
+  const data = await apiRequest<{ messages: ChatMessage[] }>(
     "/api/sessions/bookmarked",
   )
   return data.messages
@@ -1544,6 +1504,11 @@ export async function fetchSessionBookmarkedMessages(): Promise<ConversationMess
 /** Per-model token usage breakdown */
 export interface ModelUsage {
   model: string
+  /** Provider route that supplied the recorded per-call usage. */
+  provider?: string
+  billing_base_url?: string
+  billing_mode?: string
+  route_id?: string
   input_tokens: number
   output_tokens: number
   cache_read_tokens: number
@@ -1576,7 +1541,10 @@ export interface PerfRecord {
   model: string
   ttft_ms: number
   tps: number
+  gen_window_s?: number
   output_tokens: number
+  reasoning_tokens?: number
+  version?: number
 }
 
 /** Aggregated usage statistics from /api/usage */
@@ -1598,6 +1566,11 @@ export interface UsageStats {
   history: Array<{
     session_id: string
     model: string
+    /** Provider route that supplied this per-session usage row. */
+    provider?: string
+    billing_base_url?: string
+    billing_mode?: string
+    route_id?: string
     timestamp: number
     input_tokens: number
     output_tokens: number
@@ -1897,7 +1870,48 @@ export async function fetchConnectionTasks(connectionId: string): Promise<ConnTa
   return apiRequest<ConnTask[]>(`/api/connections/${encodeURIComponent(connectionId)}/tasks`)
 }
 
-// ── Connection data (write) ─────────────────────────────────────────────
+/** Normalised item returned by provider-specific connection data views. */
+export interface ConnDataItem {
+  id: string
+  title: string
+  subtitle?: string
+  description?: string
+  url?: string
+  image_url?: string
+  updated_at?: string
+  state?: string
+  kind?: string
+  metadata?: Record<string, unknown>
+}
+
+export interface ConnDataPage {
+  items: ConnDataItem[]
+  next_page_token?: string
+  view?: string
+}
+
+/**
+ * Fetch provider-native data for connections that are not mail, calendar,
+ * Drive or tasks. The adapter normalises GitHub, OneNote/Notion and Spotify
+ * responses into one display contract.
+ */
+export async function fetchConnectionData(
+  connectionId: string,
+  view = "",
+  query = "",
+  pageToken = "",
+): Promise<ConnDataPage> {
+  const params = new URLSearchParams()
+  if (view) params.set("view", view)
+  if (query) params.set("q", query)
+  if (pageToken) params.set("page_token", pageToken)
+  const qs = params.toString()
+  return apiRequest<ConnDataPage>(
+    `/api/connections/${encodeURIComponent(connectionId)}/data${qs ? `?${qs}` : ""}`,
+  )
+}
+
+// ── Connection data (write) ──────────────────────────────────────────────
 
 export async function sendConnectionEmail(
   connectionId: string,

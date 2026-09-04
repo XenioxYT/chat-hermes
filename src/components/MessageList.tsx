@@ -1,6 +1,8 @@
 import React, { useCallback, useMemo, useState, useEffect, useRef, useTransition, useLayoutEffect } from "react"
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion"
 import {
+  ArrowDown,
+  ArrowUp,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -28,6 +30,8 @@ import {
   Trash2,
   ThumbsUp,
   ThumbsDown,
+  Volume2,
+  VolumeX,
   Loader2,
   Square,
   SquareCheckBig,
@@ -36,7 +40,7 @@ import {
   ListChecks,
   ListTodo,
 } from "lucide-react"
-import MarkdownRenderer from "./MarkdownRenderer"
+import MarkdownRenderer from "./LazyMarkdownRenderer"
 import type { Source } from "@/lib/sources"
 import { orderSourcesByCitations } from "@/lib/sources"
 import ReasoningMarkdown from "./ReasoningMarkdown"
@@ -44,6 +48,7 @@ import type { ChatAttachment, ChatInteraction, ChatMessage, MessageExtras, Respo
 import { authedFileUrl, fetchMessageExtras, localMediaUrl, mediaFileUrl } from "../api/client"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
+import { nativeBridge, nativeCapabilities } from "@/lib/native"
 import { cn } from "@/lib/utils"
 import SourcesPanel from "./SourcesPanel"
 import LightboxViewer from "./LightboxViewer"
@@ -180,9 +185,9 @@ function extractThinking(content: string, explicitThinking?: string) {
   }
 }
 
-/** Detect standard image extensions */
+/** Detect standard image extensions, ignoring URL query strings/fragments. */
 function isImagePath(path: string): boolean {
-  return /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(path)
+  return /\.(png|jpe?g|gif|webp|bmp|svg)(?:[?#].*)?$/i.test(path)
 }
 
 /** Resolve a MEDIA: path to an HTTP URL */
@@ -302,7 +307,8 @@ function parseMediaMarkers(content: string): MediaSegment[] {
 
 /** Guess a display filename from a path */
 function filenameFromPath(path: string): string {
-  const parts = path.replace(/\\\\/g, "/").split("/")
+  const cleanPath = path.split(/[?#]/, 1)[0]
+  const parts = cleanPath.replace(/\\\\/g, "/").split("/")
   return parts[parts.length - 1] || "file"
 }
 
@@ -405,48 +411,146 @@ function parseThinkingSegments(
 }
 
 // ---------------------------------------------------------------------------
-// ImageViewer — lightbox dialog for images with zoom + smooth animation
+// ImageCarousel — adjacent image markers share one navigable viewer
 // ---------------------------------------------------------------------------
 
-function ImageViewer({
-  src,
-  alt,
-  title,
-}: {
+interface ImageItem {
   src: string
   alt: string
   title?: string
-}) {
+}
+
+function ImageCarousel({ items }: { items: ImageItem[] }) {
+  const [index, setIndex] = useState(0)
+  const [dragging, setDragging] = useState(false)
+  const currentIndex = Math.min(Math.max(index, 0), Math.max(items.length - 1, 0))
+  const current = items[currentIndex]
+  const galleryRef = useRef<HTMLDivElement>(null)
+  const dragRef = useRef<{ pointerX: number; scrollLeft: number } | null>(null)
+  const suppressClickRef = useRef(false)
+
+  if (!current) return null
+
+  const hasMultiple = items.length > 1
+  const preventNativeDrag = (event: React.DragEvent<HTMLImageElement>) => event.preventDefault()
+  const setPrevious = () => setIndex((value) => Math.max(0, value - 1))
+  const setNext = () => setIndex((value) => Math.min(items.length - 1, value + 1))
+
+  const handleGalleryPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return
+    const element = galleryRef.current
+    if (!element) return
+    dragRef.current = { pointerX: event.clientX, scrollLeft: element.scrollLeft }
+    suppressClickRef.current = false
+    setDragging(false)
+  }
+
+  const handleGalleryPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const start = dragRef.current
+    const element = galleryRef.current
+    if (!start || !element) return
+    const delta = event.clientX - start.pointerX
+    if (Math.abs(delta) > 4) {
+      suppressClickRef.current = true
+      setDragging(true)
+      if (!element.hasPointerCapture(event.pointerId)) element.setPointerCapture(event.pointerId)
+      event.preventDefault()
+    }
+    element.scrollLeft = start.scrollLeft - delta
+  }
+
+  const finishGalleryPointer = (event: React.PointerEvent<HTMLDivElement>) => {
+    const element = galleryRef.current
+    dragRef.current = null
+    setDragging(false)
+    if (element?.hasPointerCapture(event.pointerId)) element.releasePointerCapture(event.pointerId)
+  }
+
+  const handleGalleryClickCapture = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (!suppressClickRef.current) return
+    event.preventDefault()
+    event.stopPropagation()
+    suppressClickRef.current = false
+  }
+
   return (
-    <LightboxViewer
-      title={title || alt || "Image viewer"}
-      trigger={
-        <button type="button" className="group relative inline-block cursor-pointer overflow-hidden rounded-xl">
-          <div className="overflow-hidden rounded-xl">
-            <img
-              src={src}
-              alt={alt}
-              className="max-h-48 object-contain bg-muted/30 transition-transform duration-300 ease-out group-hover:scale-[1.05]"
-            />
+    <div className="my-1 mb-5 max-w-full not-prose">
+      <div
+        ref={galleryRef}
+        role="group"
+        aria-label={`${items.length} image${items.length === 1 ? "" : "s"}`}
+        className={cn(
+          "flex min-h-36 w-full max-w-full flex-nowrap gap-0.5 overflow-x-auto overscroll-x-contain py-0.5 touch-pan-y sm:gap-1 xl:min-h-44",
+          "[scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden",
+          dragging ? "cursor-grabbing" : "cursor-grab",
+        )}
+        onPointerDown={handleGalleryPointerDown}
+        onPointerMove={handleGalleryPointerMove}
+        onPointerUp={finishGalleryPointer}
+        onPointerCancel={finishGalleryPointer}
+        onClickCapture={handleGalleryClickCapture}
+      >
+        {items.map((item, itemIndex) => (
+          <div
+            key={`${item.src}-${itemIndex}`}
+            className="relative h-auto max-h-64 w-32 shrink-0 overflow-hidden rounded-xl border border-border/60 bg-muted/30 sm:w-[calc((100%-0.5rem)/3)] sm:shrink-0"
+            style={{ aspectRatio: "5 / 4" }}
+          >
+            <LightboxViewer
+              title={current.title || current.alt || "Image viewer"}
+              contentKey={current.src}
+              onPrevious={hasMultiple ? setPrevious : undefined}
+              onNext={hasMultiple ? setNext : undefined}
+              canPrevious={hasMultiple && currentIndex > 0}
+              canNext={hasMultiple && currentIndex < items.length - 1}
+              counter={hasMultiple ? `${currentIndex + 1} of ${items.length}` : undefined}
+              trigger={
+                <button
+                  type="button"
+                  onClick={() => setIndex(itemIndex)}
+                  className="group h-full w-full overflow-hidden rounded-[inherit] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset"
+                  aria-label={`Open image details for ${item.title || item.alt || `image ${itemIndex + 1}`}`}
+                >
+                  <img
+                    src={item.src}
+                    alt={item.alt}
+                    draggable={false}
+                    onDragStart={preventNativeDrag}
+                    className="block h-full w-full select-none object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+                  />
+                  {hasMultiple && itemIndex === items.length - 1 && (
+                    <span className="pointer-events-none absolute inset-x-2 bottom-2 flex justify-end">
+                      <span className="rounded-full bg-black/55 px-2 py-1 text-[11px] font-semibold text-white backdrop-blur-md">
+                        {items.length}
+                      </span>
+                    </span>
+                  )}
+                </button>
+              }
+              toolbar={
+                <a
+                  href={current.src}
+                  download={current.title || current.alt || "image"}
+                  className="flex size-9 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur transition-colors hover:bg-black/80"
+                  title="Download image"
+                  aria-label="Download image"
+                >
+                  <Download className="size-4" />
+                </a>
+              }
+            >
+              <img
+                src={current.src}
+                alt={current.alt}
+                draggable={false}
+                onDragStart={preventNativeDrag}
+                className="block max-h-[calc(100dvh-6rem)] max-w-[calc(100vw-2rem)] object-contain"
+              />
+            </LightboxViewer>
           </div>
-          <div className="absolute inset-0 flex items-center justify-center bg-black/0 transition-colors duration-300 group-hover:bg-black/20">
-            <Eye className="size-6 text-white opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
-          </div>
-        </button>
-      }
-      toolbar={
-        <a
-          href={src}
-          download={title || alt || "image"}
-          className="flex size-8 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur transition-colors hover:bg-black/70"
-          title="Download image"
-        >
-          <Download className="size-4" />
-        </a>
-      }
-    >
-      <img src={src} alt={alt} className="max-h-[85vh] max-w-[85vw] object-contain" />
-    </LightboxViewer>
+        ))}
+      </div>
+    </div>
   )
 }
 
@@ -661,8 +765,9 @@ function isWaitingThinking(text: string): boolean {
  * Combine the frozen block history with the active streaming tail.
  *
  * ChatPage deliberately publishes blocks only at tool boundaries, while
- * `thinking` contains the current text block. ChatConversation can publish a
- * full block timeline, so avoid appending the same full thinking trace twice.
+ * `thinking` contains the current text block. The active session renderer can
+ * publish a full block timeline, so avoid appending the same full thinking
+ * trace twice.
  */
 function composeThinkingText(thinking: string, blocks: any[] | undefined, streaming: boolean): string {
   const blockText = textFromBlocks(blocks)
@@ -1680,63 +1785,90 @@ const InlineMediaRenderer = React.memo(function InlineMediaRenderer({
   streaming?: boolean
   sources?: Source[]
 }) {
-  return (
-    <>
-      {segments.map((seg, idx) => {
-        if (seg.type === "text") {
-          return (
-            <MarkdownRenderer key={`text-${idx}`} content={seg.content} streaming={streaming} onArtifactSidebar={onArtifactSidebar} onSuggestionClick={onSuggestionClick} sources={sources} />
-          )
-        }
-        const path = seg.path || ""
-        const resolvedUrl = resolveMediaPath(path)
-        const filename = filenameFromPath(path)
-        const isImage = isImagePath(path)
+  const rendered: React.ReactNode[] = []
+  let index = 0
 
-        if (isImage) {
-          return <ImageViewer key={`media-${idx}`} src={resolvedUrl} alt={filename} title={filename} />
-        }
+  while (index < segments.length) {
+    const segment = segments[index]
+    if (segment.type === "text") {
+      rendered.push(
+        <MarkdownRenderer
+          key={`text-${index}`}
+          content={segment.content}
+          streaming={streaming}
+          onArtifactSidebar={onArtifactSidebar}
+          onSuggestionClick={onSuggestionClick}
+          sources={sources}
+        />,
+      )
+      index += 1
+      continue
+    }
 
-        // Non-image file: compact pill. Previewable files (markdown/text/code)
-        // open the right-side preview panel; everything else downloads or
-        // opens in a new tab as before.
-        const previewable = isPreviewableFile(path) && !!onPreviewFile
-        const pillClasses =
-          "my-1.5 inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-card px-3 py-1 text-xs text-foreground no-underline shadow-xs transition-colors hover:bg-accent"
-        if (previewable) {
-          return (
-            <button
-              key={`media-${idx}`}
-              type="button"
-              onClick={() =>
-                onPreviewFile?.({ path, url: resolvedUrl, filename })
-              }
-              title={`Preview ${filename}`}
-              className={cn(pillClasses, "cursor-pointer")}
-            >
-              <File className="size-3 shrink-0 text-muted-foreground" />
-              <span className="truncate max-w-[200px]">{filename}</span>
-              <Eye className="size-3 shrink-0 text-muted-foreground" />
-            </button>
-          )
-        }
-        return (
-          <a
-            key={`media-${idx}`}
-            href={resolvedUrl}
-            target="_blank"
-            rel="noreferrer"
-            title={`Download ${filename}`}
-            className={pillClasses}
-          >
-            <File className="size-3 shrink-0 text-muted-foreground" />
-            <span className="truncate max-w-[200px]">{filename}</span>
-            <Download className="size-3 shrink-0 text-muted-foreground" />
-          </a>
-        )
-      })}
-    </>
-  )
+    const path = segment.path || ""
+    if (isImagePath(path)) {
+      const items: ImageItem[] = []
+      const start = index
+      // MEDIA markers with no prose between them form one carousel. A normal
+      // text segment deliberately breaks the run, so separately described
+      // images remain separate attachments.
+      while (index < segments.length && segments[index].type === "media") {
+        const imagePath = segments[index].path || ""
+        if (!isImagePath(imagePath)) break
+        const filename = filenameFromPath(imagePath)
+        items.push({
+          src: resolveMediaPath(imagePath),
+          alt: filename,
+          title: filename,
+        })
+        index += 1
+      }
+      rendered.push(<ImageCarousel key={`media-carousel-${start}`} items={items} />)
+      continue
+    }
+
+    const resolvedUrl = resolveMediaPath(path)
+    const filename = filenameFromPath(path)
+    // Non-image file: compact pill. Previewable files (markdown/text/code)
+    // open the right-side preview panel; everything else downloads or
+    // opens in a new tab as before.
+    const previewable = isPreviewableFile(path) && !!onPreviewFile
+    const pillClasses =
+      "my-1.5 inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-card px-3 py-1 text-xs text-foreground no-underline shadow-xs transition-colors hover:bg-accent"
+    if (previewable) {
+      rendered.push(
+        <button
+          key={`media-${index}`}
+          type="button"
+          onClick={() => onPreviewFile?.({ path, url: resolvedUrl, filename })}
+          title={`Preview ${filename}`}
+          className={cn(pillClasses, "cursor-pointer")}
+        >
+          <File className="size-3 shrink-0 text-muted-foreground" />
+          <span className="max-w-[200px] truncate">{filename}</span>
+          <Eye className="size-3 shrink-0 text-muted-foreground" />
+        </button>,
+      )
+    } else {
+      rendered.push(
+        <a
+          key={`media-${index}`}
+          href={resolvedUrl}
+          target="_blank"
+          rel="noreferrer"
+          title={`Download ${filename}`}
+          className={pillClasses}
+        >
+          <File className="size-3 shrink-0 text-muted-foreground" />
+          <span className="max-w-[200px] truncate">{filename}</span>
+          <Download className="size-3 shrink-0 text-muted-foreground" />
+        </a>,
+      )
+    }
+    index += 1
+  }
+
+  return <>{rendered}</>
 })
 
 // ---------------------------------------------------------------------------
@@ -1758,7 +1890,24 @@ function MessageActions({
 }) {
   const [copied, setCopied] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [speaking, setSpeaking] = useState(false)
+  const [readAloudAvailable, setReadAloudAvailable] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const updateCapabilities = () => setReadAloudAvailable(Boolean(nativeCapabilities().readAloud && nativeBridge()?.speak))
+    const handleTtsState = (event: Event) => {
+      const detail = (event as CustomEvent<{ speaking?: boolean }>).detail
+      setSpeaking(Boolean(detail?.speaking))
+    }
+    updateCapabilities()
+    window.addEventListener("hermes:native-capabilities", updateCapabilities)
+    window.addEventListener("hermes:native-tts-state", handleTtsState)
+    return () => {
+      window.removeEventListener("hermes:native-capabilities", updateCapabilities)
+      window.removeEventListener("hermes:native-tts-state", handleTtsState)
+    }
+  }, [])
 
   // Close menu on outside click
   useEffect(() => {
@@ -1778,6 +1927,18 @@ function MessageActions({
     setTimeout(() => setCopied(false), 1500)
   }
 
+  const handleSpeak = () => {
+    const bridge = nativeBridge()
+    if (!bridge) return
+    if (speaking) {
+      bridge.stopSpeaking?.()
+      setSpeaking(false)
+    } else if (message.content.trim()) {
+      bridge.speak?.(message.content)
+      setSpeaking(true)
+    }
+  }
+
   return (
     <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/msg:opacity-100 group-focus-within/msg:opacity-100">
       {message.token_usage && (
@@ -1787,38 +1948,39 @@ function MessageActions({
           const outputTok = tu.output_tokens || tu.output || 0
           const totalTok = tu.total_tokens || tu.total || inputTok + outputTok
           const cost = tu.estimated_cost_usd || tu.cost || 0
-          // TPS: prefer the server-computed generation rate (per-turn token
-          // delta over actual stream time, tool gaps excluded). Fall back to
-          // a wall-clock estimate for messages persisted before that field.
-          const tps = tu.tps > 0
-            ? Math.round(tu.tps)
-            : (outputTok > 0 && tu.duration_ms ? Math.round(outputTok / (tu.duration_ms / 1000)) : 0)
+          // TPS: server-computed generation rate only (per-turn token
+          // delta over actual stream time, tool gaps excluded). There is
+          // deliberately NO wall-clock fallback: dividing output tokens by
+          // the whole-turn duration (duration_ms, tools included) fabricates
+          // single-digit "TPS" for tool-heavy turns, so messages without a
+          // measured rate show no TPS at all rather than a wrong one.
+          const tps = tu.tps > 0 ? Math.round(tu.tps) : 0
           return (
             <span
-              className="mr-1 inline-flex items-center gap-1.5 text-[10px] text-muted-foreground/50"
+              className="mr-1 inline-flex items-center gap-1.5 text-xs text-muted-foreground/60"
               title={`Input: ${inputTok.toLocaleString()} · Output: ${outputTok.toLocaleString()} · Total: ${totalTok.toLocaleString()}${cost > 0 ? ` · Cost: $${cost.toFixed(4)}` : ""}${tps > 0 ? ` · Est. TPS: ${tps}` : ""}`}
             >
               <span className="tabular-nums">{totalTok.toLocaleString()} tok</span>
               {inputTok > 0 && outputTok > 0 && (
                 <>
-                  <span className="inline-flex items-center gap-0.5">
-                    <span className="text-[8px] uppercase tracking-wider text-muted-foreground/40">in</span>
-                    <span className="tabular-nums font-medium text-primary/70">{inputTok.toLocaleString()}</span>
+                  <span className="inline-flex items-center gap-0.5" title={`${inputTok.toLocaleString()} input tokens`}>
+                    <ArrowUp className="size-3 text-muted-foreground/40" />
+                    <span className="tabular-nums">{inputTok.toLocaleString()}</span>
                   </span>
                   <span className="text-muted-foreground/20">·</span>
-                  <span className="inline-flex items-center gap-0.5">
-                    <span className="text-[8px] uppercase tracking-wider text-muted-foreground/40">out</span>
-                    <span className="tabular-nums font-medium text-secondary/70">{outputTok.toLocaleString()}</span>
+                  <span className="inline-flex items-center gap-0.5" title={`${outputTok.toLocaleString()} output tokens`}>
+                    <ArrowDown className="size-3 text-muted-foreground/40" />
+                    <span className="tabular-nums">{outputTok.toLocaleString()}</span>
                   </span>
                 </>
               )}
               {cost > 0 && (
-                <span className="tabular-nums text-emerald-500/70">
+                <span className="tabular-nums text-emerald-500/60">
                   ${cost.toFixed(4)}
                 </span>
               )}
               {tps > 0 && (
-                <span className="tabular-nums text-primary/60">
+                <span className="tabular-nums text-muted-foreground/60">
                   {tps} t/s
                 </span>
               )}
@@ -1829,6 +1991,11 @@ function MessageActions({
       <Button variant="ghost" size="icon-xs" onClick={handleCopy} title="Copy message">
         {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
       </Button>
+      {message.role === "assistant" && readAloudAvailable && (
+        <Button variant="ghost" size="icon-xs" onClick={handleSpeak} title={speaking ? "Stop reading" : "Read aloud"} aria-label={speaking ? "Stop reading" : "Read aloud"}>
+          {speaking ? <VolumeX className="size-3" /> : <Volume2 className="size-3" />}
+        </Button>
+      )}
       {onBookmark && (
         <Button variant="ghost" size="icon-xs" onClick={() => onBookmark(message.id)} title={isBookmarked ? "Remove bookmark" : "Bookmark message"}>
           <Star className={cn("size-3", isBookmarked ? "fill-yellow-500 text-yellow-500" : "")} />
@@ -2039,61 +2206,64 @@ function InteractionPanel({
 function AttachmentList({ attachments }: { attachments?: ChatAttachment[] }) {
   if (!attachments?.length) return null
 
-  return (
-    <div className="mb-3 flex flex-wrap gap-2">
-      {attachments.map((attachment, index) => {
-        const isImage = attachment.type?.startsWith("image/")
-        const url = attachment.url.startsWith("blob:")
-          ? attachment.url
-          : authedFileUrl(attachment.url)
+  const rendered: React.ReactNode[] = []
+  let index = 0
+  while (index < attachments.length) {
+    const attachment = attachments[index]
+    const isImage = attachment.type?.startsWith("image/")
 
-        if (isImage) {
-          return (
-            <ImageViewer
-              key={`${attachment.name}-${index}`}
-              src={url}
-              alt={attachment.name}
-              title={attachment.name}
-            />
-          )
-        }
+    if (isImage) {
+      const items: ImageItem[] = []
+      const start = index
+      while (index < attachments.length && attachments[index].type?.startsWith("image/")) {
+        const image = attachments[index]
+        const url = image.url.startsWith("blob:") ? image.url : authedFileUrl(image.url)
+        items.push({ src: url, alt: image.name, title: image.name })
+        index += 1
+      }
+      rendered.push(<ImageCarousel key={`attachment-carousel-${start}`} items={items} />)
+      continue
+    }
 
-        // Non-image: compact pill with size and type icon
-        const ext = (attachment.name || "").split(".").pop()?.toLowerCase() || ""
-        const isPdf = ext === "pdf"
-        const isCode = ["js", "ts", "tsx", "jsx", "py", "go", "rs", "java", "cpp", "c", "rb", "php", "swift", "kt", "scala", "sql", "sh", "yaml", "yml", "json", "xml", "toml", "css", "scss", "less", "html", "md"].includes(ext)
-        const FileIcon = isPdf ? FileText : isCode ? FileCode : File
+    const url = attachment.url.startsWith("blob:")
+      ? attachment.url
+      : authedFileUrl(attachment.url)
+    // Non-image: compact pill with size and type icon.
+    const ext = (attachment.name || "").split(".").pop()?.toLowerCase() || ""
+    const isPdf = ext === "pdf"
+    const isCode = ["js", "ts", "tsx", "jsx", "py", "go", "rs", "java", "cpp", "c", "rb", "php", "swift", "kt", "scala", "sql", "sh", "yaml", "yml", "json", "xml", "toml", "css", "scss", "less", "html", "md"].includes(ext)
 
-        return (
-          <a
-            key={`${attachment.name}-${index}`}
-            href={url}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-card px-3 py-1 text-xs text-foreground no-underline shadow-xs transition-colors hover:bg-accent"
-          >
-            {isPdf ? (
-              <FileText className="size-3 shrink-0 text-destructive/70" />
-            ) : isCode ? (
-              <FileCode className="size-3 shrink-0 text-primary/70" />
-            ) : (
-              <File className="size-3 shrink-0 text-muted-foreground" />
-            )}
-            {ext && (
-              <span className="shrink-0 rounded bg-muted/50 px-1 text-[9px] font-medium uppercase text-muted-foreground/70">
-                {ext}
-              </span>
-            )}
-            <span className="truncate max-w-[160px]">{attachment.name}</span>
-            <span className="shrink-0 text-muted-foreground">
-              {Math.max(1, Math.round((attachment.size || 0) / 1024))} KB
-            </span>
-            <Download className="size-3 shrink-0 text-muted-foreground" />
-          </a>
-        )
-      })}
-    </div>
-  )
+    rendered.push(
+      <a
+        key={`${attachment.name}-${index}`}
+        href={url}
+        target="_blank"
+        rel="noreferrer"
+        className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-card px-3 py-1 text-xs text-foreground no-underline shadow-xs transition-colors hover:bg-accent"
+      >
+        {isPdf ? (
+          <FileText className="size-3 shrink-0 text-destructive/70" />
+        ) : isCode ? (
+          <FileCode className="size-3 shrink-0 text-primary/70" />
+        ) : (
+          <File className="size-3 shrink-0 text-muted-foreground" />
+        )}
+        {ext && (
+          <span className="shrink-0 rounded bg-muted/50 px-1 text-[9px] font-medium uppercase text-muted-foreground/70">
+            {ext}
+          </span>
+        )}
+        <span className="max-w-[160px] truncate">{attachment.name}</span>
+        <span className="shrink-0 text-muted-foreground">
+          {Math.max(1, Math.round((attachment.size || 0) / 1024))} KB
+        </span>
+        <Download className="size-3 shrink-0 text-muted-foreground" />
+      </a>,
+    )
+    index += 1
+  }
+
+  return <div className="mb-3 flex flex-wrap items-start gap-2">{rendered}</div>
 }
 
 // ---------------------------------------------------------------------------
@@ -2227,9 +2397,8 @@ function MessageRow({
   const extrasRef = useRef<MessageExtras | null>(null)
   const [extrasLoading, setExtrasLoading] = useState(false)
   const loadExtras = useCallback(async () => {
-    // The streaming placeholder (id "streaming", or a real id that isn't
-    // persisted yet in Chat mode) has no server-side message — never
-    // lazy-load extras for it (404). Real ids only, after streaming ends.
+    // The streaming placeholder has no server-side message yet, so do not
+    // lazy-load extras for it (the active session endpoint would return 404).
     const needsVariants = variantCount > 1 && !variants
     const needsRichFields = Boolean(
       (message.has_thinking && !message.thinking) ||

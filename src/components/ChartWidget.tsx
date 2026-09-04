@@ -1,11 +1,13 @@
 /**
  * ChartWidget — renders ```chart fenced blocks as readable Recharts charts.
  *
- * Layout is intentionally opinionated: long categorical data becomes a
- * horizontal bar chart, line/area labels are thinned rather than angled into
- * each other, and all colours come from the live semantic chart tokens.
+ * Layout is data-aware: long categorical data becomes a horizontal bar chart,
+ * dense time series keep all points and thin only axis labels, and all colours
+ * come from the live semantic chart tokens. Every chart can be opened in the
+ * shared fullscreen viewer without changing the data being plotted.
  */
-import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { Maximize2 } from "lucide-react"
 import {
   Area,
   AreaChart,
@@ -13,25 +15,35 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  LabelList,
   Line,
   LineChart,
   Pie,
   PieChart,
+  PolarAngleAxis,
+  PolarGrid,
+  PolarRadiusAxis,
+  Radar,
+  RadarChart,
+  ReferenceLine,
   ResponsiveContainer,
+  Scatter,
+  ScatterChart,
   Tooltip,
   XAxis,
   YAxis,
+  ZAxis,
 } from "recharts"
 import type { ChartSpec } from "@/lib/chartSpec"
+import { CHART_TOOLTIP_PROPS, ChartTooltip } from "./ChartTooltip"
+import LightboxViewer from "./LightboxViewer"
 
 interface ChartColors {
   primary: string
   palette: string[]
   tick: string
-  card: string
   border: string
   foreground: string
-  muted: string
 }
 
 const FALLBACK_COLORS = ["#22c55e", "#38bdf8", "#a78bfa", "#f472b6", "#f59e0b"]
@@ -99,10 +111,8 @@ function readColors(): ChartColors {
     primary: palette[0],
     palette,
     tick: themedSvgColor("--muted-foreground", "#94a3b8"),
-    card: themedSvgColor("--card", "#1f2937"),
     border: themedSvgColor("--border", "#374151"),
     foreground: themedSvgColor("--foreground", "#f3f4f6"),
-    muted: themedSvgColor("--muted", "#263238"),
   }
 }
 
@@ -129,57 +139,120 @@ function truncateLabel(label: string, max: number): string {
   return label.length > max ? `${label.slice(0, max - 1)}…` : label
 }
 
-interface TooltipEntry {
-  name?: string | number
-  value?: string | number
-  color?: string
-  dataKey?: string | number
+function isTemporalLabel(label: string): boolean {
+  const value = label.trim()
+  if (/^(?:\d{1,4})(?::\d{2})?(?:[/-]\d{1,4})?(?:[/-]\d{1,4})?(?:\s+\d{1,2}:\d{2})?\s*(?:am|pm)?$/i.test(value)) {
+    return true
+  }
+  return /^(?:sun|mon|tue|wed|thu|fri|sat)(?:day)?(?:\s|$)/i.test(value)
 }
 
-function ChartTooltip({
-  active,
-  payload,
-  label,
-  unit,
-  multi,
-  colors,
+function isTemporalSeries(labels: string[]): boolean {
+  if (labels.length < 4) return false
+  const matches = labels.filter(isTemporalLabel).length
+  return matches >= Math.max(4, Math.ceil(labels.length * 0.6))
+}
+
+function chartLayout(
+  type: ChartSpec["type"],
+  horizontal: boolean,
+  pointCount: number,
+  fullscreen: boolean,
+): { plotHeight: number; viewportHeight: number } {
+  if (type === "donut" || type === "pie") {
+    const height = fullscreen ? 520 : 240
+    return { plotHeight: height, viewportHeight: height }
+  }
+
+  if (type === "radar") {
+    const height = fullscreen ? 520 : 280
+    return { plotHeight: height, viewportHeight: height }
+  }
+
+  if (horizontal) {
+    const plotHeight = Math.max(250, pointCount * 34 + 42)
+    const viewportHeight = Math.min(plotHeight, fullscreen ? 720 : 820)
+    return { plotHeight, viewportHeight }
+  }
+
+  const height = fullscreen
+    ? 560
+    : pointCount >= 160
+      ? 320
+      : pointCount >= 64
+        ? 300
+        : pointCount >= 32
+          ? 280
+          : 250
+  return { plotHeight: height, viewportHeight: height }
+}
+
+function axisInterval(pointCount: number, fullscreen: boolean): number {
+  if (pointCount <= 12) return 0
+  const targetLabels = fullscreen ? 14 : 9
+  return Math.max(1, Math.ceil(pointCount / targetLabels) - 1)
+}
+
+function chartMinWidth(type: ChartSpec["type"], horizontal: boolean, pointCount: number): number | undefined {
+  // A modest horizontal scroll area keeps very dense vertical bars usable while
+  // leaving ordinary 24-hour charts fluid inside the message width.
+  if ((type === "bar" || type === "histogram") && !horizontal && pointCount > 32) return Math.min(1800, pointCount * 28)
+  return undefined
+}
+
+function MeasuredChartFrame({
+  height,
+  plotHeight,
+  minWidth,
+  children,
 }: {
-  active?: boolean
-  payload?: TooltipEntry[]
-  label?: string | number
-  unit?: string
-  multi: boolean
-  colors: ChartColors
+  height: number
+  plotHeight: number
+  minWidth?: number
+  children: ReactNode
 }) {
-  if (!active || !payload?.length) return null
+  const frameRef = useRef<HTMLDivElement>(null)
+  const [hasUsableSize, setHasUsableSize] = useState(false)
+
+  useEffect(() => {
+    const frame = frameRef.current
+    if (!frame) return
+    const update = () => {
+      const rect = frame.getBoundingClientRect()
+      const usable = rect.width > 0 && rect.height > 0
+      setHasUsableSize((current) => current === usable ? current : usable)
+    }
+    update()
+    if (typeof ResizeObserver === "undefined") {
+      const retry = window.setTimeout(update, 0)
+      return () => window.clearTimeout(retry)
+    }
+    const observer = new ResizeObserver(update)
+    observer.observe(frame)
+    return () => observer.disconnect()
+  }, [])
+
+  const overflowY = plotHeight > height ? "auto" : undefined
   return (
     <div
-      className="min-w-[9rem] rounded-lg border px-3 py-2 shadow-lg"
-      style={{ backgroundColor: colors.card, borderColor: colors.border, color: colors.foreground }}
+      ref={frameRef}
+      className="w-full min-w-0"
+      style={{ height, minHeight: 220, overflowX: minWidth ? "auto" : undefined, overflowY }}
     >
-      <p className="mb-1.5 truncate text-xs font-medium" title={String(label ?? "")}>
-        {label}
-      </p>
-      <div className="space-y-1">
-        {payload.map((entry, index) => {
-          const numericValue = Number(entry.value)
-          const name = multi ? String(entry.name ?? entry.dataKey ?? "Value") : unit || "Value"
-          return (
-            <div key={`${name}-${index}`} className="flex items-center justify-between gap-4 text-xs">
-              <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-                <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: entry.color || colors.primary }} />
-                <span className="truncate">{name}</span>
-              </span>
-              <span className="shrink-0 tabular-nums font-medium text-foreground">{formatNumber(numericValue)}{!multi && unit ? ` ${unit}` : ""}</span>
-            </div>
-          )
-        })}
-      </div>
+      {hasUsableSize ? (
+        <div style={{ width: "100%", minWidth, height: plotHeight, minHeight: 220 }}>
+          <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={220}>
+            {children}
+          </ResponsiveContainer>
+        </div>
+      ) : (
+        <div className="h-full min-h-[220px] w-full animate-pulse rounded-lg bg-muted/20" aria-label="Preparing chart" />
+      )}
     </div>
   )
 }
 
-const ChartWidget = ({ spec }: { spec: ChartSpec }) => {
+const ChartWidgetContent = ({ spec, fullscreen = false }: { spec: ChartSpec; fullscreen?: boolean }) => {
   const colors = useChartColors()
   const { type, title, unit } = spec
   const multi = !!spec.series?.length
@@ -206,40 +279,128 @@ const ChartWidget = ({ spec }: { spec: ChartSpec }) => {
   )
   const valueAxisWidth = Math.min(92, Math.max(48, Math.max(...allValues.map((value) => formatNumber(value).length), 3) * 7 + 12))
   const longLabels = data.some((entry) => String(entry.label).length > 14)
-  const horizontal = type === "bar" && (spec.orientation === "horizontal" || longLabels || data.length > 6)
-  const chartHeight = type === "donut" ? 220 : horizontal ? Math.max(250, data.length * 34 + 42) : 240
-  const showEveryXLabel = data.length > 8 ? Math.max(1, Math.ceil(data.length / 6) - 1) : 0
-  const dot = data.length <= 8 ? { r: 3, strokeWidth: 0 } : false
+  const temporalSeries = isTemporalSeries(spec.labels)
+  const horizontal = (type === "bar" || type === "histogram") && (
+    spec.orientation === "horizontal" ||
+    (spec.orientation !== "vertical" && !temporalSeries && (longLabels || data.length > 24))
+  )
+  const { plotHeight, viewportHeight } = chartLayout(type, horizontal, data.length, fullscreen)
+  const minWidth = chartMinWidth(type, horizontal, data.length)
+  const showEveryXLabel = axisInterval(data.length, fullscreen)
+  const dot = data.length <= 64 ? { r: 3, strokeWidth: 0 } : false
 
   const formatValue = (value: number) => `${formatNumber(value)}${unit ? ` ${unit}` : ""}`
-  const seriesColor = (index: number) => colors.palette[index % colors.palette.length]
-  const tooltip = <ChartTooltip unit={unit} multi={multi} colors={colors} />
+  // Percentage stacking rescales each category to 100; the legend keeps raw
+  // totals so the underlying magnitudes are not lost.
+  const percent = !!spec.stacked100 && multi
+  const stackProp = spec.stacked || spec.stacked100 ? "stack" : undefined
+  const plotData = useMemo(() => {
+    if (!percent) return data
+    return data.map((row) => {
+      const rowTotal = (spec.series ?? []).reduce((sum, entry) => sum + Number(row[entry.name] ?? 0), 0)
+      const scaled: Record<string, string | number> = { ...row }
+      for (const entry of spec.series ?? []) scaled[entry.name] = rowTotal > 0 ? (Number(row[entry.name]) / rowTotal) * 100 : 0
+      return scaled
+    })
+  }, [data, percent, spec.series])
+  const formatTick = (value: number) => percent ? `${formatNumber(Number(value))}%` : formatNumber(Number(value))
+  const referenceElement = (axis: "x" | "y") => !spec.reference ? null : axis === "x" ? (
+    <ReferenceLine x={spec.reference.value} stroke={colors.tick} strokeDasharray="4 4" strokeOpacity={0.7} label={spec.reference.label ? { value: spec.reference.label, position: "insideTop", fill: colors.tick, fontSize: 10 } : undefined} />
+  ) : (
+    <ReferenceLine y={spec.reference.value} stroke={colors.tick} strokeDasharray="4 4" strokeOpacity={0.7} label={spec.reference.label ? { value: spec.reference.label, position: "insideTopRight", fill: colors.tick, fontSize: 10 } : undefined} />
+  )
+  // Direct value labels suit small bar charts; stacked segments stay clean.
+  const labelBudget = multi ? data.length * (spec.series?.length ?? 1) <= 24 : data.length <= 24
+  const showBarValues = !!spec.showValues && !stackProp && !percent && labelBudget
+  const barValueLabels = (position: "top" | "right", dataKey: string) =>
+    showBarValues ? (
+      <LabelList dataKey={dataKey} position={position} formatter={(value: unknown) => formatNumber(Number(value))} style={{ fill: colors.tick, fontSize: 10 }} />
+    ) : null
+  const effectiveColorMode = spec.colorMode ?? (multi || type === "donut" || type === "pie" || type === "scatter" ? "categorical" : "accent")
+  const chartColor = (index: number) => {
+    if (effectiveColorMode === "accent") return colors.primary
+    if (effectiveColorMode === "custom") {
+      const customColors = spec.colors ?? []
+      return customColors.length === 1 ? customColors[0] : customColors[index] ?? colors.primary
+    }
+    return colors.palette[index % colors.palette.length]
+  }
+  const pointColours = !multi && (type === "bar" || type === "histogram" || type === "scatter") && effectiveColorMode !== "accent"
+  const singleBarCells = pointColours
+    ? data.map((_, index) => <Cell key={`bar-cell-${index}`} fill={chartColor(index)} />)
+    : null
+  const tooltip = percent ? (
+    <ChartTooltip multi fallbackColor={colors.primary} formatter={(value) => `${formatNumber(value)}%`} />
+  ) : (
+    <ChartTooltip unit={unit} multi={multi || type === "donut" || type === "pie"} scatter={type === "scatter"} fallbackColor={colors.primary} />
+  )
   const grid = <CartesianGrid stroke={colors.border} strokeOpacity={0.35} vertical={false} />
   const axisTick = { fill: colors.tick, fontSize: 11 }
+  const axisName = unit?.trim() || undefined
 
   let plot: ReactNode
-  if (type === "donut") {
+  if (type === "donut" || type === "pie") {
+    const isDonut = type === "donut"
     plot = (
       <PieChart>
         <Pie
           data={data}
           dataKey="value"
           nameKey="label"
-          innerRadius="58%"
+          innerRadius={isDonut ? "58%" : "0%"}
           outerRadius="80%"
-          paddingAngle={2}
+          paddingAngle={isDonut ? 2 : 0}
           strokeWidth={0}
         >
-          {data.map((_, index) => <Cell key={index} fill={seriesColor(index)} />)}
+          {data.map((_, index) => <Cell key={index} fill={chartColor(index)} />)}
         </Pie>
-        <text x="50%" y="47%" textAnchor="middle" dominantBaseline="central" fill={colors.foreground} style={{ fontSize: formatValue(total).length > 13 ? 12 : 16, fontWeight: 600 }}>
-          {formatValue(total)}
-        </text>
-        <text x="50%" y="58%" textAnchor="middle" dominantBaseline="central" fill={colors.tick} style={{ fontSize: 10 }}>
-          total
-        </text>
-        <Tooltip content={tooltip} />
+        {isDonut && (
+          <text x="50%" y="47%" textAnchor="middle" dominantBaseline="central" fill={colors.foreground} style={{ fontSize: formatValue(total).length > 13 ? 12 : 16, fontWeight: 600 }}>
+            {formatValue(total)}
+          </text>
+        )}
+        {isDonut && (
+          <text x="50%" y="58%" textAnchor="middle" dominantBaseline="central" fill={colors.tick} style={{ fontSize: 10 }}>
+            total
+          </text>
+        )}
+        <Tooltip {...CHART_TOOLTIP_PROPS} content={tooltip} cursor={false} />
       </PieChart>
+    )
+  } else if (type === "scatter") {
+    // Labels carry numeric x coordinates (validated by the parser); values or
+    // series values are y. The unit describes the y axis.
+    const scatterRows: Array<Record<string, string | number>> = multi
+      ? spec.labels.map((name, index) => {
+        const row: Record<string, string | number> = { label: name, x: Number(name) }
+        for (const entry of spec.series ?? []) row[entry.name] = entry.values[index]
+        return row
+      })
+      : spec.labels.map((name, index) => ({
+        label: name,
+        x: Number(name),
+        y: spec.values?.[index] ?? 0,
+        ...(spec.sizes ? { z: spec.sizes[index] ?? 0 } : {}),
+      }))
+    const bubble = type === "scatter" && !multi && !!spec.sizes
+    plot = (
+      <ScatterChart margin={{ top: 8, right: 12, bottom: 4, left: 0 }}>
+        {grid}
+        <XAxis type="number" dataKey="x" tick={axisTick} tickFormatter={(value: number) => formatNumber(Number(value))} axisLine={false} tickLine={false} height={34} tickMargin={6} domain={["auto", "auto"]} />
+        <YAxis type="number" dataKey="y" tick={axisTick} tickFormatter={(value: number) => formatNumber(Number(value))} axisLine={false} tickLine={false} width={valueAxisWidth} domain={["auto", "auto"]} label={axisName ? { value: axisName, angle: -90, position: "insideLeft", offset: 10, fill: colors.tick, fontSize: 10 } : undefined} />
+        {bubble && <ZAxis type="number" dataKey="z" range={[40, 400]} />}
+        <Tooltip {...CHART_TOOLTIP_PROPS} content={tooltip} cursor={false} />
+        {referenceElement("y")}
+        {multi
+          ? (spec.series ?? []).map((entry, index) => (
+            <Scatter key={entry.name} name={entry.name} data={scatterRows.map((row) => ({ x: row.x, y: row[entry.name], label: row.label }))} dataKey="y" fill={chartColor(index)} />
+          ))
+          : (
+            <Scatter name="points" data={scatterRows} dataKey="y" fill={chartColor(0)}>
+              {singleBarCells}
+            </Scatter>
+          )}
+      </ScatterChart>
     )
   } else if (horizontal) {
     const bars = multi
@@ -247,30 +408,41 @@ const ChartWidget = ({ spec }: { spec: ChartSpec }) => {
           <Bar
             key={series.name}
             dataKey={series.name}
-            stackId={spec.stacked ? "stack" : undefined}
-            fill={seriesColor(index)}
-            radius={spec.stacked && index < (spec.series?.length ?? 1) - 1 ? [0, 0, 0, 0] : [0, 4, 4, 0]}
+            stackId={stackProp}
+            fill={chartColor(index)}
+            activeBar={false}
+            radius={stackProp && index < (spec.series?.length ?? 1) - 1 ? [0, 0, 0, 0] : [0, 4, 4, 0]}
             maxBarSize={24}
-          />
+          >
+            {barValueLabels("right", series.name)}
+          </Bar>
         ))
-      : <Bar dataKey="value" fill={colors.primary} radius={[0, 4, 4, 0]} maxBarSize={24} />
+      : (
+        <Bar dataKey="value" fill={chartColor(0)} activeBar={false} radius={[0, 4, 4, 0]} maxBarSize={24}>
+          {singleBarCells}
+          {barValueLabels("right", "value")}
+        </Bar>
+      )
     plot = (
-      <BarChart data={data} layout="vertical" margin={{ top: 8, right: 14, bottom: 24, left: 8 }} barCategoryGap="22%">
+      <BarChart data={plotData} layout="vertical" margin={{ top: 8, right: 14, bottom: 24, left: 8 }} barCategoryGap={type === "histogram" ? "0%" : "22%"}>
         {grid}
-        <XAxis type="number" tick={axisTick} tickFormatter={(value: number) => formatNumber(Number(value))} axisLine={false} tickLine={false} width={valueAxisWidth} />
+        <XAxis type="number" tick={axisTick} tickFormatter={(value: number) => formatTick(Number(value))} axisLine={false} tickLine={false} width={valueAxisWidth} height={36} label={axisName ? { value: axisName, position: "insideBottom", offset: -8, fill: colors.tick, fontSize: 10 } : undefined} />
         <YAxis type="category" dataKey="label" width={Math.min(170, Math.max(92, Math.max(...data.map((entry) => String(entry.label).length), 8) * 6.5))} tick={axisTick} tickFormatter={(value: string) => truncateLabel(value, 24)} axisLine={false} tickLine={false} />
-        <Tooltip content={tooltip} cursor={{ fill: colors.muted, opacity: 0.35 }} />
+        <Tooltip {...CHART_TOOLTIP_PROPS} content={tooltip} cursor={false} />
+        {referenceElement("x")}
         {bars}
       </BarChart>
     )
   } else {
+    const isBarLike = type === "bar" || type === "histogram"
+    const barGap = type === "histogram" ? "0%" : "22%"
     const categoryAxis = (
       <XAxis
         dataKey="label"
         tick={axisTick}
-        tickFormatter={(value: string) => truncateLabel(value, type === "bar" ? 14 : 12)}
-        interval={type === "bar" ? 0 : showEveryXLabel}
-        height={type === "bar" ? 30 : 34}
+        tickFormatter={(value: string) => truncateLabel(value, isBarLike ? 14 : 12)}
+        interval={showEveryXLabel}
+        height={isBarLike ? 30 : 34}
         tickMargin={6}
         axisLine={false}
         tickLine={false}
@@ -279,85 +451,140 @@ const ChartWidget = ({ spec }: { spec: ChartSpec }) => {
     const valueAxis = (
       <YAxis
         tick={axisTick}
-        tickFormatter={(value: number) => formatNumber(Number(value))}
+        tickFormatter={(value: number) => formatTick(Number(value))}
         axisLine={false}
         tickLine={false}
         width={valueAxisWidth}
+        label={axisName ? { value: axisName, angle: -90, position: "insideLeft", offset: 10, fill: colors.tick, fontSize: 10 } : undefined}
       />
     )
-    if (type === "bar") {
+    if (type === "bar" || type === "histogram") {
       plot = (
-        <BarChart data={data} margin={{ top: 8, right: 12, bottom: 4, left: 0 }} barCategoryGap="22%">
+        <BarChart data={plotData} margin={{ top: 8, right: 12, bottom: 4, left: 0 }} barCategoryGap={barGap}>
           {grid}
           {categoryAxis}
           {valueAxis}
-          <Tooltip content={tooltip} cursor={{ fill: colors.muted, opacity: 0.35 }} />
+          <Tooltip {...CHART_TOOLTIP_PROPS} content={tooltip} cursor={false} />
+          {referenceElement("y")}
           {multi
             ? (spec.series ?? []).map((series, index) => (
                 <Bar
                   key={series.name}
                   dataKey={series.name}
-                  stackId={spec.stacked ? "stack" : undefined}
-                  fill={seriesColor(index)}
-                  radius={spec.stacked && index < (spec.series?.length ?? 1) - 1 ? [0, 0, 0, 0] : [4, 4, 0, 0]}
+                  stackId={stackProp}
+                  fill={chartColor(index)}
+                  activeBar={false}
+                  radius={stackProp && index < (spec.series?.length ?? 1) - 1 ? [0, 0, 0, 0] : [4, 4, 0, 0]}
                   maxBarSize={28}
-                />
+                >
+                  {barValueLabels("top", series.name)}
+                </Bar>
               ))
-            : <Bar dataKey="value" fill={colors.primary} radius={[4, 4, 0, 0]} maxBarSize={28} />}
+            : (
+              <Bar dataKey="value" fill={chartColor(0)} activeBar={false} radius={[4, 4, 0, 0]} maxBarSize={28}>
+                {singleBarCells}
+                {barValueLabels("top", "value")}
+              </Bar>
+            )}
         </BarChart>
       )
     } else if (type === "line") {
       plot = (
-        <LineChart data={data} margin={{ top: 8, right: 12, bottom: 4, left: 0 }}>
+        <LineChart data={plotData} margin={{ top: 8, right: 12, bottom: 4, left: 0 }}>
           {grid}
           {categoryAxis}
           {valueAxis}
-          <Tooltip content={tooltip} cursor={{ stroke: colors.tick, strokeDasharray: "4 4" }} />
+          <Tooltip {...CHART_TOOLTIP_PROPS} content={tooltip} cursor={false} />
+          {referenceElement("y")}
           {multi
-            ? (spec.series ?? []).map((series, index) => <Line key={series.name} type="monotone" dataKey={series.name} stroke={seriesColor(index)} strokeWidth={2} dot={dot ? { ...dot, fill: seriesColor(index) } : false} activeDot={{ r: 5 }} />)
-            : <Line type="monotone" dataKey="value" stroke={colors.primary} strokeWidth={2} dot={dot ? { ...dot, fill: colors.primary } : false} activeDot={{ r: 5 }} />}
+            ? (spec.series ?? []).map((series, index) => <Line key={series.name} type="monotone" dataKey={series.name} stroke={chartColor(index)} strokeWidth={2} dot={dot ? { ...dot, fill: chartColor(index) } : false} activeDot={{ r: 5 }} />)
+            : <Line type="monotone" dataKey="value" stroke={chartColor(0)} strokeWidth={2} dot={dot ? { ...dot, fill: chartColor(0) } : false} activeDot={{ r: 5 }} />}
         </LineChart>
+      )
+    } else if (type === "area") {
+      plot = (
+        <AreaChart data={plotData} margin={{ top: 8, right: 12, bottom: 4, left: 0 }}>
+          {grid}
+          {categoryAxis}
+          {valueAxis}
+          <Tooltip {...CHART_TOOLTIP_PROPS} content={tooltip} cursor={false} />
+          {referenceElement("y")}
+          {multi
+            ? (spec.series ?? []).map((series, index) => <Area key={series.name} type="monotone" dataKey={series.name} stackId={stackProp} stroke={chartColor(index)} strokeWidth={2} fill={chartColor(index)} fillOpacity={0.14} dot={dot ? { ...dot, fill: chartColor(index) } : false} activeDot={{ r: 5 }} />)
+            : <Area type="monotone" dataKey="value" stroke={chartColor(0)} strokeWidth={2} fill={chartColor(0)} fillOpacity={0.14} dot={dot ? { ...dot, fill: chartColor(0) } : false} activeDot={{ r: 5 }} />}
+        </AreaChart>
       )
     } else {
       plot = (
-        <AreaChart data={data} margin={{ top: 8, right: 12, bottom: 4, left: 0 }}>
-          {grid}
-          {categoryAxis}
-          {valueAxis}
-          <Tooltip content={tooltip} cursor={{ stroke: colors.tick, strokeDasharray: "4 4" }} />
+        <RadarChart data={data} margin={{ top: 12, right: 24, bottom: 12, left: 24 }} outerRadius="70%">
+          <PolarGrid stroke={colors.border} strokeOpacity={0.35} />
+          <PolarAngleAxis dataKey="label" tick={axisTick} />
+          <PolarRadiusAxis tick={false} axisLine={false} />
+          <Tooltip {...CHART_TOOLTIP_PROPS} content={tooltip} cursor={false} />
           {multi
-            ? (spec.series ?? []).map((series, index) => <Area key={series.name} type="monotone" dataKey={series.name} stroke={seriesColor(index)} strokeWidth={2} fill={seriesColor(index)} fillOpacity={0.14} dot={dot ? { ...dot, fill: seriesColor(index) } : false} activeDot={{ r: 5 }} />)
-            : <Area type="monotone" dataKey="value" stroke={colors.primary} strokeWidth={2} fill={colors.primary} fillOpacity={0.14} dot={dot ? { ...dot, fill: colors.primary } : false} activeDot={{ r: 5 }} />}
-        </AreaChart>
+            ? (spec.series ?? []).map((series, index) => <Radar key={series.name} dataKey={series.name} stroke={chartColor(index)} fill={chartColor(index)} fillOpacity={0.25} dot={data.length <= 24} activeDot={{ r: 4 }} />)
+            : <Radar dataKey="value" stroke={chartColor(0)} fill={chartColor(0)} fillOpacity={0.25} dot={data.length <= 24} activeDot={{ r: 4 }} />}
+        </RadarChart>
       )
     }
   }
 
-  const legendItems = type === "donut"
-    ? data.map((entry, index) => ({ name: String(entry.label), value: Number(entry.value), color: seriesColor(index) }))
+  const legendItems = type === "donut" || type === "pie"
+    ? data.map((entry, index) => ({ name: String(entry.label), value: Number(entry.value), color: chartColor(index) }))
     : multi
-      ? (spec.series ?? []).map((series, index) => ({ name: series.name, value: series.values.reduce((sum, value) => sum + value, 0), color: seriesColor(index) }))
+      ? (spec.series ?? []).map((series, index) => ({ name: series.name, value: series.values.reduce((sum, value) => sum + value, 0), color: chartColor(index) }))
       : []
   const truncationNote = spec.truncated
     ? [
         spec.originalPointCount ? `Showing first ${spec.labels.length} of ${spec.originalPointCount} points` : `Showing ${spec.labels.length} points`,
-        spec.originalSeriesCount ? `first ${Math.min(spec.originalSeriesCount, 6)} of ${spec.originalSeriesCount} series` : null,
+        spec.originalSeriesCount ? `first ${Math.min(spec.originalSeriesCount, 12)} of ${spec.originalSeriesCount} series` : null,
       ].filter(Boolean).join(" and ") + "."
     : null
+  const stackNote = spec.stacked100 && multi ? "Shares sum to 100% per category." : null
+
+  const renderChartSurface = () => (
+    <MeasuredChartFrame height={viewportHeight} plotHeight={plotHeight} minWidth={minWidth}>
+      {plot}
+    </MeasuredChartFrame>
+  )
+
+  const fullscreenViewer = !fullscreen && (
+    <LightboxViewer
+      title={`${title ?? "Chart"} fullscreen`}
+      contentKey={`${title ?? "chart"}:${spec.labels.join("|")}`}
+      trigger={
+        <button
+          type="button"
+          className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          title="Open chart fullscreen"
+          aria-label="Open chart fullscreen"
+        >
+          <Maximize2 className="size-4" />
+        </button>
+      }
+    >
+      <div style={{ width: "min(1200px, 94vw)", maxWidth: "94vw" }}>
+        <ChartWidgetContent spec={spec} fullscreen />
+      </div>
+    </LightboxViewer>
+  )
 
   return (
-    <div className="my-3 overflow-hidden rounded-xl border border-border/70 bg-card shadow-sm not-prose">
-      {title && <div className="border-b border-border/60 bg-muted/20 px-4 py-3 text-sm font-medium text-foreground">{title}</div>}
-      <div className="px-3 pb-2 pt-3 sm:px-4">
-        <div style={{ height: chartHeight, minHeight: 220 }}>
-          <ResponsiveContainer width="100%" height="100%">
-            {plot}
-          </ResponsiveContainer>
+    <div className="relative my-3 min-w-0 w-full overflow-hidden rounded-xl border border-border/70 bg-card shadow-sm not-prose">
+      {title ? (
+        <div className="flex items-center justify-between gap-3 border-b border-border/60 bg-muted/20 px-4 py-2.5 text-sm font-medium text-foreground">
+          <span className="min-w-0 truncate">{title}</span>
+          {!fullscreen && fullscreenViewer}
         </div>
+      ) : (
+        !fullscreen && <div className="absolute right-2 top-2 z-10">{fullscreenViewer}</div>
+      )}
+      <div className="px-3 pb-2 pt-3 sm:px-4">
+        {renderChartSurface()}
         {legendItems.length > 0 && (
           <ul className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
             {legendItems.map((entry) => {
-              const percentage = type === "donut" && total > 0 ? ` · ${Math.round((entry.value / total) * 100)}%` : ""
+              const percentage = (type === "donut" || type === "pie") && total > 0 ? ` · ${Math.round((entry.value / total) * 100)}%` : ""
               return (
                 <li key={entry.name} className="flex min-w-0 items-center gap-2 text-xs text-foreground/85">
                   <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: entry.color }} />
@@ -369,9 +596,45 @@ const ChartWidget = ({ spec }: { spec: ChartSpec }) => {
           </ul>
         )}
         {truncationNote && <p className="mt-2 text-[11px] text-muted-foreground">{truncationNote}</p>}
+        {stackNote && <p className="mt-2 text-[11px] text-muted-foreground">{stackNote}</p>}
       </div>
     </div>
   )
 }
+
+interface ChartErrorBoundaryProps {
+  children: ReactNode
+  title?: string
+}
+
+interface ChartErrorBoundaryState {
+  error: Error | null
+}
+
+class ChartErrorBoundary extends Component<ChartErrorBoundaryProps, ChartErrorBoundaryState> {
+  state: ChartErrorBoundaryState = { error: null }
+
+  static getDerivedStateFromError(error: unknown): ChartErrorBoundaryState {
+    return { error: error instanceof Error ? error : new Error(String(error)) }
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="my-3 rounded-xl border border-destructive/35 bg-destructive/5 px-4 py-3 text-sm text-destructive" role="alert">
+          <p className="font-medium">{this.props.title ?? "Chart"} could not be rendered.</p>
+          <p className="mt-1 text-xs text-destructive/80">The underlying data is still available in the message.</p>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
+
+const ChartWidget = ({ spec }: { spec: ChartSpec }) => (
+  <ChartErrorBoundary title={spec.title}>
+    <ChartWidgetContent spec={spec} />
+  </ChartErrorBoundary>
+)
 
 export default ChartWidget

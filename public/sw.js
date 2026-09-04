@@ -80,3 +80,44 @@ self.addEventListener('fetch', (event) => {
   // Everything else (API calls, WebSocket, etc.): network only
   event.respondWith(fetch(event.request));
 });
+
+// Web Push uses the same payload shape as native FCM delivery. This handler
+// intentionally lives in the service worker so notifications still appear
+// when the SPA is closed.
+self.addEventListener('push', (event) => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch (_) {
+    payload = { body: event.data ? event.data.text() : '' };
+  }
+  const title = payload.title || 'Hermes';
+  const body = payload.body || 'New activity from Hermes';
+  const sessionId = payload.session_id || '';
+  const activityId = payload.activity_id || '';
+  event.waitUntil(self.registration.showNotification(title, {
+    body,
+    tag: activityId ? `activity:${activityId}` : (sessionId ? `session:${sessionId}` : 'hermes'),
+    renotify: true,
+    data: { session_id: sessionId, activity_id: activityId, category: payload.category || '' },
+    icon: '/icon.svg',
+    badge: '/icon.svg',
+  }));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const sessionId = event.notification.data && event.notification.data.session_id;
+  const target = sessionId ? `/#session=${encodeURIComponent(sessionId)}` : '/';
+  event.waitUntil(
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if ('focus' in client) {
+          client.navigate(target);
+          return client.focus();
+        }
+      }
+      return clients.openWindow(target);
+    }),
+  );
+});

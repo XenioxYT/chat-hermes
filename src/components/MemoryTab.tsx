@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/badge"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { cn } from "@/lib/utils"
 import { fetchMemory, fetchSkills, type MemoryPayload, type SkillInfo } from "../api/client"
-import MarkdownRenderer from "./MarkdownRenderer"
+import MarkdownRenderer from "./LazyMarkdownRenderer"
 
 /** Split memory text into sections on lines that are exactly "§". */
 function splitSections(text: string): string[] {

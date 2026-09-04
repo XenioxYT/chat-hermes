@@ -88,11 +88,9 @@ function MermaidRenderer({ code, streaming }: MermaidRendererProps) {
 
   const controlsVisible = !error && !loading
 
-  // Mermaid pins an inline `style="max-width: <viewBox width>px"` on the SVG
-  // (it renders diagrams at natural size). Inline styles beat any Tailwind
-  // class, so the fullscreen viewer can never scale up — strip the cap for
-  // the viewer copy and let the viewer's own max-width classes take over.
-  const viewerSvg = svg.replace(/max-width:\s*[\d.]+px/g, "max-width: none")
+  // Mermaid pins an inline `style="max-width: <viewBox width>px"` on the SVG.
+  // Replace that thumbnail cap with a responsive limit for the fullscreen copy.
+  const viewerSvg = svg.replace(/max-width:\s*[\d.]+px/g, "max-width: 100%")
 
   return (
     <div className="group relative my-3 rounded-xl border border-border/70 bg-card p-4 shadow-sm">
@@ -130,10 +128,12 @@ function MermaidRenderer({ code, streaming }: MermaidRendererProps) {
               </button>
             }
           >
-            <div
-              className="w-fit [&_svg]:h-auto [&_svg]:max-h-[85vh] [&_svg]:max-w-[85vw]"
-              dangerouslySetInnerHTML={{ __html: viewerSvg }}
-            />
+            <div className="flex h-[calc(100dvh-5rem)] w-[calc(100vw-2rem)] max-h-[90dvh] max-w-[94vw] min-h-0 min-w-0 items-center justify-center overflow-auto p-4">
+              <div
+                className="flex h-full w-full min-h-0 min-w-0 max-h-full max-w-full items-center justify-center [&_svg]:block [&_svg]:h-auto [&_svg]:max-h-full [&_svg]:w-full [&_svg]:max-w-full"
+                dangerouslySetInnerHTML={{ __html: viewerSvg }}
+              />
+            </div>
           </LightboxViewer>
         </div>
       )}

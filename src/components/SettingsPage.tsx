@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import { motion, AnimatePresence } from "framer-motion"
-import { BarChart3, Brain, Bug, Cable, Palette, Users, X } from "lucide-react"
+import { BarChart3, Brain, Bug, Cable, Palette, Smartphone, Users, X } from "lucide-react"
 import { Tabs, TabsContent } from "./ui/tabs"
 import { cn } from "../lib/utils"
 import { getStoredUser } from "../api/client"
@@ -13,6 +13,7 @@ const UserManagementBody = lazy(() =>
   import("./UserManagementDialog").then((module) => ({ default: module.UserManagementBody })),
 )
 const UsagePanel = lazy(() => import("./UsagePanel"))
+const MobileFeaturesTab = lazy(() => import("./MobileFeaturesTab"))
 
 
 interface SettingsPageProps {
@@ -29,6 +30,7 @@ export default function SettingsPage({ open, onClose }: SettingsPageProps) {
     { value: "connections", label: "Connections", Icon: Cable },
     { value: "appearance", label: "Appearance", Icon: Palette },
     { value: "usage", label: "Usage", Icon: BarChart3 },
+    { value: "mobile", label: "Mobile", Icon: Smartphone },
     ...(isAdmin ? [{ value: "users", label: "Users", Icon: Users }] : []),
     { value: "dev", label: "Dev", Icon: Bug },
     { value: "memory", label: "Memory & skills", Icon: Brain },
@@ -163,6 +165,9 @@ export default function SettingsPage({ open, onClose }: SettingsPageProps) {
                     </TabsContent>
                     <TabsContent value="usage" className="mt-0">
                       <UsagePanel embedded defaultTab="overview" onClose={onClose} />
+                    </TabsContent>
+                    <TabsContent value="mobile" className="mt-0">
+                      <MobileFeaturesTab />
                     </TabsContent>
                     {isAdmin && (
                       <TabsContent value="users" className="mt-0">

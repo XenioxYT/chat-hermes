@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { motion, AnimatePresence } from "framer-motion"
-import { ArrowDownCircle, Cable, Check, Copy, Info, LogOut, Maximize2, Menu, PanelLeftClose, Pencil, Play, Plus, Search, Settings, Star, X, AlertCircle } from "lucide-react"
+import { ArrowDownCircle, Cable, Check, Copy, Info, LogOut, Maximize2, Menu, Monitor, PanelLeftClose, Pencil, Play, Plus, Search, Settings, Star, X, AlertCircle, Zap } from "lucide-react"
 import { cn } from "@/lib/utils"
 import SessionSidebar from "./SessionSidebar"
 import MessageList from "./MessageList"
@@ -8,7 +8,7 @@ import MessageInput from "./MessageInput"
 import AuroraLogo from "./AuroraLogo"
 import SlashCommandMenu from "./SlashCommandMenu"
 import { useAutoScroll } from "../hooks/useAutoScroll"
-import type { ChatInteraction, ChatMessage, ConversationMessage, MessageCursor, ResponseVariant, Session, StreamEvent, SubagentRun, SubagentTimelineEntry, TodoItem } from "../api/client"
+import type { ChatInteraction, ChatMessage, MessageCursor, ResponseVariant, Session, StreamEvent, SubagentRun, SubagentTimelineEntry, TodoItem } from "../api/client"
 import {
   sendMessage,
   streamSession,
@@ -50,6 +50,7 @@ import { Download, FileJson, FileText as FileTextIcon } from "lucide-react"
 const UsagePanel = lazy(() => import("./UsagePanel"))
 const ArtifactRenderer = lazy(() => import("./ArtifactRenderer"))
 import type { ArtifactRendererHandle } from "./ArtifactRenderer"
+import ArtifactErrorBoundary from "./ArtifactErrorBoundary"
 const ConnectionsDataPanel = lazy(() => import("./connections/ConnectionsDataPanel"))
 
 // ── Artifact sidebar resize state ─────────────────────────────────────────
@@ -168,11 +169,17 @@ export default function ChatPage({
   onSessionOpened,
   defaultSessionId = null,
   onToggleSettings,
+  onToggleActivity,
+  onToggleDesktop,
+  activityUnread = 0,
 }: {
   pendingSessionId?: string | null
   onSessionOpened?: () => void
   defaultSessionId?: string | null
   onToggleSettings?: () => void
+  onToggleActivity?: () => void
+  onToggleDesktop?: () => void
+  activityUnread?: number
 }) {
   const SESSION_PAGE_SIZE = 40
   const [sessions, setSessions] = useState<Session[]>([])
@@ -184,7 +191,23 @@ export default function ChatPage({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [toast, setToast] = useState<{ text: string; variant: string } | null>(null)
-  const [sidebarOpen, setSidebarOpen] = useState(true)
+
+  // Android share-target intents arrive through the WebView bridge as a
+  // browser event. Put shared text into the composer without stealing focus
+  // from the user or opening the mobile keyboard unexpectedly.
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<{ text?: string }>).detail
+      if (detail?.text) setInput((current) => current ? `${current}\n\n${detail.text}` : detail.text)
+    }
+    window.addEventListener("hermes:native-share", handler)
+    return () => window.removeEventListener("hermes:native-share", handler)
+  }, [])
+  // Drawer starts open on desktop, closed on phones/tablets where it
+  // overlays the conversation instead of sitting beside it.
+  const [sidebarOpen, setSidebarOpen] = useState(
+    () => typeof window === "undefined" || window.innerWidth >= 768,
+  )
   const { beginSession, recordCompletedTurn } = useThemeSettings()
 
   // Model state
@@ -319,7 +342,7 @@ export default function ChatPage({
   // ── Export menu ─────────────────────────────────────────────────────────
   const [exportMenuOpen, setExportMenuOpen] = useState(false)
 
-  // ── Features ported from Chat mode ──────────────────────────────────────
+  // Session features: search, slash commands, export and bookmarks
   const [showSearch, setShowSearch] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
   const [searchResults, setSearchResults] = useState<{ id: string; role: string; content: string; timestamp: string }[]>([])
@@ -448,33 +471,37 @@ export default function ChatPage({
     return () => { cancelled = true }
   }, [defaultSessionId, sessions, activeSessionId, pendingSessionId])
 
+  // Refresh the first page of the conversation list, preserving pages the
+  // user has already scrolled into. Shared by the background title poll
+  // and the foreground (visibility-change) catch-up.
+  const refreshSessionList = useCallback(async () => {
+    try {
+      const page = await fetchSessionPage({
+        limit: SESSION_PAGE_SIZE,
+        search: sessionSearchRef.current,
+      })
+      setSessions((current) => {
+        const incoming = new Map(page.sessions.map((session) => [session.session_id, session]))
+        const merged = current.map((session) => incoming.get(session.session_id) || session)
+        const loadedIds = new Set(current.map((session) => session.session_id))
+        const newSessions = page.sessions.filter((session) => !loadedIds.has(session.session_id))
+        return [...newSessions, ...merged]
+      })
+      setSessionTotal(page.total)
+      setSessionsHasMore(page.has_more)
+      sessionsHasMoreRef.current = page.has_more
+    } catch {
+      // silently ignore refresh errors
+    }
+  }, [])
+
   // Poll for session title updates (Hermes renames sessions after AI generates a title)
   useEffect(() => {
-    const interval = setInterval(async () => {
-      try {
-        // Refresh only the first page. Preserve pages the user has already
-        // loaded instead of turning a background title poll into a full-list
-        // request or collapsing the scroll position.
-        const page = await fetchSessionPage({
-          limit: SESSION_PAGE_SIZE,
-          search: sessionSearchRef.current,
-        })
-        setSessions((current) => {
-          const incoming = new Map(page.sessions.map((session) => [session.session_id, session]))
-          const merged = current.map((session) => incoming.get(session.session_id) || session)
-          const loadedIds = new Set(current.map((session) => session.session_id))
-          const newSessions = page.sessions.filter((session) => !loadedIds.has(session.session_id))
-          return [...newSessions, ...merged]
-        })
-        setSessionTotal(page.total)
-        setSessionsHasMore(page.has_more)
-        sessionsHasMoreRef.current = page.has_more
-      } catch {
-        // silently ignore poll errors
-      }
+    const interval = setInterval(() => {
+      void refreshSessionList()
     }, 30_000)
     return () => clearInterval(interval)
-  }, [])
+  }, [refreshSessionList])
 
   // On mount, check URL hash for a conversation fragment and navigate to it.
   // Also listen for hashchange events (e.g. from push notification taps).
@@ -699,7 +726,10 @@ export default function ChatPage({
   }, [activeSessionId, reasoningChanging])
 
   useEffect(() => {
-    if (activeSessionId) void loadModelInfo(activeSessionId)
+    // Fire on mount too (no session yet): populates the model picker and
+    // reasoning level on the Home view instead of showing "No model" /
+    // hardcoded "medium" until the first chat starts.
+    void loadModelInfo(activeSessionId || undefined)
   }, [activeSessionId, loadModelInfo])
 
   // ── Toast auto-dismiss ──────────────────────────────────────────────
@@ -713,6 +743,32 @@ export default function ChatPage({
   // While a session is open and not actively streaming, poll the backend
   // every 3 seconds for new messages (cron job outputs, replies from other
   // tabs, push action replies, etc.).
+  const pollActiveSession = useCallback(async () => {
+    const sessionId = activeSessionId
+    if (!sessionId || isStreamingRef.current) return
+    // Grace period after streaming ends: skip loadMessages for 5s to avoid
+    // replacing the locally-committed message with a DB fetch, which causes
+    // a visible jump/pop. The local commit already has the authoritative
+    // content from the SSE stream; the poll's purpose is cross-tab sync,
+    // not post-stream reconciliation.
+    const sinceStreamEnd = performance.now() - streamingEndedAtRef.current
+    if (streamingEndedAtRef.current > 0 && sinceStreamEnd < 5000) {
+      return
+    }
+    const since = lastCheckedTsRef.current
+    try {
+      const result = await checkSession(sessionId, since)
+      if (result.has_new && result.last_timestamp) {
+        lastCheckedTsRef.current = result.last_timestamp
+        await loadNewerMessages(sessionId)
+      } else if (result.last_timestamp) {
+        lastCheckedTsRef.current = result.last_timestamp
+      }
+    } catch {
+      // Silently retry next tick — transient network blips are expected
+    }
+  }, [activeSessionId, loadNewerMessages])
+
   useEffect(() => {
     // Clean up previous poll interval
     if (sessionPollRef.current) {
@@ -721,33 +777,9 @@ export default function ChatPage({
     }
     if (!activeSessionId) return
 
-    const sessionId = activeSessionId
     lastCheckedTsRef.current = Date.now() / 1000
 
-    sessionPollRef.current = setInterval(async () => {
-      if (isStreamingRef.current) return
-      // Grace period after streaming ends: skip loadMessages for 5s to avoid
-      // replacing the locally-committed message with a DB fetch, which causes
-      // a visible jump/pop. The local commit already has the authoritative
-      // content from the SSE stream; the poll's purpose is cross-tab sync,
-      // not post-stream reconciliation.
-      const sinceStreamEnd = performance.now() - streamingEndedAtRef.current
-      if (streamingEndedAtRef.current > 0 && sinceStreamEnd < 5000) {
-        return
-      }
-      const since = lastCheckedTsRef.current
-      try {
-        const result = await checkSession(sessionId, since)
-        if (result.has_new && result.last_timestamp) {
-          lastCheckedTsRef.current = result.last_timestamp
-          await loadNewerMessages(sessionId)
-        } else if (result.last_timestamp) {
-          lastCheckedTsRef.current = result.last_timestamp
-        }
-      } catch {
-        // Silently retry next tick — transient network blips are expected
-      }
-    }, 3000)
+    sessionPollRef.current = setInterval(pollActiveSession, 3000)
 
     return () => {
       if (sessionPollRef.current) {
@@ -755,7 +787,23 @@ export default function ChatPage({
         sessionPollRef.current = null
       }
     }
-  }, [activeSessionId, loadNewerMessages])
+  }, [activeSessionId, pollActiveSession])
+
+  // ── Foreground catch-up ────────────────────────────────────────────────
+  // Browsers heavily throttle setInterval in hidden tabs (mobile WebViews
+  // pause timers entirely), so after locking the phone or switching apps
+  // the next poll tick can be minutes away and the UI sits on stale
+  // content. Whenever the tab becomes visible again, immediately run one
+  // message poll and refresh the conversation list.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return
+      void pollActiveSession()
+      void refreshSessionList()
+    }
+    document.addEventListener("visibilitychange", onVisible)
+    return () => document.removeEventListener("visibilitychange", onVisible)
+  }, [pollActiveSession, refreshSessionList])
 
   const handleSelectSession = (sessionId: string) => {
     setActiveSessionId(sessionId)
@@ -1556,8 +1604,8 @@ export default function ChatPage({
     })
   }, [activeSessionId])
 
-  // ── Features ported from Chat mode: edit, delete, search, slash, shortcuts ──
-  const [bookmarkedMessages, setBookmarkedMessages] = useState<ConversationMessage[]>([])
+  // Session features: edit, delete, search, slash, shortcuts, bookmarks
+  const [bookmarkedMessages, setBookmarkedMessages] = useState<ChatMessage[]>([])
   const [showBookmarks, setShowBookmarks] = useState(false)
   const [scrollToMessageId, setScrollToMessageId] = useState<string | null>(null)
 
@@ -1661,7 +1709,7 @@ export default function ChatPage({
     }
   }, [showBookmarks])
 
-  const handleBookmarkClick = useCallback((bm: ConversationMessage) => {
+  const handleBookmarkClick = useCallback((bm: ChatMessage) => {
     const targetSessionId = (bm as any).session_id as string | undefined
     if (!targetSessionId) return
     setShowBookmarks(false)
@@ -2082,7 +2130,7 @@ export default function ChatPage({
       <div
         className={cn(
           "sidebar-drawer-mobile md:hidden",
-          sidebarOpen ? "block" : "hidden",
+          sidebarOpen ? "sidebar-drawer-mobile--open" : "sidebar-drawer-mobile--closed",
         )}
       >
         <SessionSidebar
@@ -2153,6 +2201,30 @@ export default function ChatPage({
             >
               <Cable className="size-4" />
             </Button>
+            {onToggleDesktop && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                onClick={onToggleDesktop}
+                title="Open remote desktop"
+              >
+                <Monitor className="size-4" />
+              </Button>
+            )}
+            {onToggleActivity && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                onClick={onToggleActivity}
+                title="Activity and automations"
+                className="relative"
+              >
+                <Zap className={cn("size-4", activityUnread > 0 && "text-primary")} />
+                {activityUnread > 0 && (
+                  <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-primary" aria-label={`${activityUnread} unread activity items`} />
+                )}
+              </Button>
+            )}
             <div className="relative">
               <Button
                 variant="ghost"
@@ -2583,14 +2655,16 @@ export default function ChatPage({
                 </div>
               </div>
               <div className="flex-1 overflow-y-auto">
-                <Suspense fallback={<div className="p-4 text-sm text-muted-foreground">Loading artifact…</div>}>
-                  <ArtifactRenderer
-                    ref={artifactPlayerRef}
-                    code={sidebarArtifact.code}
-                    language={sidebarArtifact.language}
-                    view={artifactView}
-                  />
-                </Suspense>
+                <ArtifactErrorBoundary resetKey={`${sidebarArtifact.language}:${sidebarArtifact.code}`}>
+                  <Suspense fallback={<div className="p-4 text-sm text-muted-foreground">Loading artifact…</div>}>
+                    <ArtifactRenderer
+                      ref={artifactPlayerRef}
+                      code={sidebarArtifact.code}
+                      language={sidebarArtifact.language}
+                      view={artifactView}
+                    />
+                  </Suspense>
+                </ArtifactErrorBoundary>
               </div>
             </div>
           </motion.div>

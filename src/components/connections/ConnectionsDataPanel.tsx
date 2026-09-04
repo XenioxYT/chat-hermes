@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import {
   ArrowLeft,
+  BookOpen,
   ChevronRight,
+  Code2,
   Download,
   ExternalLink,
   FileText,
   Folder,
   HardDrive,
+  ListMusic,
   Loader2,
   RefreshCw,
   Search,
@@ -21,6 +24,7 @@ import {
   fetchConnectionEmail,
   fetchConnectionDrive,
   fetchConnectionTasks,
+  fetchConnectionData,
   downloadConnectionDriveFile,
   decodeGmailHtml,
   decodeMsBody,
@@ -28,10 +32,11 @@ import {
   type ConnEmail,
   type ConnDriveFile,
   type ConnTask,
+  type ConnDataItem,
 } from "@/api/client"
 import CalendarGrid from "./CalendarGrid"
 
-type Tab = "emails" | "calendar" | "drive" | "tasks"
+type Tab = "emails" | "calendar" | "drive" | "tasks" | "code" | "notes" | "media"
 
 /** Provider favicon URLs (matches ConnectionsTab's map) */
 const PROVIDER_FAVICONS: Record<string, string> = {
@@ -46,6 +51,7 @@ const DATA_SERVICE_TYPES = new Set([
   "calendar",
   "drive", "onedrive",
   "tasks", "todo",
+  "code", "notes", "media",
 ])
 
 function serviceTabOf(c: UserConnection): Tab | null {
@@ -54,6 +60,9 @@ function serviceTabOf(c: UserConnection): Tab | null {
   if (t === "calendar") return "calendar"
   if (["drive", "onedrive"].includes(t)) return "drive"
   if (["tasks", "todo"].includes(t)) return "tasks"
+  if (t === "code") return "code"
+  if (t === "notes") return "notes"
+  if (t === "media") return "media"
   return null
 }
 
@@ -150,6 +159,13 @@ export default function ConnectionsDataPanel({ onClose }: { onClose: () => void 
   // Tasks
   const [tasks, setTasks] = useState<ConnTask[]>([])
 
+  // Provider-native data (GitHub, OneNote/Notion, Spotify)
+  const [nativeItems, setNativeItems] = useState<ConnDataItem[]>([])
+  const [nativeNextPageToken, setNativeNextPageToken] = useState("")
+  const [nativeLoading, setNativeLoading] = useState(false)
+  const [nativeQuery, setNativeQuery] = useState("")
+  const [nativeView, setNativeView] = useState("")
+
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
@@ -241,6 +257,55 @@ export default function ConnectionsDataPanel({ onClose }: { onClose: () => void 
   useEffect(() => {
     if (activeGroup) loadData(activeGroup)
   }, [activeGroup, loadData])
+
+  const nativeConnection = useMemo(
+    () => (["code", "notes", "media"] as Tab[]).includes(tab)
+      ? (activeGroup && connForTab(activeGroup, tab))
+      : null,
+    [activeGroup, connForTab, tab],
+  )
+
+  const loadNativeData = useCallback(
+    async (append = false, requestedView?: string) => {
+      if (!nativeConnection) return
+      setNativeLoading(true)
+      setError(null)
+      try {
+        const result = await fetchConnectionData(
+          nativeConnection.id,
+          requestedView ?? (tab === "media" ? (nativeView || "playlists") : ""),
+          nativeQuery.trim(),
+          append ? nativeNextPageToken : "",
+        )
+        if (result.view && result.view !== nativeView) setNativeView(result.view ?? "")
+        setNativeItems((previous) => append ? [...previous, ...(result.items || [])] : (result.items || []))
+        setNativeNextPageToken(result.next_page_token || "")
+      } catch (err: unknown) {
+        setNativeItems([])
+        setNativeNextPageToken("")
+        setError(err instanceof Error ? err.message : "Failed to load connected data")
+      } finally {
+        setNativeLoading(false)
+      }
+    },
+    [nativeConnection, nativeNextPageToken, nativeQuery, nativeView, tab],
+  )
+
+  useEffect(() => {
+    if (!nativeConnection) return
+    setNativeItems([])
+    setNativeNextPageToken("")
+    setNativeQuery("")
+    setNativeView(tab === "media" ? "playlists" : "")
+  }, [nativeConnection?.id, tab])
+
+  // Initial load per connection/tab. Subsequent loads are driven by search,
+  // pagination and view buttons (which call loadNativeData directly), so the
+  // effect deliberately does not depend on query/page/view state.
+  useEffect(() => {
+    if (nativeConnection) void loadNativeData(false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nativeConnection?.id, tab])
 
   const refresh = useCallback(() => {
     if (activeGroup) loadData(activeGroup)
@@ -363,6 +428,9 @@ export default function ConnectionsDataPanel({ onClose }: { onClose: () => void 
     if (connForTab(activeGroup, "calendar")) tabs.push("calendar")
     if (connForTab(activeGroup, "drive")) tabs.push("drive")
     if (connForTab(activeGroup, "tasks")) tabs.push("tasks")
+    if (connForTab(activeGroup, "code")) tabs.push("code")
+    if (connForTab(activeGroup, "notes")) tabs.push("notes")
+    if (connForTab(activeGroup, "media")) tabs.push("media")
     return tabs
   }, [activeGroup, connForTab])
 
@@ -464,6 +532,15 @@ export default function ConnectionsDataPanel({ onClose }: { onClose: () => void 
                   )}
                   {availableTabs.includes("tasks") && (
                     <TabsTrigger value="tasks" className="h-6 px-2 text-[10px]">Tasks</TabsTrigger>
+                  )}
+                  {availableTabs.includes("code") && (
+                    <TabsTrigger value="code" className="h-6 px-2 text-[10px]">Code</TabsTrigger>
+                  )}
+                  {availableTabs.includes("notes") && (
+                    <TabsTrigger value="notes" className="h-6 px-2 text-[10px]">Notes</TabsTrigger>
+                  )}
+                  {availableTabs.includes("media") && (
+                    <TabsTrigger value="media" className="h-6 px-2 text-[10px]">Media</TabsTrigger>
                   )}
                 </TabsList>
               </div>
@@ -700,6 +777,82 @@ export default function ConnectionsDataPanel({ onClose }: { onClose: () => void 
                   </div>
                 )}
               </TabsContent>
+
+              {(["code", "notes", "media"] as Tab[]).map((nativeTab) => (
+                <TabsContent key={nativeTab} value={nativeTab} className="min-h-0 flex-1 overflow-y-auto p-2">
+                  <div className="mb-2 flex items-center gap-1.5 border-b border-border/40 pb-1.5">
+                    {nativeTab === "code" ? <Code2 className="size-3.5 text-muted-foreground" /> : nativeTab === "notes" ? <BookOpen className="size-3.5 text-muted-foreground" /> : <ListMusic className="size-3.5 text-muted-foreground" />}
+                    {nativeTab === "media" ? (
+                      <select
+                        value={nativeView || "playlists"}
+                        onChange={(event) => setNativeView(event.target.value)}
+                        className="rounded bg-transparent text-xs text-foreground outline-none"
+                      >
+                        <option value="playlists">Playlists</option>
+                        <option value="now-playing">Now playing</option>
+                      </select>
+                    ) : (
+                      <input
+                        type="text"
+                        value={nativeQuery}
+                        onChange={(event) => setNativeQuery(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") void loadNativeData(false)
+                        }}
+                        placeholder={nativeTab === "code" ? "Search code… (Enter)" : "Search notes… (Enter)"}
+                        className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/50"
+                      />
+                    )}
+                    {nativeTab === "media" && <span className="flex-1" />}
+                    <Button variant="ghost" size="icon-xs" onClick={() => void loadNativeData(false)} title="Refresh">
+                      <RefreshCw className={cn("size-3", nativeLoading && "animate-spin")} />
+                    </Button>
+                  </div>
+                  {nativeLoading && nativeItems.length === 0 ? (
+                    <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground/70">
+                      <Loader2 className="size-4 animate-spin" /> Loading connected data…
+                    </div>
+                  ) : nativeItems.length === 0 ? (
+                    <p className="px-2 py-6 text-center text-xs text-muted-foreground/50">
+                      {nativeTab === "media" && nativeView === "now-playing" ? "Nothing is playing." : "No items found."}
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {nativeItems.map((item) => (
+                        <div key={item.id} className="flex gap-2 rounded-lg border border-border/40 bg-card/30 px-3 py-2">
+                          {item.image_url && <img src={item.image_url} alt="" className="size-9 shrink-0 rounded object-cover" />}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-start justify-between gap-2">
+                              <span className="truncate text-xs font-medium text-foreground">{item.title}</span>
+                              {item.updated_at && <span className="shrink-0 text-[9px] text-muted-foreground/60">{relativeTime(item.updated_at)}</span>}
+                            </div>
+                            {item.subtitle && <p className="truncate text-[10px] text-muted-foreground/70">{item.subtitle}</p>}
+                            {item.description && <p className="mt-0.5 line-clamp-2 text-[10px] leading-relaxed text-muted-foreground/60">{item.description}</p>}
+                            {item.state && <span className="mt-1 inline-flex rounded-full bg-primary/10 px-1.5 py-0.5 text-[9px] text-primary">{item.state}</span>}
+                          </div>
+                          {item.url && (
+                            <Button variant="ghost" size="icon-xs" onClick={() => window.open(item.url, "_blank", "noopener")} title="Open in provider">
+                              <ExternalLink className="size-3" />
+                            </Button>
+                          )}
+                        </div>
+                      ))}
+                      {nativeNextPageToken && (
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          onClick={() => void loadNativeData(true)}
+                          disabled={nativeLoading}
+                          className="h-7 w-full text-[10px]"
+                        >
+                          {nativeLoading ? <Loader2 className="size-3 animate-spin" /> : null}
+                          {nativeLoading ? "Loading…" : "Load more"}
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </TabsContent>
+              ))}
             </Tabs>
           )}
         </div>

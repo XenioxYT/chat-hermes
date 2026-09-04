@@ -53,10 +53,11 @@ const PROVIDER_FAVICONS: Record<string, string> = {
   steam: "https://store.steampowered.com/favicon.ico",
   discord: "https://www.google.com/s2/favicons?domain=discord.com&sz=64",
   whatsapp: "https://upload.wikimedia.org/wikipedia/commons/6/6b/WhatsApp.svg",
+  notion: "https://www.notion.so/images/favicon.ico",
 }
 
 /** Providers where the user supplies their own API keys */
-const SELF_HOSTED_PROVIDERS = new Set(["github", "spotify", "steam", "discord"])
+const SELF_HOSTED_PROVIDERS = new Set(["github", "spotify", "steam", "discord", "notion"])
 
 /** Providers with no OAuth flow — connect per service, never bulk link-all */
 const NON_OAUTH_PROVIDERS = new Set(["steam", "discord", "whatsapp"])
@@ -252,6 +253,16 @@ const INSTRUCTIONS: Record<string, { title: string; steps: string[]; links: Reco
       'IMPORTANT: Do NOT log out of Discord after copying — that invalidates the token. Just close the browser tab.',
     ],
     links: { "Open Discord Web": "https://discord.com/app" },
+  },
+  notion: {
+    title: "Notion integration",
+    steps: [
+      "Create an OAuth integration in the Notion integrations dashboard",
+      "Set the redirect URI to {origin}/api/connections/callback",
+      "Copy the integration Client ID and Client Secret below",
+      "Share the pages you want Hermes to read with the integration",
+    ],
+    links: { "Open Notion integrations": "https://www.notion.so/profile/integrations" },
   },
 }
 

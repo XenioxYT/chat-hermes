@@ -135,12 +135,18 @@ function artifactStyles(themeInfo: ThemeInfo): string {
       font-family: var(--font-sans, Inter, ui-sans-serif, system-ui, sans-serif);
     }
     * { box-sizing: border-box; }
+    html, body, #root {
+      width: 100%;
+      min-width: 0;
+    }
+    html, body { min-height: 100%; }
     body {
       margin: 0;
       background: transparent;
       color: var(--foreground);
       font-size: 14px;
       line-height: 1.55;
+      overflow-x: auto;
     }
     #root { min-height: 120px; padding: 16px; }
     h1, h2, h3, h4 { color: var(--foreground); line-height: 1.25; }
@@ -246,44 +252,122 @@ function artifactStyles(themeInfo: ThemeInfo): string {
     .recharts-tooltip-item-unit {
       color: var(--foreground) !important;
     }
+    /* Keep Recharts from measuring a zero-width flex child while an artifact
+       sidebar is opening. Authors should still give the immediate parent a
+       height; this is the sandbox safety net for responsive containers. */
+    .recharts-responsive-container {
+      min-width: 0 !important;
+      min-height: 220px !important;
+    }
   `
 }
 
 function buildSharedRuntimeScript(targetOrigin: string): string {
   return `
     const TARGET_ORIGIN = ${safeScriptLiteral(targetOrigin)};
-    function postHeight() {
-      const height = Math.max(
-        document.documentElement.scrollHeight,
-        document.body ? document.body.scrollHeight : 0,
-        160
-      );
-      window.parent.postMessage({ type: "hermes-artifact-height", height }, TARGET_ORIGIN);
+    let artifactReactRoot = null;
+    let artifactMountNode = null;
+    let artifactErrorShown = false;
+
+    function errorText(error) {
+      if (!error) return "Unknown artifact error.";
+      if (error.stack) return String(error.stack);
+      if (error.message) return String(error.message);
+      return String(error);
     }
+
+    function postHeight() {
+      try {
+        const root = document.documentElement;
+        const body = document.body;
+        const height = Math.max(
+          root ? root.scrollHeight : 0,
+          body ? body.scrollHeight : 0,
+          160
+        );
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage({ type: "hermes-artifact-height", height }, TARGET_ORIGIN);
+        }
+      } catch (_) {
+        // Height reporting must never become a second artifact failure.
+      }
+    }
+
     function showError(error) {
-      const root = document.getElementById("root");
+      if (artifactErrorShown) return;
+      artifactErrorShown = true;
+      try {
+        if (artifactReactRoot && typeof artifactReactRoot.unmount === "function") {
+          artifactReactRoot.unmount();
+        } else if (
+          artifactMountNode &&
+          window.ReactDOM &&
+          typeof window.ReactDOM.unmountComponentAtNode === "function"
+        ) {
+          window.ReactDOM.unmountComponentAtNode(artifactMountNode);
+        }
+      } catch (_) {
+        // The root may already have failed; clearing the DOM below is enough.
+      }
+      artifactReactRoot = null;
+      artifactMountNode = null;
+
+      const root = document.getElementById("root") || document.body;
       if (!root) return;
-      root.innerHTML = "";
+      root.replaceChildren();
       const box = document.createElement("pre");
       box.className = "artifact-error";
-      box.textContent = error && error.stack ? error.stack : String(error);
+      box.setAttribute("role", "alert");
+      box.textContent = errorText(error).slice(0, 12000);
       root.appendChild(box);
       postHeight();
     }
-    window.addEventListener("error", (event) => showError(event.error || event.message));
-    window.addEventListener("unhandledrejection", (event) => showError(event.reason));
-    window.addEventListener("load", () => {
+
+    window.__hermesArtifactShowError = showError;
+    window.__hermesArtifactDependencyError = function(name) {
+      const failures = window.__hermesArtifactDependencyFailures || (window.__hermesArtifactDependencyFailures = []);
+      failures.push(String(name));
+    };
+    window.onerror = function(message, source, line, column, error) {
+      const detail = String(message || "Script error") + (source ? "\\n" + String(source) : "");
+      showError(error || new Error(detail));
+      return true;
+    };
+    window.onunhandledrejection = function(event) {
+      if (event && typeof event.preventDefault === "function") event.preventDefault();
+      showError(event && event.reason);
+    };
+    window.addEventListener("load", function() {
       postHeight();
       setTimeout(postHeight, 100);
       setTimeout(postHeight, 350);
     });
-    new ResizeObserver(postHeight).observe(document.documentElement);
-    new MutationObserver(postHeight).observe(document.documentElement, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      characterData: true
-    });
+    if (typeof ResizeObserver === "function") {
+      try {
+        new ResizeObserver(postHeight).observe(document.documentElement);
+      } catch (error) {
+        showError(error);
+      }
+    }
+    if (typeof MutationObserver === "function") {
+      try {
+        new MutationObserver(postHeight).observe(document.documentElement, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          characterData: true
+        });
+      } catch (error) {
+        showError(error);
+      }
+    }
+
+    const earlyErrors = window.__hermesArtifactEarlyErrors || [];
+    if (earlyErrors.length) {
+      setTimeout(function() {
+        showError(new Error("Artifact script error:\\n" + earlyErrors.join("\\n")));
+      }, 0);
+    }
   `
 }
 
@@ -434,6 +518,28 @@ function buildShadcnRuntime(): string {
   `
 }
 
+function buildArtifactEarlyGuard(): string {
+  return `<script>
+    window.__hermesArtifactEarlyErrors = window.__hermesArtifactEarlyErrors || [];
+    window.__hermesArtifactDependencyFailures = window.__hermesArtifactDependencyFailures || [];
+    window.__hermesArtifactDependencyError = function(name) {
+      window.__hermesArtifactDependencyFailures.push(String(name));
+    };
+    window.onerror = function(message, source, line, column, error) {
+      const sourceText = String(source || "");
+      if (/unpkg\\.com|cdnjs\\.cloudflare\\.com/i.test(sourceText)) return true;
+      const detail = String(message || "Script error") + (sourceText ? "\\n" + sourceText : "");
+      window.__hermesArtifactEarlyErrors.push(detail.slice(0, 4000));
+      return true;
+    };
+    window.onunhandledrejection = function(event) {
+      if (event && typeof event.preventDefault === "function") event.preventDefault();
+      const reason = event && event.reason ? String(event.reason.message || event.reason) : "Unknown rejection";
+      window.__hermesArtifactEarlyErrors.push(("Unhandled promise rejection: " + reason).slice(0, 4000));
+    };
+  <\/script>`
+}
+
 function buildReactSrcdoc(code: string, targetOrigin: string, themeInfo: ThemeInfo): string {
   const source = safeScriptLiteral(code)
 
@@ -445,13 +551,14 @@ function buildReactSrcdoc(code: string, targetOrigin: string, themeInfo: ThemeIn
   <style>${artifactStyles(themeInfo)}</style>
 </head>
 <body>
+  ${buildArtifactEarlyGuard()}
   <div id="root">Loading artifact...</div>
-  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-  <script src="https://unpkg.com/@babel/standalone@7/babel.min.js"></script>
-  <script src="https://unpkg.com/prop-types@15.8.1/prop-types.min.js"></script>
-  <script src="https://unpkg.com/recharts@3.8.1/umd/Recharts.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" onerror="window.__hermesArtifactDependencyError('React')"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" onerror="window.__hermesArtifactDependencyError('ReactDOM')"></script>
+  <script src="https://unpkg.com/@babel/standalone@7/babel.min.js" onerror="window.__hermesArtifactDependencyError('Babel')"></script>
+  <script src="https://unpkg.com/prop-types@15.8.1/prop-types.min.js" onerror="window.__hermesArtifactDependencyError('PropTypes')"></script>
+  <script src="https://unpkg.com/recharts@3.8.1/umd/Recharts.js" onerror="window.__hermesArtifactDependencyError('Recharts')"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js" onerror="window.__hermesArtifactDependencyError('d3')"></script>
   <script>
     ${buildThemeScript(themeInfo)}
     ${buildSharedRuntimeScript(targetOrigin)}
@@ -504,11 +611,71 @@ function buildReactSrcdoc(code: string, targetOrigin: string, themeInfo: ThemeIn
       return { code: prelude + "\\n" + src, componentName };
     }
 
+    function sourceUsesModule(input, moduleName) {
+      return input.indexOf('from "' + moduleName + '"') !== -1 || input.indexOf("from '" + moduleName + "'") !== -1;
+    }
+
+    function assertNamedExports(input, moduleName, namespace, displayName) {
+      let cursor = 0;
+      const doubleMarker = 'from "' + moduleName + '"';
+      const singleMarker = "from '" + moduleName + "'";
+      while (cursor < input.length) {
+        const start = input.indexOf("import", cursor);
+        if (start === -1) return;
+        const doubleEnd = input.indexOf(doubleMarker, start);
+        const singleEnd = input.indexOf(singleMarker, start);
+        const candidates = [doubleEnd, singleEnd].filter((position) => position >= 0);
+        if (!candidates.length) return;
+        const end = Math.min(...candidates);
+        const nextImport = input.indexOf("import", start + 6);
+        if (nextImport >= 0 && nextImport < end) {
+          cursor = nextImport;
+          continue;
+        }
+        const statement = input.slice(start, end);
+        const open = statement.indexOf("{");
+        const close = statement.lastIndexOf("}");
+        if (open >= 0 && close > open) {
+          for (const item of statement.slice(open + 1, close).split(",")) {
+            const alias = item.indexOf(" as ");
+            const name = (alias >= 0 ? item.slice(0, alias) : item).trim();
+            if (name && !(name in namespace)) {
+              throw new Error(displayName + " is missing the imported export: " + name);
+            }
+          }
+        }
+        cursor = end + (doubleEnd === end ? doubleMarker.length : singleMarker.length);
+      }
+    }
+
+    function assertRuntimeForSource(input) {
+      const missing = [];
+      if (!window.React) missing.push("React");
+      if (!window.ReactDOM) missing.push("ReactDOM");
+      if (!window.Babel) missing.push("Babel");
+      if (missing.length) {
+        const failed = (window.__hermesArtifactDependencyFailures || []).join(", ");
+        throw new Error("Artifact runtime failed to load: " + missing.join(", ") + (failed ? " (failed scripts: " + failed + ")" : ""));
+      }
+      if (sourceUsesModule(input, "recharts")) {
+        if (!window.Recharts || typeof window.Recharts !== "object") {
+          throw new Error("This artifact imports Recharts, but the Recharts runtime failed to load.");
+        }
+        assertNamedExports(input, "recharts", window.Recharts, "Recharts");
+      }
+      if (sourceUsesModule(input, "d3") && !window.d3) {
+        throw new Error("This artifact imports d3, but the d3 runtime failed to load.");
+      }
+    }
+
+    function isRenderableComponent(value) {
+      return typeof value === "function" || Boolean(value && typeof value === "object" && value.$$typeof);
+    }
+
     function render() {
       try {
-        if (!window.React || !window.ReactDOM || !window.Babel) {
-          throw new Error("Artifact runtime failed to load.");
-        }
+        if (artifactErrorShown) return;
+        assertRuntimeForSource(SOURCE);
         const normalized = normalizeReactSource(SOURCE);
         const transformed = Babel.transform(normalized.code, {
           // runtime "classic" required: automatic runtime emits an import from react/jsx-runtime,
@@ -526,11 +693,44 @@ function buildReactSrcdoc(code: string, targetOrigin: string, themeInfo: ThemeIn
           "ARTIFACT_THEME",
           transformed + "\\nreturn " + normalized.componentName + ";"
         )(window.React, window.ReactDOM, window.Recharts || {}, window.d3, Shadcn, Icons, window.ARTIFACT_THEME);
+        if (!isRenderableComponent(Component)) {
+          throw new Error("Artifact must export a default React component.");
+        }
         const mount = document.getElementById("root");
+        if (!mount) throw new Error("Artifact mount element is missing.");
+
+        class ArtifactRenderBoundary extends React.Component {
+          constructor(props) {
+            super(props);
+            this.state = { error: null };
+          }
+          static getDerivedStateFromError(error) {
+            return { error };
+          }
+          componentDidCatch() {
+            setTimeout(postHeight, 0);
+          }
+          render() {
+            if (this.state.error) {
+              return React.createElement("pre", { className: "artifact-error", role: "alert" }, errorText(this.state.error).slice(0, 12000));
+            }
+            return this.props.children;
+          }
+        }
+
+        const element = React.createElement(
+          ArtifactRenderBoundary,
+          null,
+          React.createElement(Component)
+        );
+        artifactMountNode = mount;
         if (ReactDOM.createRoot) {
-          ReactDOM.createRoot(mount).render(React.createElement(Component));
+          artifactReactRoot = ReactDOM.createRoot(mount);
+          artifactReactRoot.render(element);
+        } else if (ReactDOM.render) {
+          ReactDOM.render(element, mount);
         } else {
-          ReactDOM.render(React.createElement(Component), mount);
+          throw new Error("Artifact ReactDOM runtime has no supported mount API.");
         }
         setTimeout(postHeight, 50);
         setTimeout(postHeight, 250);
@@ -538,20 +738,53 @@ function buildReactSrcdoc(code: string, targetOrigin: string, themeInfo: ThemeIn
         showError(error);
       }
     }
-    window.addEventListener("load", render);
+
+    let renderScheduled = false;
+    function renderWhenSized(attempt) {
+      if (renderScheduled || artifactErrorShown) return;
+      const mount = document.getElementById("root");
+      const rect = mount && mount.getBoundingClientRect();
+      const hasUsableSize = Boolean(rect && rect.width > 0 && rect.height > 0);
+      if (hasUsableSize) {
+        renderScheduled = true;
+        render();
+        return;
+      }
+      if (attempt >= 120) {
+        renderScheduled = true;
+        showError(new Error("Artifact preview did not receive a usable width and height."));
+        return;
+      }
+      requestAnimationFrame(() => renderWhenSized(attempt + 1));
+    }
+    window.addEventListener("load", () => renderWhenSized(0));
   </script>
 </body>
 </html>`
 }
 
 function buildHtmlSrcdoc(code: string, targetOrigin: string, themeInfo: ThemeInfo): string {
+  const earlyGuard = buildArtifactEarlyGuard()
   const helperScript = `<script>${buildThemeScript(themeInfo)}\n${buildSharedRuntimeScript(targetOrigin)}<\/script>`
 
   if (/<html[\s>]/i.test(code)) {
-    if (/<\/head>/i.test(code)) {
-      code = code.replace(/<\/head>/i, `<style>${artifactStyles(themeInfo)}</style></head>`)
+    if (/<head[\s>]/i.test(code)) {
+      code = code.replace(/<head([\s>])/i, `<head$1${earlyGuard}`)
+    } else if (/<body[\s>]/i.test(code)) {
+      code = code.replace(/<body([\s>])/i, `<body$1${earlyGuard}`)
+    } else {
+      code = earlyGuard + code
     }
-    return code.replace(/<\/body>/i, `${helperScript}</body>`)
+
+    const styles = `<style>${artifactStyles(themeInfo)}</style>`
+    if (/<\/head>/i.test(code)) {
+      code = code.replace(/<\/head>/i, `${styles}</head>`)
+    } else {
+      code = styles + code
+    }
+    return /<\/body>/i.test(code)
+      ? code.replace(/<\/body>/i, `${helperScript}</body>`)
+      : `${code}${helperScript}`
   }
 
   return `<!doctype html>
@@ -562,6 +795,7 @@ function buildHtmlSrcdoc(code: string, targetOrigin: string, themeInfo: ThemeInf
   <style>${artifactStyles(themeInfo)}</style>
 </head>
 <body>
+${earlyGuard}
 ${code}
 ${helperScript}
 </body>

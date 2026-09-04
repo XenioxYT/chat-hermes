@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { motion } from "framer-motion"
 import { Download, FileText, Loader2, X } from "lucide-react"
-import MarkdownRenderer from "./MarkdownRenderer"
+import MarkdownRenderer from "./LazyMarkdownRenderer"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { localMediaUrl, mediaFileUrl } from "../api/client"
 import { cn } from "@/lib/utils"

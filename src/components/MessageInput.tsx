@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ClipboardEvent, type DragEvent } from "react"
-import { FileUp, Loader2, SendHorizontal, Sparkles, X, Square } from "lucide-react"
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ClipboardEvent, type DragEvent } from "react"
+import { FileUp, Loader2, Mic, SendHorizontal, Sparkles, X, Square } from "lucide-react"
 import { AnimatePresence, motion } from "framer-motion"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { createAuroraRenderer } from "@/lib/aurora"
+import { nativeBridge, nativeCapabilities } from "@/lib/native"
 import { ModelPicker } from "./ModelPicker"
 import ReasoningPicker, { type ReasoningLevel } from "./ReasoningPicker"
 
@@ -56,6 +57,8 @@ export default function MessageInput({
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [files, setFiles] = useState<File[]>([])
   const [isDragging, setIsDragging] = useState(false)
+  const [voiceAvailable, setVoiceAvailable] = useState(false)
+  const [voiceListening, setVoiceListening] = useState(false)
   const dragCounterRef = useRef(0)
   const auroraRef = useRef<HTMLCanvasElement>(null)
   const auroraApiRef = useRef<ReturnType<typeof createAuroraRenderer> | null>(null)
@@ -125,17 +128,24 @@ export default function MessageInput({
     }
   }
 
-  // Auto-focus on mount
-  useEffect(() => {
-    textareaRef.current?.focus()
-  }, [])
-
-  // Auto-focus when loading completes (response finished)
-  useEffect(() => {
-    if (!loading) {
+  // Do not open the mobile keyboard merely because a conversation mounted or
+  // a response finished. Desktop pointer devices retain the fast-chat focus;
+  // touch devices should let the user choose when to summon the IME.
+  const focusOnDesktop = useCallback(() => {
+    if (typeof window !== "undefined" && window.matchMedia("(pointer: fine)").matches) {
       textareaRef.current?.focus()
     }
-  }, [loading])
+  }, [])
+
+  useEffect(() => {
+    focusOnDesktop()
+  }, [focusOnDesktop])
+
+  useEffect(() => {
+    if (!loading) {
+      focusOnDesktop()
+    }
+  }, [loading, focusOnDesktop])
 
   useEffect(() => {
     const el = textareaRef.current
@@ -155,7 +165,33 @@ export default function MessageInput({
     }
   }, [])
 
-  // Rays must be visible whenever the stop button is. The stop button is
+  useEffect(() => {
+    const updateCapabilities = () => {
+      const caps = nativeCapabilities()
+      setVoiceAvailable(Boolean(caps.voiceInput && nativeBridge()?.startVoiceInput))
+    }
+    const handleVoiceState = (event: Event) => {
+      const detail = (event as CustomEvent<{ state?: string }>).detail
+      setVoiceListening(detail?.state === "listening")
+    }
+    const handleVoiceResult = (event: Event) => {
+      const detail = (event as CustomEvent<{ text?: string }>).detail
+      const text = detail?.text?.trim()
+      if (!text) return
+      onChange(value.trim() ? `${value.trimEnd()} ${text}` : text)
+      setVoiceListening(false)
+    }
+    updateCapabilities()
+    window.addEventListener("hermes:native-capabilities", updateCapabilities)
+    window.addEventListener("hermes:native-voice-state", handleVoiceState)
+    window.addEventListener("hermes:native-voice-result", handleVoiceResult)
+    return () => {
+      window.removeEventListener("hermes:native-capabilities", updateCapabilities)
+      window.removeEventListener("hermes:native-voice-state", handleVoiceState)
+      window.removeEventListener("hermes:native-voice-result", handleVoiceResult)
+    }
+  }, [onChange, value])
+
   // gated on `isStreaming`; gate the rays on the same flag (plus the brief
   // pre-first-token `loading` window) so the two can never drift apart.
   const showAurora = loading || isStreaming
@@ -174,6 +210,12 @@ export default function MessageInput({
   const canSend = (value.trim().length > 0 || files.length > 0) && (!loading || isStreaming)
   const canStop = isStreaming
   const hasTextOrFiles = value.trim().length > 0 || files.length > 0
+
+  const handleVoice = () => {
+    if (loading) return
+    const started = nativeBridge()?.startVoiceInput?.()
+    if (started) setVoiceListening(true)
+  }
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -251,30 +293,46 @@ export default function MessageInput({
 
           <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-border/40 pt-2">
             <div className="flex items-center gap-1">
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                className="hidden"
-                onChange={(event) => {
-                  setFiles((current) => [
-                    ...current,
-                    ...Array.from(event.target.files || []),
-                  ])
-                  event.target.value = ""
-                }}
-              />
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={loading}
+              <label
+                className={cn(
+                  buttonVariants({ variant: "ghost", size: "icon-sm" }),
+                  "relative cursor-pointer text-muted-foreground/60 hover:text-foreground",
+                  loading && "pointer-events-none opacity-50",
+                )}
                 title="Attach files"
-                className="text-muted-foreground/60 hover:text-foreground"
               >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="*/*"
+                  multiple
+                  disabled={loading}
+                  className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
+                  aria-label="Attach files"
+                  onChange={(event) => {
+                    setFiles((current) => [
+                      ...current,
+                      ...Array.from(event.target.files || []),
+                    ])
+                    event.target.value = ""
+                  }}
+                />
                 <FileUp className="size-4" />
-              </Button>
+              </label>
+              {voiceAvailable && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={handleVoice}
+                  disabled={loading}
+                  title={voiceListening ? "Listening…" : "Voice input"}
+                  aria-label={voiceListening ? "Listening" : "Voice input"}
+                  className={cn("text-muted-foreground/60 hover:text-foreground", voiceListening && "text-primary animate-pulse")}
+                >
+                  <Mic className="size-4" />
+                </Button>
+              )}
               <span className="hidden items-center gap-1.5 px-2 text-[11px] text-muted-foreground/40 sm:flex">
                 <Sparkles className="size-3 text-primary/60" />
                 Shift + Enter for new line

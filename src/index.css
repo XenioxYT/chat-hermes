@@ -689,6 +689,48 @@ html {
   }
 }
 
+/* Mobile drawer: persistent, GPU-composited slide (translateX only —
+   never animate width/position; both force reflow every frame and are
+   the source of the laggy drawer on phone GPUs). */
+.sidebar-drawer-mobile {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 50;
+  width: 280px;
+  transform: translateX(-100%);
+  transition: transform 0.22s cubic-bezier(0.32, 0.72, 0.35, 1);
+  will-change: transform;
+  box-shadow: 4px 0 24px rgba(0, 0, 0, 0.3);
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.sidebar-drawer-mobile--open {
+  transform: translateX(0);
+  pointer-events: auto;
+}
+.sidebar-drawer-mobile--closed {
+  transform: translateX(-100%);
+  pointer-events: none;
+}
+/* Pin the shared SessionSidebar aside inside the sliding wrapper and
+   drop its backdrop blur — repainting a blurred copy of the page every
+   frame of the slide is a major cost on mobile GPUs. */
+.sidebar-drawer-mobile .sidebar-drawer {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  box-shadow: none !important;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+@media (min-width: 768px) {
+  .sidebar-drawer-mobile,
+  .sidebar-drawer-mobile--closed {
+    display: none !important;
+  }
+}
+
 @keyframes fadeIn {
   from { opacity: 0; }
   to { opacity: 1; }

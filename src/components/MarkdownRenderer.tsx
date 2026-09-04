@@ -17,7 +17,7 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
-import { ArrowUpDown, Check, ChevronDown, ChevronUp, Copy, CornerDownRight, PanelRightOpen, Search, X } from "lucide-react"
+import { ArrowUpDown, Check, ChevronDown, ChevronUp, Copy, CornerDownRight, PanelRightOpen, Quote, Search, X } from "lucide-react"
 import { motion } from "framer-motion"
 import { cn } from "@/lib/utils"
 import { parseChartSpec } from "@/lib/chartSpec"
@@ -875,7 +875,7 @@ const PLACEHOLDER_HEIGHTS: Record<string, string> = {
   callout: "h-12",
   artifact: "h-24",
   quote: "h-24",
-  map: "h-72",
+  map: "h-[360px]",
   diff: "h-24",
   steps: "h-36",
   timeline: "h-36",
@@ -926,14 +926,33 @@ function StreamingFencePlaceholder({ label }: { label: string }) {
 }
 
 // ---------------------------------------------------------------------------
-// Main renderer
-// ---------------------------------------------------------------------------
+// Standard Markdown blockquotes
+function BlockquotePanel({ children }: { children?: React.ReactNode }) {
+  return (
+    <blockquote className="not-prose my-3 flex items-start gap-3 rounded-xl border border-input bg-muted px-4 py-3 shadow-sm">
+      <Quote className="mt-0.5 size-4 shrink-0 text-primary/75" aria-hidden="true" />
+      <div
+        className={cn(
+          "min-w-0 flex-1 text-sm leading-relaxed text-foreground/90",
+          "[&>p]:my-1 [&>p:first-child]:mt-0 [&>p:last-child]:mb-0",
+          "[&>ul]:my-2 [&>ul]:list-disc [&>ul]:pl-5 [&>ol]:my-2 [&>ol]:list-decimal [&>ol]:pl-5",
+          "[&>li]:my-0",
+        )}
+      >
+        {children}
+      </div>
+    </blockquote>
+  )
+}
 
+// ---------------------------------------------------------------------------
+// Main renderer
 /**
  * MarkdownRenderer is the core rendering component.
  *
  * It takes markdown text and renders it using react-markdown with custom
  * components for code blocks, tables, links, and more.
+ * Standard `>` blockquotes are rendered as compact quote panels.
  *
  * Fenced blocks it understands:
  *   ```chart         → Recharts bar/line/area/donut widget
@@ -946,7 +965,7 @@ function StreamingFencePlaceholder({ label }: { label: string }) {
  *   ```callout: TYPE → Jira-style info panel (note/info/warning/error/passed)
  *   ```tree           → file tree
  *   ```artifact-*    → sandboxed artifact launcher card
- *   ```map           → Google Maps Embed API place/directions card
+ *   ```map           → Google Maps place, multi-place, directions, or view card
  *   ```quote-email   → live email quote card (fetches full email, highlights snippet)
  *   ```quote-whatsapp → embedded WhatsApp message card
  *   ```quote-file    → file card with download/preview via /api/media
@@ -1082,8 +1101,9 @@ export default function MarkdownRenderer({
       if (language === "tree") {
         return <FileTree code={code} />
       }
-      // ```map → compact Google Maps Embed card. Invalid JSON falls back to
-      // a normal code block, and a missing Embed key leaves a safe deep link.
+      // ```map → Google Maps place, multi-place, directions, or view card.
+      // Invalid JSON falls back to a normal code block, and a missing Embed
+      // key leaves a safe deep link or the self-contained multi-place map.
       if (language === "map") {
         const mapSpec = parseMapSpec(code)
         if (mapSpec) return <MapEmbed spec={mapSpec} />
@@ -1119,6 +1139,10 @@ export default function MarkdownRenderer({
     pre({ children }) {
       return <>{children}</>
     },
+
+    // Standard Markdown blockquotes become compact quote panels. This keeps
+    // ordinary `>` quotes readable without requiring a custom fence.
+    blockquote: BlockquotePanel,
 
     // Interactive tables (sortable columns + row filtering)
     table: Table,
