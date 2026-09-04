@@ -30,7 +30,7 @@ function SectionColumn({
       </div>
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
         {sections.length === 0 ? (
-          <p className="py-6 text-center text-xs text-muted-foreground/50">Empty.</p>
+          <p className="py-6 text-center text-xs text-subtle">Empty.</p>
         ) : (
           sections.map((section, i) => (
             <div key={i} className="rounded-lg border border-border/40 bg-card/30 p-3">
@@ -117,7 +117,7 @@ export default function MemoryTab() {
             value={skillFilter}
             onChange={(e) => setSkillFilter(e.target.value)}
             placeholder="Filter skills…"
-            className="flex-1 rounded-sm bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/50 focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex-1 rounded-sm bg-transparent text-xs text-foreground outline-none placeholder:text-subtle focus-visible:ring-2 focus-visible:ring-ring"
           />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
@@ -128,7 +128,7 @@ export default function MemoryTab() {
           ) : error ? (
             <p className="py-12 text-center text-xs text-muted-foreground/70">{error}</p>
           ) : filteredSkills.length === 0 ? (
-            <p className="py-8 text-center text-xs text-muted-foreground/50">No skills match.</p>
+            <p className="py-8 text-center text-xs text-subtle">No skills match.</p>
           ) : (
             <div className="space-y-1">
               {filteredSkills.map((s) => (

@@ -1967,12 +1967,12 @@ function MessageActions({
               {inputTok > 0 && outputTok > 0 && (
                 <>
                   <span className="inline-flex items-center gap-0.5" title={`${inputTok.toLocaleString()} input tokens`}>
-                    <ArrowUp className="size-3 text-muted-foreground/40" />
+                    <ArrowUp className="size-3 text-subtle" />
                     <span className="tabular-nums">{inputTok.toLocaleString()}</span>
                   </span>
-                  <span className="text-muted-foreground/20">·</span>
+                  <span className="text-subtle">·</span>
                   <span className="inline-flex items-center gap-0.5" title={`${outputTok.toLocaleString()} output tokens`}>
-                    <ArrowDown className="size-3 text-muted-foreground/40" />
+                    <ArrowDown className="size-3 text-subtle" />
                     <span className="tabular-nums">{outputTok.toLocaleString()}</span>
                   </span>
                 </>
@@ -2111,7 +2111,7 @@ function InteractionPanel({
           />
           {interaction.title || "Clarification"} resolved
           {interaction.selected && (
-            <span className="text-muted-foreground/50">· {interaction.selected}</span>
+            <span className="text-subtle">· {interaction.selected}</span>
           )}
         </button>
         <AnimatePresence>

@@ -424,7 +424,7 @@ export function ModelPicker({
           <div>
             <div className="flex items-center gap-1.5 px-[14px] pb-1 pt-2">
               <Star className="size-2.5 fill-amber-600 text-amber-600 dark:fill-amber-400 dark:text-amber-400" />
-              <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-foreground/80">
+              <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-strong">
                 Favourites
               </span>
             </div>
@@ -479,7 +479,7 @@ export function ModelPicker({
           <div>
             <div className={cn("flex items-center gap-1.5 px-[14px] pb-1 pt-2", favEntries.length > 0 && "border-t border-border/35")}>
               <Clock className="size-2.5 text-muted-foreground" />
-              <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-foreground/80">
+              <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-strong">
                 Recent
               </span>
             </div>
@@ -551,7 +551,7 @@ export function ModelPicker({
             <span style={{
               flex: 1, display: "flex", alignItems: "center", gap: 6,
             }}>
-              <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-foreground/80">
+              <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-strong">
                 {section.name}
               </span>
               {section.is_current && (

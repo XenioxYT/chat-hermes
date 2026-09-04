@@ -89,7 +89,7 @@ export default function SourcesPanel({
         )}
       >
         <Search className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-        <span className="text-xs font-medium text-foreground/80">
+        <span className="text-xs font-medium text-strong">
           Sources
         </span>
 
@@ -98,7 +98,7 @@ export default function SourcesPanel({
           {validSources.slice(0, 5).map((source, i) => (
             <div key={source.url ?? i} className="flex flex-col items-center gap-[3px]">
               <FaviconThumb source={source} size="xs" />
-              <span className="text-[10px] font-semibold leading-none tabular-nums text-muted-foreground/50">
+              <span className="text-[10px] font-semibold leading-none tabular-nums text-subtle">
                 {i + 1}
               </span>
             </div>
@@ -170,7 +170,7 @@ function SourceCard({
       )}
     >
       {/* Favicon — no white background */}
-      <span className="mt-0.5 w-4 shrink-0 text-right text-[11px] font-semibold leading-none tabular-nums text-muted-foreground/50">
+      <span className="mt-0.5 w-4 shrink-0 text-right text-[11px] font-semibold leading-none tabular-nums text-subtle">
         {index + 1}
       </span>
       <div className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-[3px]">
@@ -203,7 +203,7 @@ function SourceCard({
 
       {/* External link icon */}
       {isExternal && (
-        <ExternalLink className="mt-0.5 h-3 w-3 shrink-0 text-muted-foreground/30 opacity-0 transition-opacity group-hover:opacity-100" />
+        <ExternalLink className="mt-0.5 h-3 w-3 shrink-0 text-strong opacity-0 transition-opacity group-hover:opacity-100" />
       )}
     </motion.div>
   )

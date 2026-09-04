@@ -77,7 +77,7 @@ const FileTree = memo(function FileTree({ code }: { code: string }) {
             <span
               className={cn(
                 "truncate",
-                row.isDir ? "font-medium text-foreground" : "text-foreground/80",
+                row.isDir ? "font-medium text-foreground" : "text-strong",
               )}
             >
               {row.name}

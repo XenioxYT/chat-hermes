@@ -544,7 +544,7 @@ function Table({ children }: { children?: React.ReactNode }) {
                               <ChevronDown className="h-3 w-3 shrink-0 text-primary" />
                             )
                           ) : (
-                            <ArrowUpDown className="h-3 w-3 shrink-0 text-muted-foreground/50 opacity-0 transition-opacity group-hover:opacity-100" />
+                            <ArrowUpDown className="h-3 w-3 shrink-0 text-subtle opacity-0 transition-opacity group-hover:opacity-100" />
                           )}
                         </button>
                         {c === colCount - 1 && (
@@ -591,7 +591,7 @@ function Table({ children }: { children?: React.ReactNode }) {
                           onChange={(e) => setQuery(e.target.value)}
                           placeholder="Filter rows…"
                           aria-label="Filter table rows"
-                          className="w-full rounded-md border border-border/50 bg-background/80 py-1 pl-7 pr-6 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground/50 focus:border-primary/50"
+                          className="w-full rounded-md border border-border/50 bg-background/80 py-1 pl-7 pr-6 text-xs text-foreground outline-none transition-colors placeholder:text-subtle focus:border-primary/50"
                         />
                         {query !== "" && (
                           <button

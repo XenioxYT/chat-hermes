@@ -67,7 +67,7 @@ export function ChartTooltip({
       className="glass glass-edge pointer-events-none w-max max-w-[18rem] rounded-lg px-2.5 py-1.5 text-xs shadow-lg"
     >
       {labelText && (
-        <p className="mb-1 max-w-[16rem] truncate text-[11px] font-medium leading-4 text-foreground/80" title={labelText}>
+        <p className="mb-1 max-w-[16rem] truncate text-[11px] font-medium leading-4 text-strong" title={labelText}>
           {labelText}
         </p>
       )}

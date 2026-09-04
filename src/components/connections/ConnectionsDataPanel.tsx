@@ -601,7 +601,7 @@ export default function ConnectionsDataPanel({ onClose }: { onClose: () => void 
                           }
                         }}
                         placeholder="Search emails… (Enter)"
-                        className="flex-1 rounded-sm bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/50 focus-visible:ring-2 focus-visible:ring-ring"
+                        className="flex-1 rounded-sm bg-transparent text-xs text-foreground outline-none placeholder:text-subtle focus-visible:ring-2 focus-visible:ring-ring"
                       />
                       {emailQuery && (
                         <button
@@ -616,7 +616,7 @@ export default function ConnectionsDataPanel({ onClose }: { onClose: () => void 
                     </div>
                     <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto">
                       {emails.length === 0 ? (
-                        <p className="px-2 py-6 text-center text-xs text-muted-foreground/50">
+                        <p className="px-2 py-6 text-center text-xs text-subtle">
                           {emailQuery ? "No emails match." : "No emails."}
                         </p>
                       ) : (
@@ -660,7 +660,7 @@ export default function ConnectionsDataPanel({ onClose }: { onClose: () => void 
                   return calConn ? (
                     <CalendarGrid key={calConn.id} connectionId={calConn.id} />
                   ) : (
-                    <p className="px-2 py-6 text-center text-xs text-muted-foreground/50">No calendar connected.</p>
+                    <p className="px-2 py-6 text-center text-xs text-subtle">No calendar connected.</p>
                   )
                 })()}
               </TabsContent>
@@ -681,7 +681,7 @@ export default function ConnectionsDataPanel({ onClose }: { onClose: () => void 
                         <span className="truncate text-[10px] text-muted-foreground/80">
                           {drivePath.map((p, i) => (
                             <span key={p.id}>
-                              {i > 0 && <ChevronRight className="inline size-2.5 text-muted-foreground/40" />}
+                              {i > 0 && <ChevronRight className="inline size-2.5 text-subtle" />}
                               {p.name}
                             </span>
                           ))}
@@ -689,7 +689,7 @@ export default function ConnectionsDataPanel({ onClose }: { onClose: () => void 
                       </div>
                     )}
                     {sortedDrive.length === 0 ? (
-                      <p className="px-2 py-6 text-center text-xs text-muted-foreground/50">This folder is empty.</p>
+                      <p className="px-2 py-6 text-center text-xs text-subtle">This folder is empty.</p>
                     ) : (
                       sortedDrive.map((f) => {
                         const t = driveTypeInfo(f.type || "", f.is_folder)
@@ -765,7 +765,7 @@ export default function ConnectionsDataPanel({ onClose }: { onClose: () => void 
                 ) : (
                   <div className="space-y-2">
                     {tasks.length === 0 ? (
-                      <p className="px-2 py-6 text-center text-xs text-muted-foreground/50">No tasks.</p>
+                      <p className="px-2 py-6 text-center text-xs text-subtle">No tasks.</p>
                     ) : (
                       tasks.map((t) => (
                         <div key={t.id} className="flex items-center justify-between gap-2 rounded-lg border border-border/40 bg-card/30 px-3 py-2">
@@ -800,7 +800,7 @@ export default function ConnectionsDataPanel({ onClose }: { onClose: () => void 
                           if (event.key === "Enter") void loadNativeData(false)
                         }}
                         placeholder={nativeTab === "code" ? "Search code… (Enter)" : "Search notes… (Enter)"}
-                        className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/50"
+                        className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-subtle"
                       />
                     )}
                     {nativeTab === "media" && <span className="flex-1" />}
@@ -813,7 +813,7 @@ export default function ConnectionsDataPanel({ onClose }: { onClose: () => void 
                       <Loader2 className="size-4 animate-spin" /> Loading connected data…
                     </div>
                   ) : nativeItems.length === 0 ? (
-                    <p className="px-2 py-6 text-center text-xs text-muted-foreground/50">
+                    <p className="px-2 py-6 text-center text-xs text-subtle">
                       {nativeTab === "media" && nativeView === "now-playing" ? "Nothing is playing." : "No items found."}
                     </p>
                   ) : (

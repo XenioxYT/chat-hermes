@@ -312,7 +312,7 @@ export default function SlashCommandMenu({
                         "text-xs font-semibold",
                         isHighlighted
                           ? "text-foreground"
-                          : "text-foreground/80",
+                          : "text-strong",
                       )}
                     >
                       {cmd.command}
@@ -341,7 +341,7 @@ export default function SlashCommandMenu({
                 "color-mix(in srgb, var(--popover) 60%, transparent)",
             }}
           >
-            <span className="text-[10px] text-muted-foreground/40">
+            <span className="text-[10px] text-subtle">
               <kbd className="mx-0.5 rounded border border-border/30 px-1 py-0.5 text-[9px] font-mono">
                 ↑↓
               </kbd>{" "}

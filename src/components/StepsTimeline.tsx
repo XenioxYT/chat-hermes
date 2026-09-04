@@ -53,7 +53,7 @@ export default function StepsTimeline({ spec, mode }: { spec: StepsSpec; mode: S
               <div className={cn("min-w-0 flex-1", !isLast && "pb-4")}>
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                   {item.time && <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{item.time}</span>}
-                  <p className={cn("text-sm font-medium", item.status === "pending" ? "text-foreground/80" : "text-foreground")}>{item.title}</p>
+                  <p className={cn("text-sm font-medium", item.status === "pending" ? "text-strong" : "text-foreground")}>{item.title}</p>
                   <span className={cn("text-[10px] font-medium uppercase tracking-wide", style.text)}>{statusLabel(item.status)}</span>
                 </div>
                 {item.description && <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{item.description}</p>}

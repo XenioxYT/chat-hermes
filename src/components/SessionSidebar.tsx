@@ -130,7 +130,7 @@ function FtsResults({ query, results, loading, error, staged, searched, onJump }
   if (results.length === 0) {
     return (
       <div className="mx-2 rounded-[6px] border border-dashed border-sidebar-border/60 p-4 text-center">
-        <FileSearch className="mx-auto mb-2 size-5 text-muted-foreground/40" />
+        <FileSearch className="mx-auto mb-2 size-5 text-subtle" />
         <p className="text-xs text-muted-foreground/60">No results for “{query}”.</p>
       </div>
     )
@@ -156,15 +156,15 @@ function FtsResults({ query, results, loading, error, staged, searched, onJump }
                   title={r.content.slice(0, 200)}
                 >
                   {r.role === "user" ? (
-                    <User className="mt-0.5 size-2.5 shrink-0 text-muted-foreground/50" />
+                    <User className="mt-0.5 size-2.5 shrink-0 text-subtle" />
                   ) : (
                     <Bot className="mt-0.5 size-2.5 shrink-0 text-primary/60" />
                   )}
-                  <span className="min-w-0 flex-1 text-[10px] leading-relaxed text-sidebar-foreground/80">
+                  <span className="min-w-0 flex-1 text-[10px] leading-relaxed text-strong">
                     {text}
                     {bold && <mark className="rounded bg-yellow-400/30 px-0.5">{bold}</mark>}
                   </span>
-                  <span className="shrink-0 text-[9px] text-muted-foreground/40">{ftsRelativeTime(r.created_at)}</span>
+                  <span className="shrink-0 text-[9px] text-subtle">{ftsRelativeTime(r.created_at)}</span>
                 </button>
               )
             })}
@@ -473,12 +473,12 @@ export default function SessionSidebar({
             onClick={() => onSelect(session.session_id)}
             className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left"
           >
-            <Clock className="size-3 shrink-0 text-muted-foreground/50" />
+            <Clock className="size-3 shrink-0 text-subtle" />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-xs font-medium leading-4">
                 {session.title || "Cron job"}
               </span>
-              <span className="block text-[10px] leading-3 text-muted-foreground/40">
+              <span className="block text-[10px] leading-3 text-subtle">
                 {formattedTime}
               </span>
             </span>
@@ -780,7 +780,7 @@ export default function SessionSidebar({
     } else if (row.kind === "load-more") {
       content = (
         <div className="flex items-center justify-center py-2">
-          <span className="text-[10px] text-muted-foreground/30">
+          <span className="text-[10px] text-strong">
             {isLoadingMore ? "Loading…" : "Scroll for more"}
           </span>
         </div>
@@ -788,21 +788,21 @@ export default function SessionSidebar({
     } else if (row.headingIcon === "cron") {
       content = (
         <div className="flex items-center gap-2 px-3 pb-1 pt-3">
-          <Clock className="size-2.5 text-muted-foreground/40" />
-          <span className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground/40">{row.label}</span>
+          <Clock className="size-2.5 text-subtle" />
+          <span className="text-[10px] font-semibold uppercase tracking-widest text-strong">{row.label}</span>
         </div>
       )
     } else if (row.headingIcon === "pinned") {
       content = (
         <div className="flex items-center gap-2 px-3 pb-1 pt-2">
           <Pin className="size-2.5 fill-primary/50 text-primary/50" />
-          <span className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground/50">{row.label}</span>
+          <span className="text-[10px] font-semibold uppercase tracking-widest text-strong">{row.label}</span>
         </div>
       )
     } else {
       content = (
         <div className="px-3 pb-0.5 pt-2">
-          <span className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground/40">{row.label}</span>
+          <span className="text-[10px] font-semibold uppercase tracking-widest text-strong">{row.label}</span>
         </div>
       )
     }
@@ -853,7 +853,7 @@ export default function SessionSidebar({
                   placeholder={searchMode === "fts" ? "Search message contents…" : "Search conversations…"}
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="h-8 rounded-[6px] border-sidebar-border pl-7 pr-14 text-xs text-sidebar-foreground placeholder:text-muted-foreground/50"
+                  className="h-8 rounded-[6px] border-sidebar-border pl-7 pr-14 text-xs text-sidebar-foreground placeholder:text-subtle"
                   style={{ background: "color-mix(in srgb, var(--sidebar-accent) 50%, transparent)" }}
                 />
                 <div className="absolute right-1 top-1/2 flex -translate-y-1/2 overflow-hidden rounded-[4px] border border-sidebar-border/70">
@@ -866,7 +866,7 @@ export default function SessionSidebar({
                       "px-1.5 py-0.5 text-[9px] font-medium transition-colors",
                       searchMode === "titles"
                         ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                        : "text-muted-foreground/50 hover:text-muted-foreground",
+                        : "text-subtle hover:text-muted-foreground",
                     )}
                   >
                     Titles
@@ -880,7 +880,7 @@ export default function SessionSidebar({
                       "flex items-center gap-0.5 px-1.5 py-0.5 text-[9px] font-medium transition-colors",
                       searchMode === "fts"
                         ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                        : "text-muted-foreground/50 hover:text-muted-foreground",
+                        : "text-subtle hover:text-muted-foreground",
                     )}
                   >
                     <FileSearch className="size-2.5" /> FTS
@@ -917,7 +917,7 @@ export default function SessionSidebar({
             animate={{ opacity: 1, scale: 1 }}
             className="mx-2 rounded-[6px] border border-dashed border-sidebar-border/60 p-4 text-center"
           >
-            <MessageSquare className="mx-auto mb-2 size-5 text-muted-foreground/40" />
+            <MessageSquare className="mx-auto mb-2 size-5 text-subtle" />
             <p className="text-xs text-muted-foreground/60">
               {query ? "No conversations match" : "No conversations yet"}
             </p>
@@ -936,7 +936,7 @@ export default function SessionSidebar({
         <div className="shrink-0 border-t border-sidebar-border p-2">
           <button
             onClick={() => setShowArchived(!showArchived)}
-            className="flex w-full items-center justify-center gap-1.5 rounded-[6px] px-2 py-1.5 text-[11px] text-muted-foreground/50 transition-colors hover:bg-sidebar-accent hover:text-muted-foreground"
+            className="flex w-full items-center justify-center gap-1.5 rounded-[6px] px-2 py-1.5 text-[11px] text-subtle transition-colors hover:bg-sidebar-accent hover:text-muted-foreground"
           >
             <Archive className="size-3" />
             {showArchived ? "Hide archived" : "Show archived"}

@@ -2306,7 +2306,7 @@ export default function ChatPage({
                     onChange={(e) => setSearchQuery(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter") handleSearchMessages() }}
                     placeholder="Search messages..."
-                    className="flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground/50"
+                    className="flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-subtle"
                   />
                   {searchQuery && (
                     <button type="button" onClick={() => { setSearchQuery(""); setSearchResults([]) }} className="text-muted-foreground hover:text-foreground" aria-label="Clear search query">
@@ -2354,7 +2354,7 @@ export default function ChatPage({
                   </Button>
                 </div>
                 {bookmarkedMessages.length === 0 ? (
-                  <p className="text-xs text-muted-foreground/50">No bookmarked messages yet.</p>
+                  <p className="text-xs text-subtle">No bookmarked messages yet.</p>
                 ) : (
                   <div className="space-y-1 max-h-48 overflow-y-auto">
                     {bookmarkedMessages.map((bm) => (

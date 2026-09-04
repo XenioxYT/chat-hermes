@@ -34,6 +34,8 @@ const config: Config = {
           DEFAULT: "var(--muted)",
           foreground: "var(--muted-foreground)",
         },
+        subtle: "var(--text-subtle)",
+        strong: "var(--text-strong)",
         accent: {
           DEFAULT: "var(--accent)",
           foreground: "var(--accent-foreground)",

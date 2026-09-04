@@ -47,6 +47,10 @@ html.reduce-motion .aurora-glow {
     --secondary-foreground: oklch(0.1344 0 0);
     --muted: oklch(0.9702 0 0);
     --muted-foreground: oklch(0.4386 0 0);
+    /* Text tiers that pass 4.5:1 on light surfaces without alpha blending:
+       subtle = hints/metadata, strong = labels/secondary body. */
+    --text-subtle: oklch(0.51 0 0);
+    --text-strong: oklch(0.40 0 0);
     --accent: oklch(1.0000 0 0);
     --accent-foreground: oklch(0.6712 0.2168 144.1256);
     --destructive: oklch(0.7106 0.2415 342.3498);
@@ -101,6 +105,10 @@ html.reduce-motion .aurora-glow {
     --secondary-foreground: oklch(0.9551 0 0);
     --muted: oklch(0.22 0.004 200);
     --muted-foreground: oklch(0.60 0 0);
+    /* Lighter than muted-foreground so blended tiers still clear 4.5:1
+       on dark surfaces (muted-foreground itself measures 5.8:1 at full). */
+    --text-subtle: oklch(0.66 0 0);
+    --text-strong: oklch(0.76 0 0);
     --accent: oklch(0.3216 0.0929 146.2133);
     --accent-foreground: oklch(0.9970 0 0);
     --destructive: oklch(0.7859 0.1660 341.3487);

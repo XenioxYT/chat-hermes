@@ -288,7 +288,7 @@ export default function MessageInput({
             placeholder="Write a message..."
             disabled={loading && !isStreaming}
             rows={1}
-            className="message-input-field max-h-48 min-h-10 w-full resize-none bg-transparent px-2 py-1.5 text-sm leading-6 text-foreground outline-none placeholder:text-muted-foreground/50 disabled:opacity-40"
+            className="message-input-field max-h-48 min-h-10 w-full resize-none bg-transparent px-2 py-1.5 text-sm leading-6 text-foreground outline-none placeholder:text-subtle disabled:opacity-40"
           />
 
           <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-border/40 pt-2">
@@ -333,7 +333,7 @@ export default function MessageInput({
                   <Mic className="size-4" />
                 </Button>
               )}
-              <span className="hidden items-center gap-1.5 px-2 text-[11px] text-muted-foreground/40 sm:flex">
+              <span className="hidden items-center gap-1.5 px-2 text-[11px] text-subtle sm:flex">
                 <Sparkles className="size-3 text-primary/60" />
                 Shift + Enter for new line
               </span>

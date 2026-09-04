@@ -157,7 +157,7 @@ export default function CalendarGrid({ connectionId }: CalendarGridProps) {
           {error ? (
             <p className="px-2 py-6 text-center text-xs text-muted-foreground/70">{error}</p>
           ) : dayEvents.length === 0 ? (
-            <p className="px-2 py-6 text-center text-xs text-muted-foreground/50">No events this day.</p>
+            <p className="px-2 py-6 text-center text-xs text-subtle">No events this day.</p>
           ) : (
             <div className="space-y-1.5">
               {dayEvents.map((ev) => (

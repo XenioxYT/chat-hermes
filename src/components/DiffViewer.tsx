@@ -10,14 +10,14 @@ function lineClass(kind: DiffLine["kind"]): string {
   if (kind === "remove") return "bg-destructive/10 text-destructive"
   if (kind === "hunk") return "bg-muted/45 text-muted-foreground"
   if (kind === "meta") return "text-muted-foreground/70"
-  return "text-foreground/80"
+  return "text-strong"
 }
 
 function LinePrefix({ kind }: { kind: DiffLine["kind"] }) {
   if (kind === "add") return <span className="text-primary">+</span>
   if (kind === "remove") return <span className="text-destructive">−</span>
-  if (kind === "context") return <span className="text-muted-foreground/50"> </span>
-  return <span className="text-muted-foreground/40"> </span>
+  if (kind === "context") return <span className="text-subtle"> </span>
+  return <span className="text-subtle"> </span>
 }
 
 function DiffFileView({ file }: { file: DiffFile }) {
@@ -68,10 +68,10 @@ function DiffLineView({ line }: { line: DiffLine }) {
 
   return (
     <div className={cn("grid grid-cols-[3.25rem_3.25rem_minmax(0,1fr)] px-3", lineClass(line.kind))}>
-      <span className="select-none border-r border-border/30 pr-2 text-right tabular-nums text-muted-foreground/45">
+      <span className="select-none border-r border-border/30 pr-2 text-right tabular-nums text-subtle">
         {line.oldLine ?? ""}
       </span>
-      <span className="select-none border-r border-border/30 px-2 text-right tabular-nums text-muted-foreground/45">
+      <span className="select-none border-r border-border/30 px-2 text-right tabular-nums text-subtle">
         {line.newLine ?? ""}
       </span>
       <code className="whitespace-pre pl-2">

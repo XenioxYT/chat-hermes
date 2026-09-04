@@ -40,7 +40,7 @@ export default function SourceCardFence({ spec, sources }: { spec: SourceCardSpe
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-              <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/60 bg-background/35 px-2 py-0.5 font-medium text-foreground/80">
+              <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/60 bg-background/35 px-2 py-0.5 font-medium text-strong">
                 <span className="truncate">{publisher}</span>
               </span>
               {spec.date && (
@@ -49,7 +49,7 @@ export default function SourceCardFence({ spec, sources }: { spec: SourceCardSpe
                   {spec.date}
                 </span>
               )}
-              <ArrowUpRight className="ml-auto size-3.5 text-muted-foreground/50 transition-colors group-hover:text-primary" aria-hidden="true" />
+              <ArrowUpRight className="ml-auto size-3.5 text-subtle transition-colors group-hover:text-primary" aria-hidden="true" />
             </div>
             <p className="mt-2 text-sm font-medium leading-snug text-foreground transition-colors group-hover:text-primary">
               {title}
@@ -63,7 +63,7 @@ export default function SourceCardFence({ spec, sources }: { spec: SourceCardSpe
         <div className="mx-3.5 mb-3 rounded-xl border border-border/50 bg-background/25 px-3 py-2.5">
           <div className="flex gap-2.5">
             <Quote className="mt-0.5 size-3.5 shrink-0 text-primary/75" aria-hidden="true" />
-            <blockquote className="min-w-0 text-xs leading-relaxed text-foreground/75">{quote}</blockquote>
+            <blockquote className="min-w-0 text-xs leading-relaxed text-strong">{quote}</blockquote>
           </div>
         </div>
       )}

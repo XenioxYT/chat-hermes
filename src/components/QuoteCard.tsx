@@ -425,7 +425,7 @@ function FileQuote({ spec }: { spec: QuoteSpec }) {
           <a
             href={url}
             download={spec.name}
-            className="no-underline ml-auto inline-flex shrink-0 items-center gap-1 rounded-md border border-border/60 px-2 py-1 text-[10px] text-foreground/80 transition-colors hover:bg-accent"
+            className="no-underline ml-auto inline-flex shrink-0 items-center gap-1 rounded-md border border-border/60 px-2 py-1 text-[10px] text-strong transition-colors hover:bg-accent"
             title="Download"
           >
             <Download className="size-3" /> Download

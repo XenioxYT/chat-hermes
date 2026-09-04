@@ -207,7 +207,7 @@ function SubagentTab({
         <CollapsibleSection title="Output" icon={Terminal} defaultOpen={false}>
           <div
             ref={scrollRef}
-            className="max-h-[50vh] overflow-y-auto overscroll-contain text-xs leading-5 text-foreground/80"
+            className="max-h-[50vh] overflow-y-auto overscroll-contain text-xs leading-5 text-strong"
           >
             <MarkdownRenderer content={run.output} />
           </div>
@@ -255,7 +255,7 @@ export default function SubagentPanel({
         className="flex w-full items-center gap-2 px-3 py-2.5 text-left transition-colors hover:bg-white/5 active:bg-white/[0.07]"
       >
         <GitBranch className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-        <span className="text-xs font-medium text-foreground/80">
+        <span className="text-xs font-medium text-strong">
           Subagents
         </span>
         <Badge

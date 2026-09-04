@@ -105,7 +105,7 @@ export function UserManagementBody({ currentUserId }: UserManagementBodyProps) {
   }
 
   const inputClass =
-    "h-9 w-full rounded-lg border border-input bg-transparent px-3 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring placeholder:text-muted-foreground/50"
+    "h-9 w-full rounded-lg border border-input bg-transparent px-3 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring placeholder:text-subtle"
 
   return (
     <>

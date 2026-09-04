@@ -521,7 +521,7 @@ export default function AppearanceTab(_props: AppearanceTabProps) {
                     onClick={() => handleOverrideReset(layer.key)}
                     aria-label={`Reset ${layer.label} to auto`}
                     title={overridden ? "Reset to auto" : "Follows the main blur strength"}
-                    className={overridden ? "text-foreground/70 hover:text-foreground" : "text-muted-foreground/30"}
+                    className={overridden ? "text-foreground/70 hover:text-foreground" : "text-strong"}
                   >
                     <RotateCcw className="size-3" />
                   </button>
@@ -548,7 +548,7 @@ export default function AppearanceTab(_props: AppearanceTabProps) {
             aria-valuetext={caDraft > 0 ? `${caDraft} percent` : "off"}
             className={`h-1.5 flex-1 cursor-pointer appearance-none rounded-full bg-border/50 accent-primary [&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-primary ${caDraft > 0 ? "" : "opacity-60"}`}
           />
-          <button type="button" onClick={handleCaReset} aria-label="Reset chromatic aberration to default" title="Reset to default (50)" className={caDraft > 0 ? "text-muted-foreground/60 hover:text-foreground" : "text-muted-foreground/25"}><RotateCcw className="size-3.5" /></button>
+          <button type="button" onClick={handleCaReset} aria-label="Reset chromatic aberration to default" title="Reset to default (50)" className={caDraft > 0 ? "text-strong hover:text-foreground" : "text-subtle"}><RotateCcw className="size-3.5" /></button>
         </div>
         <div className="mt-2 flex items-center gap-2">
           <span className="text-[10px] text-muted-foreground/60">Split</span>
@@ -567,7 +567,7 @@ export default function AppearanceTab(_props: AppearanceTabProps) {
               </button>
             ))}
           </div>
-          <p className="text-[10px] text-muted-foreground/50">Horizontal = red/cyan on sides · Vertical = cyan top, yellow bottom · Both = diagonal red/cyan in corners</p>
+          <p className="text-[10px] text-subtle">Horizontal = red/cyan on sides · Vertical = cyan top, yellow bottom · Both = diagonal red/cyan in corners</p>
         </div>
         <p className="mt-1 text-[10px] text-muted-foreground/60">Colour fringe on glass edges. Keep low or off for sharp colour edges.</p>
         <div className="relative mt-4 min-h-[150px] overflow-hidden rounded-xl border border-border/30 bg-gradient-to-br from-primary/20 via-background to-secondary/20 p-3">
@@ -579,7 +579,7 @@ export default function AppearanceTab(_props: AppearanceTabProps) {
               <div className="space-y-1.5"><div className="h-2 rounded bg-foreground/10" /><div className="h-2 rounded bg-primary/20" /><div className="h-2 rounded bg-foreground/10" /></div>
             </div>
             <div className="min-w-0 flex-1 space-y-2">
-              <div className="w-fit rounded-xl rounded-bl-sm border border-border/30 bg-card/50 px-3 py-2 text-[10px] text-foreground/80" style={{ backdropFilter: `blur(${effectiveBlurPx("glass", blurDraft, overrideDraft)}px)` }}>A real surface preview, not an empty rectangle.</div>
+              <div className="w-fit rounded-xl rounded-bl-sm border border-border/30 bg-card/50 px-3 py-2 text-[10px] text-strong" style={{ backdropFilter: `blur(${effectiveBlurPx("glass", blurDraft, overrideDraft)}px)` }}>A real surface preview, not an empty rectangle.</div>
               <div className="ml-auto w-2/3 rounded-xl rounded-br-sm bg-primary px-3 py-2 text-[10px] text-primary-foreground shadow-[0_0_18px_var(--glow-primary)]">Accent button and message</div>
               <div className="relative rounded-xl border border-border/40 bg-card/45 px-3 py-2 text-[10px] text-muted-foreground" style={{ backdropFilter: `blur(${effectiveBlurPx("glass_input", blurDraft, overrideDraft)}px)` }}>
                 <span>Message input preview</span><span className="absolute right-2 top-1/2 size-3 -translate-y-1/2 rounded-full bg-primary" />

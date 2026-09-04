@@ -435,9 +435,9 @@ function SectionHeading({
 function EmptyState({ icon, title, detail }: { icon: ReactNode; title: string; detail: string }) {
   return (
     <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border/30 bg-card/20 px-5 py-12 text-center">
-      <span className="mb-3 text-muted-foreground/45">{icon}</span>
-      <div className="text-sm font-medium text-foreground/75">{title}</div>
-      <div className="mt-1 max-w-sm text-xs leading-5 text-muted-foreground/55">{detail}</div>
+      <span className="mb-3 text-subtle">{icon}</span>
+      <div className="text-sm font-medium text-strong">{title}</div>
+      <div className="mt-1 max-w-sm text-xs leading-5 text-subtle">{detail}</div>
     </div>
   )
 }
@@ -445,9 +445,9 @@ function EmptyState({ icon, title, detail }: { icon: ReactNode; title: string; d
 function DetailMetric({ label, value, detail, tone = "text-foreground" }: { label: string; value: string; detail?: string; tone?: string }) {
   return (
     <div className="rounded-lg border border-border/20 bg-background/25 px-3 py-2.5">
-      <div className="text-[10px] uppercase tracking-wider text-muted-foreground/55">{label}</div>
+      <div className="text-[10px] uppercase tracking-wider text-strong">{label}</div>
       <div className={cn("mt-1 font-mono text-sm font-semibold", tone)}>{value}</div>
-      {detail && <div className="mt-0.5 text-[10px] leading-4 text-muted-foreground/55">{detail}</div>}
+      {detail && <div className="mt-0.5 text-[10px] leading-4 text-subtle">{detail}</div>}
     </div>
   )
 }
@@ -503,22 +503,22 @@ function PricingHero({
 
       <div className="grid border-t border-primary/15 sm:grid-cols-3">
         <div className="border-b border-primary/15 px-4 py-3 sm:border-b-0 sm:border-r sm:px-5">
-          <div className="text-[10px] uppercase tracking-wider text-muted-foreground/55">API-equivalent value</div>
-          <div className="mt-1 text-xs font-medium text-foreground/80">{coverage}</div>
-          <div className="mt-0.5 text-[10px] leading-4 text-muted-foreground/55">Raw rates are listed in USD per million tokens.</div>
+          <div className="text-[10px] uppercase tracking-wider text-strong">API-equivalent value</div>
+          <div className="mt-1 text-xs font-medium text-strong">{coverage}</div>
+          <div className="mt-0.5 text-[10px] leading-4 text-subtle">Raw rates are listed in USD per million tokens.</div>
         </div>
         <div className="border-b border-primary/15 px-4 py-3 sm:border-b-0 sm:border-r sm:px-5">
-          <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-muted-foreground/55">
+          <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-strong">
             Gateway spend
             <Info className="size-3" />
           </div>
           <div className="mt-1 font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-400">{fmtCost(gatewaySpend, true)}</div>
-          <div className="mt-0.5 text-[10px] leading-4 text-muted-foreground/55">What the gateway reported as payable after plan coverage.</div>
+          <div className="mt-0.5 text-[10px] leading-4 text-subtle">What the gateway reported as payable after plan coverage.</div>
         </div>
         <div className="px-4 py-3 sm:px-5">
-          <div className="text-[10px] uppercase tracking-wider text-muted-foreground/55">Why they differ</div>
-          <div className="mt-1 text-xs font-medium text-foreground/80">Estimate versus billing record</div>
-          <div className="mt-0.5 text-[10px] leading-4 text-muted-foreground/55">A subscription request can have API value but zero gateway spend.</div>
+          <div className="text-[10px] uppercase tracking-wider text-strong">Why they differ</div>
+          <div className="mt-1 text-xs font-medium text-strong">Estimate versus billing record</div>
+          <div className="mt-0.5 text-[10px] leading-4 text-subtle">A subscription request can have API value but zero gateway spend.</div>
         </div>
       </div>
     </div>
@@ -569,7 +569,7 @@ function ProviderLimit({ account }: { account: ProviderAccountUsage }) {
                   />
                 </div>
                 {(formatReset(window.reset_at) || window.detail) && (
-                  <div className="mt-1 text-[10px] text-muted-foreground/55">
+                  <div className="mt-1 text-[10px] text-subtle">
                     {formatReset(window.reset_at) || window.detail}
                   </div>
                 )}
@@ -578,7 +578,7 @@ function ProviderLimit({ account }: { account: ProviderAccountUsage }) {
           })}
         </div>
       ) : (
-        <div className="mt-3 text-[10px] leading-4 text-muted-foreground/55">
+        <div className="mt-3 text-[10px] leading-4 text-subtle">
           {account.unavailable_reason || "No live quota windows were returned."}
         </div>
       )}
@@ -868,7 +868,7 @@ function TopModels({ models, totalValue, fmtCost }: { models: EnrichedModel[]; t
       />
       <div className="mt-4 space-y-3">
         {ranked.length === 0 ? (
-          <div className="text-xs text-muted-foreground/55">No model records yet.</div>
+          <div className="text-xs text-subtle">No model records yet.</div>
         ) : ranked.map((model, index) => {
           const basis = totalValue > 0 ? model.resolvedCost.amount : model.volume
           const share = denominator > 0 ? (basis / denominator) * 100 : 0
@@ -883,7 +883,7 @@ function TopModels({ models, totalValue, fmtCost }: { models: EnrichedModel[]; t
                   {totalValue > 0 ? fmtCost(model.resolvedCost.amount, model.resolvedCost.known) : `${fmtTokens(model.volume)} tokens`}
                 </span>
               </div>
-              <div className="mt-1 flex items-center justify-between gap-2 text-[10px] text-muted-foreground/55">
+              <div className="mt-1 flex items-center justify-between gap-2 text-[10px] text-subtle">
                 <span>{fmtTokens(model.volume)} tokens · {model.sessions} session{model.sessions === 1 ? "" : "s"}</span>
                 <span>{share.toFixed(1)}% of {shareBasis}</span>
               </div>
@@ -1031,9 +1031,9 @@ function OverviewTab({
 function RateCell({ label, value, detail }: { label: string; value: string; detail?: string }) {
   return (
     <div className="rounded-lg border border-border/20 bg-background/20 px-3 py-2.5">
-      <div className="text-[10px] uppercase tracking-wider text-muted-foreground/55">{label}</div>
+      <div className="text-[10px] uppercase tracking-wider text-strong">{label}</div>
       <div className="mt-1 font-mono text-xs font-semibold text-foreground/85">{value}</div>
-      {detail && <div className="mt-0.5 text-[10px] leading-4 text-muted-foreground/55">{detail}</div>}
+      {detail && <div className="mt-0.5 text-[10px] leading-4 text-subtle">{detail}</div>}
     </div>
   )
 }
@@ -1041,13 +1041,13 @@ function RateCell({ label, value, detail }: { label: string; value: string; deta
 function ModelRecentHistory({ model, history, metadata, fmtCost }: { model: EnrichedModel; history: HistoryEntry[]; metadata: CostMetadata; fmtCost: (value: number, known?: boolean) => string }) {
   const entries = history.filter((entry) => usageRouteKey(entry) === usageRouteKey(model)).slice(-6).reverse()
   if (entries.length === 0) {
-    return <div className="text-xs text-muted-foreground/55">No per-session history is available for this model.</div>
+    return <div className="text-xs text-subtle">No per-session history is available for this model.</div>
   }
 
   return (
     <div className="overflow-x-auto rounded-lg border border-border/20">
       <table className="w-full min-w-[530px] text-left text-xs">
-        <thead className="border-b border-border/25 bg-muted/20 text-[10px] uppercase tracking-wider text-muted-foreground/55">
+        <thead className="border-b border-border/25 bg-muted/20 text-[10px] uppercase tracking-wider text-strong">
           <tr>
             <th className="px-3 py-2 font-medium">Run</th>
             <th className="px-3 py-2 text-right font-medium">Volume</th>
@@ -1111,7 +1111,7 @@ function ModelDetail({ model, history, metadata, fmtCost, currency }: { model: E
         </div>
         <div className="sm:text-right">
           <div className="font-mono text-xl font-semibold text-pink-700 dark:text-pink-400">{fmtCost(model.resolvedCost.amount, model.resolvedCost.known)}</div>
-          <div className="mt-1 text-[10px] text-muted-foreground/55">API-equivalent value · {currency}</div>
+          <div className="mt-1 text-[10px] text-subtle">API-equivalent value · {currency}</div>
         </div>
       </div>
 
@@ -1163,7 +1163,7 @@ function ModelBreakdownTab({ models, history, metadata, fmtCost, currency }: { m
 
       <motion.div variants={itemVariants} className="overflow-x-auto rounded-xl border border-border/30 bg-card/25">
         <table className="w-full min-w-[900px] text-left text-xs">
-          <thead className="border-b border-border/25 bg-muted/20 text-[10px] uppercase tracking-wider text-muted-foreground/55">
+          <thead className="border-b border-border/25 bg-muted/20 text-[10px] uppercase tracking-wider text-strong">
             <tr>
               <th className="px-3 py-3 font-medium sm:px-4">Model</th>
               <th className="px-3 py-3 text-right font-medium">API value</th>
@@ -1202,12 +1202,12 @@ function ModelBreakdownTab({ models, history, metadata, fmtCost, currency }: { m
                       <span className="truncate font-mono font-medium">{shortModelId(model.model)}</span>
                     </div>
                     {(model.provider || model.billing_mode) && (
-                      <div className="mt-0.5 truncate pl-4 text-[10px] text-muted-foreground/55">
+                      <div className="mt-0.5 truncate pl-4 text-[10px] text-subtle">
                         {[model.provider, model.billing_mode].filter(Boolean).join(" · ")}
                       </div>
                     )}
                     {model.resolvedCost.metadata?.displayName && model.resolvedCost.metadata.displayName !== shortModelId(model.model) && (
-                      <div className="mt-0.5 truncate pl-4 text-[10px] text-muted-foreground/50">{model.resolvedCost.metadata.displayName}</div>
+                      <div className="mt-0.5 truncate pl-4 text-[10px] text-subtle">{model.resolvedCost.metadata.displayName}</div>
                     )}
                   </td>
                   <td className="px-3 py-3 text-right font-mono font-semibold text-pink-700 dark:text-pink-400">{fmtCost(model.resolvedCost.amount, model.resolvedCost.known)}</td>
@@ -1216,7 +1216,7 @@ function ModelBreakdownTab({ models, history, metadata, fmtCost, currency }: { m
                   <td className="px-3 py-3 text-right font-mono tabular-nums text-cyan-700 dark:text-cyan-400">{fmtPercent(model.cacheHit)}</td>
                   <td className="px-3 py-3 text-right font-mono tabular-nums text-amber-700 dark:text-amber-400">{fmtMs(model.avg_ttft_ms)}</td>
                   <td className="px-3 py-3 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400">{fmtTps(model.avg_tps)}</td>
-                  <td className="px-2 py-3 text-right text-muted-foreground/45"><ChevronRight className={cn("size-3.5 transition-transform", selected && "rotate-90 text-primary")} /></td>
+                  <td className="px-2 py-3 text-right text-subtle"><ChevronRight className={cn("size-3.5 transition-transform", selected && "rotate-90 text-primary")} /></td>
                 </tr>
               )
             })}
@@ -1296,7 +1296,7 @@ function PerformanceMetricChart({ perf, metric }: { perf: PerfRecord[]; metric: 
           {metric === "ttft" ? <Clock className="size-3.5 text-primary" /> : <Zap className="size-3.5 text-emerald-700 dark:text-emerald-400" />}
           {metric === "ttft" ? "Time to first token" : "Generation speed"}
         </div>
-        <div className="flex min-h-[190px] flex-col items-center justify-center text-center text-xs text-muted-foreground/50">
+        <div className="flex min-h-[190px] flex-col items-center justify-center text-center text-xs text-subtle">
           {metric === "ttft" ? <Clock className="mb-2 size-6 opacity-35" /> : <Zap className="mb-2 size-6 opacity-35" />}
           No {metric === "ttft" ? "TTFT" : "TPS"} samples yet.
         </div>
@@ -1312,7 +1312,7 @@ function PerformanceMetricChart({ perf, metric }: { perf: PerfRecord[]; metric: 
             {metric === "ttft" ? <Clock className="size-3.5 text-primary" /> : <Zap className="size-3.5 text-emerald-700 dark:text-emerald-400" />}
             {metric === "ttft" ? "Time to first token" : "Generation speed"}
           </div>
-          <div className="mt-1 text-[10px] text-muted-foreground/55">{metric === "ttft" ? "Earliest reasoning or response token, latest samples" : "Per-model samples, measured over generation time"}</div>
+          <div className="mt-1 text-[10px] text-subtle">{metric === "ttft" ? "Earliest reasoning or response token, latest samples" : "Per-model samples, measured over generation time"}</div>
         </div>
         <Badge variant="outline" className="font-mono text-[10px]">avg {metric === "ttft" ? fmtMs(averageValue) : fmtTps(averageValue)}</Badge>
       </div>
@@ -1365,7 +1365,7 @@ function RecentPerformance({ perf }: { perf: PerfRecord[] }) {
       />
       <div className="mt-4 overflow-x-auto rounded-lg border border-border/20">
         <table className="w-full min-w-[560px] text-left text-xs">
-          <thead className="border-b border-border/25 bg-muted/20 text-[10px] uppercase tracking-wider text-muted-foreground/55">
+          <thead className="border-b border-border/25 bg-muted/20 text-[10px] uppercase tracking-wider text-strong">
             <tr>
               <th className="px-3 py-2 font-medium">Run</th>
               <th className="px-3 py-2 font-medium">Model</th>
@@ -1378,7 +1378,7 @@ function RecentPerformance({ perf }: { perf: PerfRecord[] }) {
             {entries.map((record, index) => (
               <tr key={`${record.ts}-${record.session_id}-${index}`} className="border-b border-border/15 last:border-b-0">
                 <td className="px-3 py-2 text-muted-foreground/70">{timestampLabel(record.ts)}</td>
-                <td className="max-w-[220px] truncate px-3 py-2 font-mono text-foreground/80">{shortModelId(record.model)}</td>
+                <td className="max-w-[220px] truncate px-3 py-2 font-mono text-strong">{shortModelId(record.model)}</td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-primary">{fmtMs(record.ttft_ms)}</td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400">{fmtTps(record.tps)}</td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-muted-foreground/70">{fmtTokens(record.output_tokens)}</td>
@@ -1432,7 +1432,7 @@ function HistoryTable({ data, fmtCost }: { data: DailyView[]; fmtCost: (value: n
   return (
     <div className="overflow-x-auto rounded-xl border border-border/30 bg-card/25">
       <table className="w-full min-w-[720px] text-left text-xs">
-        <thead className="border-b border-border/25 bg-muted/20 text-[10px] uppercase tracking-wider text-muted-foreground/55">
+        <thead className="border-b border-border/25 bg-muted/20 text-[10px] uppercase tracking-wider text-strong">
           <tr>
             <th className="px-3 py-3 font-medium sm:px-4">Day</th>
             <th className="px-3 py-3 text-right font-medium">Sessions</th>
@@ -1664,7 +1664,7 @@ export default function UsagePanel({ onClose, defaultTab = "overview", embedded 
             <BarChart3 className="size-5 shrink-0 text-primary" />
             <h2 className="text-base font-semibold tracking-tight">Usage</h2>
             {totals && <Badge variant="secondary" className="text-[10px]">{totals.sessions} sessions</Badge>}
-            {loading && <RefreshCw className="size-3.5 animate-spin text-muted-foreground/55" />}
+            {loading && <RefreshCw className="size-3.5 animate-spin text-subtle" />}
           </div>
           <p className="mt-1 pl-7 text-xs text-muted-foreground/65">API-equivalent value, token volume, and response performance</p>
         </div>
@@ -1745,7 +1745,7 @@ export default function UsagePanel({ onClose, defaultTab = "overview", embedded 
         )}
 
         {usage && (
-          <div className="mt-5 flex items-start justify-center gap-1.5 text-center text-[10px] leading-4 text-muted-foreground/55">
+          <div className="mt-5 flex items-start justify-center gap-1.5 text-center text-[10px] leading-4 text-subtle">
             <Info className="mt-0.5 size-3 shrink-0 opacity-60" />
             <span>API value is a models.dev list-rate estimate, not an invoice. Gateway spend is shown separately.</span>
           </div>
