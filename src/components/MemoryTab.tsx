@@ -59,7 +59,7 @@ export default function MemoryTab() {
       setMemory(m)
       setSkills(s.skills || [])
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load")
+      setError(err instanceof Error ? err.message : "Couldn't load memory. Check the connection and try again.")
     } finally {
       setLoading(false)
     }
@@ -117,7 +117,7 @@ export default function MemoryTab() {
             value={skillFilter}
             onChange={(e) => setSkillFilter(e.target.value)}
             placeholder="Filter skills…"
-            className="flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/50"
+            className="flex-1 rounded-sm bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/50 focus-visible:ring-2 focus-visible:ring-ring"
           />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">

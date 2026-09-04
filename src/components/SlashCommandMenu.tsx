@@ -293,7 +293,7 @@ export default function SlashCommandMenu({
                   {/* Highlight indicator bar */}
                   <div
                     className={cn(
-                      "w-0.5 shrink-0 rounded-full transition-all duration-100",
+                      "w-0.5 shrink-0 rounded-full transition-[height,background-color] duration-100",
                       isHighlighted
                         ? "h-5 bg-primary"
                         : "h-0 bg-transparent",

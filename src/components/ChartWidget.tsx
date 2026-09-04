@@ -101,7 +101,8 @@ function normaliseSvgColor(value: string, fallback: string): string {
   return opacity < 1 ? `rgba(${channelsRgb}, ${opacity})` : `rgb(${channelsRgb})`
 }
 
-function themedSvgColor(name: string, fallback: string): string {
+/** Resolve a themed CSS colour to a concrete value Recharts/SVG can render (oklch-aware). */
+export function themedSvgColor(name: string, fallback: string): string {
   return normaliseSvgColor(cssVar(name, fallback), fallback)
 }
 

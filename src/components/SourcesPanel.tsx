@@ -98,7 +98,7 @@ export default function SourcesPanel({
           {validSources.slice(0, 5).map((source, i) => (
             <div key={source.url ?? i} className="flex flex-col items-center gap-[3px]">
               <FaviconThumb source={source} size="xs" />
-              <span className="text-[9px] font-semibold leading-none tabular-nums text-muted-foreground/50">
+              <span className="text-[10px] font-semibold leading-none tabular-nums text-muted-foreground/50">
                 {i + 1}
               </span>
             </div>

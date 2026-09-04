@@ -518,7 +518,7 @@ export default function DesktopPage({ onClose }: DesktopPageProps) {
                       onChange={(event) => setClipboardText(event.target.value)}
                       rows={3}
                       placeholder="Clipboard text"
-                      className="mt-2 w-full resize-y rounded-md border border-input bg-background/70 px-2.5 py-2 font-mono text-xs leading-5 outline-none ring-offset-background focus:ring-2 focus:ring-ring"
+                      className="mt-2 w-full resize-y rounded-md border border-input bg-background/70 px-2.5 py-2 font-mono text-xs leading-5 outline-none ring-offset-background focus-visible:ring-2 focus-visible:ring-ring"
                       aria-label="Remote desktop clipboard text"
                     />
                     <div className="mt-2 flex flex-wrap gap-1.5">

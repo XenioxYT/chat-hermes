@@ -191,7 +191,7 @@ export default function ConnectionsDataPanel({ onClose }: { onClose: () => void 
         if (gs.length) setActiveKey(gs[0].key)
         else setError("No connected data services. Connect Google or Microsoft in Settings → Connections.")
       })
-      .catch(() => setError("Failed to load connections"))
+      .catch(() => setError("Couldn't load connections. Check the connection and try again."))
   }, [])
 
   const activeGroup = useMemo(() => groups.find((g) => g.key === activeKey) || null, [groups, activeKey])
@@ -245,7 +245,7 @@ export default function ConnectionsDataPanel({ onClose }: { onClose: () => void 
         else setEmails(d.items || [])
         setEmailNextPageToken(d.next_page_token || "")
       } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : "Failed to load emails")
+        setError(err instanceof Error ? err.message : "Couldn't load emails. Check the connection and try again.")
       } finally {
         setEmailLoadingMore(false)
         setLoading(false)
@@ -283,7 +283,7 @@ export default function ConnectionsDataPanel({ onClose }: { onClose: () => void 
       } catch (err: unknown) {
         setNativeItems([])
         setNativeNextPageToken("")
-        setError(err instanceof Error ? err.message : "Failed to load connected data")
+        setError(err instanceof Error ? err.message : "Couldn't load this connection. Check the connection and try again.")
       } finally {
         setNativeLoading(false)
       }
@@ -350,7 +350,7 @@ export default function ConnectionsDataPanel({ onClose }: { onClose: () => void 
         setDriveNextPageToken(d.next_page_token || "")
         setDrivePath((p) => [...p, { id: folderId, name: folderName }])
       } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : "Failed to open folder")
+        setError(err instanceof Error ? err.message : "Couldn't open that folder. It may have moved or been deleted.")
       } finally {
         setLoading(false)
       }
@@ -370,7 +370,7 @@ export default function ConnectionsDataPanel({ onClose }: { onClose: () => void 
       setDriveNextPageToken(d.next_page_token || "")
       setDrivePath((p) => p.slice(0, -1))
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to go up")
+      setError(err instanceof Error ? err.message : "Couldn't move up a folder. Try again in a moment.")
     } finally {
       setLoading(false)
     }
@@ -386,7 +386,7 @@ export default function ConnectionsDataPanel({ onClose }: { onClose: () => void 
       setDrive((prev) => [...prev, ...(d.items || [])])
       setDriveNextPageToken(d.next_page_token || "")
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to load more")
+      setError(err instanceof Error ? err.message : "Couldn't load more. Check the connection and try again.")
     } finally {
       setDriveLoadingMore(false)
     }
@@ -601,7 +601,7 @@ export default function ConnectionsDataPanel({ onClose }: { onClose: () => void 
                           }
                         }}
                         placeholder="Search emails… (Enter)"
-                        className="flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/50"
+                        className="flex-1 rounded-sm bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/50 focus-visible:ring-2 focus-visible:ring-ring"
                       />
                       {emailQuery && (
                         <button
@@ -786,7 +786,7 @@ export default function ConnectionsDataPanel({ onClose }: { onClose: () => void 
                       <select
                         value={nativeView || "playlists"}
                         onChange={(event) => setNativeView(event.target.value)}
-                        className="rounded bg-transparent text-xs text-foreground outline-none"
+                        className="rounded bg-transparent text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         <option value="playlists">Playlists</option>
                         <option value="now-playing">Now playing</option>

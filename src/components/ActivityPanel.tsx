@@ -490,9 +490,9 @@ export default function ActivityPanel({
               </div>
               {showCreate && (
                 <div className="mb-4 space-y-3 rounded-xl border border-border bg-card p-4">
-                  <input value={name} onChange={(event) => setName(event.target.value)} placeholder="Name, e.g. Weekly fruit report" className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none ring-offset-background focus:ring-2 focus:ring-ring" />
-                  <input value={schedule} onChange={(event) => setSchedule(event.target.value)} placeholder="Schedule, e.g. every 2h or 0 9 * * 1" className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none ring-offset-background focus:ring-2 focus:ring-ring" />
-                  <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="What should Hermes do?" rows={4} className="w-full resize-none rounded-md border border-input bg-background px-3 py-2 text-sm outline-none ring-offset-background focus:ring-2 focus:ring-ring" />
+                  <input value={name} onChange={(event) => setName(event.target.value)} placeholder="Name, e.g. Weekly fruit report" className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none ring-offset-background focus-visible:ring-2 focus-visible:ring-ring" />
+                  <input value={schedule} onChange={(event) => setSchedule(event.target.value)} placeholder="Schedule, e.g. every 2h or 0 9 * * 1" className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none ring-offset-background focus-visible:ring-2 focus-visible:ring-ring" />
+                  <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="What should Hermes do?" rows={4} className="w-full resize-none rounded-md border border-input bg-background px-3 py-2 text-sm outline-none ring-offset-background focus-visible:ring-2 focus-visible:ring-ring" />
                   <div className="flex justify-end gap-2"><Button variant="ghost" size="sm" onClick={() => setShowCreate(false)}>Cancel</Button><Button size="sm" disabled={creating || !prompt.trim() || !schedule.trim()} onClick={() => void create()}>{creating && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}Create</Button></div>
                 </div>
               )}

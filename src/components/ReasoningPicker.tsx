@@ -131,7 +131,7 @@ export default function ReasoningPicker({
         onClick={() => (open ? setOpen(false) : openPicker())}
         title={`Reasoning: ${LEVELS[currentIndex].label}. Click to change.`}
         className={cn(
-          "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-transparent px-2 text-xs font-medium text-muted-foreground/80 transition-all outline-none hover:bg-muted hover:text-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:pointer-events-none disabled:opacity-50",
+          "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-transparent px-2 text-xs font-medium text-muted-foreground/80 transition-[background-color,color] outline-none hover:bg-muted hover:text-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:pointer-events-none disabled:opacity-50",
           open && "bg-muted text-foreground",
         )}
       >

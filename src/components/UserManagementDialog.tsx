@@ -42,7 +42,7 @@ export function UserManagementBody({ currentUserId }: UserManagementBodyProps) {
     try {
       setUsers(await fetchUsers())
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load users")
+      setError(err instanceof Error ? err.message : "Couldn't load users. Check the connection and try again.")
     } finally {
       setLoading(false)
     }
@@ -67,7 +67,7 @@ export function UserManagementBody({ currentUserId }: UserManagementBodyProps) {
       setNewRole("user")
       await load()
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create user")
+      setError(err instanceof Error ? err.message : "Couldn't create the user. Check the details and try again.")
     } finally {
       setBusy(false)
     }
@@ -80,7 +80,7 @@ export function UserManagementBody({ currentUserId }: UserManagementBodyProps) {
       await deleteUser(user.user_id)
       await load()
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete user")
+      setError(err instanceof Error ? err.message : "Couldn't delete the user. Try again in a moment.")
     } finally {
       setBusy(false)
     }
@@ -98,7 +98,7 @@ export function UserManagementBody({ currentUserId }: UserManagementBodyProps) {
       setResetForId(null)
       setResetPassword("")
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to reset password")
+      setError(err instanceof Error ? err.message : "Couldn't reset the password. Try again in a moment.")
     } finally {
       setBusy(false)
     }

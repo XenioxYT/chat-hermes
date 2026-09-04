@@ -58,38 +58,40 @@ import {
 } from "../api/modelsDev"
 import type { ModelMeta } from "../data/modelsData"
 import { CHART_TOOLTIP_PROPS, ChartTooltip } from "./ChartTooltip"
+import { themedSvgColor } from "./ChartWidget"
 
 // ── Shared display constants ──────────────────────────────────────────────────
 
-const MODEL_COLORS = [
-  "#818cf8",
-  "#34d399",
-  "#f472b6",
-  "#fb923c",
-  "#22d3ee",
-  "#c084fc",
-  "#facc15",
-  "#60a5fa",
-  "#f87171",
+// Chart palette ramps (--chart-1..9) resolved to concrete SVG colours at render
+// time, so light/dark both stay on the theme instead of hard-coded hexes.
+const MODEL_COLOR_VARS = [
+  "--chart-1", "--chart-2", "--chart-3", "--chart-4", "--chart-5",
+  "--chart-6", "--chart-7", "--chart-8", "--chart-9",
 ]
 
-const CHART_COLORS = {
-  input: "#818cf8",
-  cache: "#22d3ee",
-  output: "#34d399",
-  value: "#f472b6",
-  ttft: "#a78bfa",
-  tps: "#34d399",
+const chartSvgColor = (variable: string, fallback: string) =>
+  themedSvgColor(variable, fallback)
+
+const chartColors = () => ({
+  input: chartSvgColor("--chart-1", "#22c55e"),
+  cache: chartSvgColor("--chart-4", "#38bdf8"),
+  output: chartSvgColor("--chart-2", "#34d399"),
+  value: chartSvgColor("--chart-3", "#f472b6"),
+  ttft: chartSvgColor("--chart-8", "#a78bfa"),
+  tps: chartSvgColor("--chart-2", "#34d399"),
+  grid: "rgba(148, 163, 184, 0.08)",
+  tick: chartSvgColor("--muted-foreground", "#94a3b8"),
+})
+
+const modelColor = (index: number) => {
+  const variable = MODEL_COLOR_VARS[index % MODEL_COLOR_VARS.length]
+  return chartSvgColor(variable, "#818cf8")
 }
 
 let gradientId = 0
 function nextGradientId(prefix: string) {
   gradientId += 1
   return `${prefix}-${gradientId}`
-}
-
-function modelColor(index: number) {
-  return MODEL_COLORS[index % MODEL_COLORS.length]
 }
 
 // ── Formatters ────────────────────────────────────────────────────────────────
@@ -359,13 +361,15 @@ function resolveModelCost(
 
 // ── Small shared UI primitives ────────────────────────────────────────────────
 
+// Light mode needs darker steps for AA text contrast on near-white cards
+// (measured: -400 shades land at 1.6-2.7:1); dark mode keeps the -400s.
 const KPI_TONES = {
   primary: { icon: "bg-primary/12 text-primary", value: "text-primary" },
-  cyan: { icon: "bg-cyan-400/10 text-cyan-400", value: "text-cyan-400" },
-  emerald: { icon: "bg-emerald-400/10 text-emerald-400", value: "text-emerald-400" },
-  pink: { icon: "bg-pink-400/10 text-pink-400", value: "text-pink-400" },
-  amber: { icon: "bg-amber-400/10 text-amber-400", value: "text-amber-400" },
-  violet: { icon: "bg-violet-400/10 text-violet-400", value: "text-violet-400" },
+  cyan: { icon: "bg-cyan-400/10 text-cyan-700 dark:text-cyan-400", value: "text-cyan-700 dark:text-cyan-400" },
+  emerald: { icon: "bg-emerald-400/10 text-emerald-700 dark:text-emerald-400", value: "text-emerald-700 dark:text-emerald-400" },
+  pink: { icon: "bg-pink-400/10 text-pink-700 dark:text-pink-400", value: "text-pink-700 dark:text-pink-400" },
+  amber: { icon: "bg-amber-400/10 text-amber-700 dark:text-amber-400", value: "text-amber-700 dark:text-amber-400" },
+  violet: { icon: "bg-violet-400/10 text-violet-700 dark:text-violet-400", value: "text-violet-700 dark:text-violet-400" },
 } as const
 
 type KpiTone = keyof typeof KPI_TONES
@@ -490,7 +494,7 @@ function PricingHero({
           </div>
         </div>
         <div className="sm:min-w-[150px] sm:text-right">
-          <div className="font-mono text-2xl font-semibold tracking-tight text-pink-400">
+          <div className="font-mono text-2xl font-semibold tracking-tight text-pink-700 dark:text-pink-400">
             {fmtCost(value, displayKnown)}
           </div>
           <div className="mt-1 text-[10px] text-muted-foreground/60">current recorded period</div>
@@ -508,7 +512,7 @@ function PricingHero({
             Gateway spend
             <Info className="size-3" />
           </div>
-          <div className="mt-1 font-mono text-xs font-semibold text-emerald-400">{fmtCost(gatewaySpend, true)}</div>
+          <div className="mt-1 font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-400">{fmtCost(gatewaySpend, true)}</div>
           <div className="mt-0.5 text-[10px] leading-4 text-muted-foreground/55">What the gateway reported as payable after plan coverage.</div>
         </div>
         <div className="px-4 py-3 sm:px-5">
@@ -558,7 +562,7 @@ function ProviderLimit({ account }: { account: ProviderAccountUsage }) {
                 <div className="h-1.5 overflow-hidden rounded-full bg-muted/50">
                   <div
                     className={cn(
-                      "h-full rounded-full transition-all",
+                      "h-full rounded-full transition-[width] duration-300",
                       used >= 90 ? "bg-red-400" : used >= 70 ? "bg-amber-400" : "bg-primary",
                     )}
                     style={{ width: `${used}%` }}
@@ -791,20 +795,20 @@ function ActivityChart({ data, fmtCost }: { data: DailyView[]; fmtCost: (value: 
           <AreaChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
             <defs>
               <linearGradient id={areaGradient} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={metric === "tokens" ? CHART_COLORS.output : CHART_COLORS.value} stopOpacity={0.28} />
-                <stop offset="95%" stopColor={metric === "tokens" ? CHART_COLORS.output : CHART_COLORS.value} stopOpacity={0.02} />
+                <stop offset="0%" stopColor={metric === "tokens" ? chartColors().output : chartColors().value} stopOpacity={0.28} />
+                <stop offset="95%" stopColor={metric === "tokens" ? chartColors().output : chartColors().value} stopOpacity={0.02} />
               </linearGradient>
             </defs>
             <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.08)" />
             <XAxis
               dataKey="label"
-              tick={{ fontSize: 9, fill: "#94a3b8" }}
+              tick={{ fontSize: 9, fill: chartColors().tick }}
               axisLine={false}
               tickLine={false}
               interval="preserveStartEnd"
             />
             <YAxis
-              tick={{ fontSize: 9, fill: "#94a3b8" }}
+              tick={{ fontSize: 9, fill: chartColors().tick }}
               axisLine={false}
               tickLine={false}
               width={52}
@@ -822,13 +826,13 @@ function ActivityChart({ data, fmtCost }: { data: DailyView[]; fmtCost: (value: 
             />
             {metric === "tokens" ? (
               <>
-                <Area type="monotone" dataKey="input_tokens" name="Fresh input" stackId="tokens" stroke={CHART_COLORS.input} fill={CHART_COLORS.input} fillOpacity={0.7} strokeWidth={1.5} dot={false} />
-                <Area type="monotone" dataKey="cache_read_tokens" name="Cached input" stackId="tokens" stroke={CHART_COLORS.cache} fill={CHART_COLORS.cache} fillOpacity={0.72} strokeWidth={1.5} dot={false} />
-                <Area type="monotone" dataKey="output_tokens" name="Output" stackId="tokens" stroke={CHART_COLORS.output} fill={`url(#${areaGradient})`} fillOpacity={1} strokeWidth={1.7} dot={false} />
-                <Legend wrapperStyle={{ fontSize: 10, color: "#94a3b8", paddingTop: 8 }} iconType="circle" iconSize={6} />
+                <Area type="monotone" dataKey="input_tokens" name="Fresh input" stackId="tokens" stroke={chartColors().input} fill={chartColors().input} fillOpacity={0.7} strokeWidth={1.5} dot={false} />
+                <Area type="monotone" dataKey="cache_read_tokens" name="Cached input" stackId="tokens" stroke={chartColors().cache} fill={chartColors().cache} fillOpacity={0.72} strokeWidth={1.5} dot={false} />
+                <Area type="monotone" dataKey="output_tokens" name="Output" stackId="tokens" stroke={chartColors().output} fill={`url(#${areaGradient})`} fillOpacity={1} strokeWidth={1.7} dot={false} />
+                <Legend wrapperStyle={{ fontSize: 10, color: chartColors().tick, paddingTop: 8 }} iconType="circle" iconSize={6} />
               </>
             ) : (
-              <Area type="monotone" dataKey="value" name="API value" stroke={CHART_COLORS.value} fill={`url(#${areaGradient})`} strokeWidth={2} dot={false} />
+              <Area type="monotone" dataKey="value" name="API value" stroke={chartColors().value} fill={`url(#${areaGradient})`} strokeWidth={2} dot={false} />
             )}
           </AreaChart>
         </ResponsiveContainer>
@@ -875,7 +879,7 @@ function TopModels({ models, totalValue, fmtCost }: { models: EnrichedModel[]; t
                   <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: modelColor(index) }} />
                   <span className="truncate font-mono text-xs font-medium">{usageRouteLabel(model)}</span>
                 </div>
-                <span className="shrink-0 font-mono text-xs font-semibold text-pink-400">
+                <span className="shrink-0 font-mono text-xs font-semibold text-pink-700 dark:text-pink-400">
                   {totalValue > 0 ? fmtCost(model.resolvedCost.amount, model.resolvedCost.known) : `${fmtTokens(model.volume)} tokens`}
                 </span>
               </div>
@@ -1059,7 +1063,7 @@ function ModelRecentHistory({ model, history, metadata, fmtCost }: { model: Enri
                 <td className="px-3 py-2 text-muted-foreground/75">{timestampLabel(entry.timestamp)}</td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">{fmtTokens(entry.input_tokens + entry.cache_read_tokens + entry.output_tokens)}</td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-muted-foreground/70">{fmtTokens(entry.input_tokens)} / {fmtTokens(entry.cache_read_tokens)}</td>
-                <td className="px-3 py-2 text-right font-mono font-semibold text-pink-400">{fmtCost(resolved.amount, resolved.known)}</td>
+                <td className="px-3 py-2 text-right font-mono font-semibold text-pink-700 dark:text-pink-400">{fmtCost(resolved.amount, resolved.known)}</td>
               </tr>
             )
           })}
@@ -1106,7 +1110,7 @@ function ModelDetail({ model, history, metadata, fmtCost, currency }: { model: E
           )}
         </div>
         <div className="sm:text-right">
-          <div className="font-mono text-xl font-semibold text-pink-400">{fmtCost(model.resolvedCost.amount, model.resolvedCost.known)}</div>
+          <div className="font-mono text-xl font-semibold text-pink-700 dark:text-pink-400">{fmtCost(model.resolvedCost.amount, model.resolvedCost.known)}</div>
           <div className="mt-1 text-[10px] text-muted-foreground/55">API-equivalent value · {currency}</div>
         </div>
       </div>
@@ -1120,8 +1124,8 @@ function ModelDetail({ model, history, metadata, fmtCost, currency }: { model: E
 
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
         <DetailMetric label="Token volume" value={fmtTokens(model.volume)} detail={`${fmtExactTokens(model.volume)} exact`} />
-        <DetailMetric label="Cache hit" value={fmtPercent(model.cacheHit)} tone="text-cyan-400" />
-        <DetailMetric label="Reasoning" value={fmtTokens(model.reasoning_tokens)} detail="included in output" tone="text-violet-400" />
+        <DetailMetric label="Cache hit" value={fmtPercent(model.cacheHit)} tone="text-cyan-700 dark:text-cyan-400" />
+        <DetailMetric label="Reasoning" value={fmtTokens(model.reasoning_tokens)} detail="included in output" tone="text-violet-700 dark:text-violet-400" />
         <DetailMetric label="Sessions" value={fmtExactTokens(model.sessions)} tone="text-primary" />
       </div>
 
@@ -1188,7 +1192,7 @@ function ModelBreakdownTab({ models, history, metadata, fmtCost, currency }: { m
                     }
                   }}
                   className={cn(
-                    "cursor-pointer border-b border-border/15 outline-none transition-colors last:border-b-0 hover:bg-card/60 focus-visible:bg-primary/[0.08]",
+                    "cursor-pointer border-b border-border/15 outline-none transition-colors last:border-b-0 hover:bg-card/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                     selected && "bg-primary/[0.07]",
                   )}
                 >
@@ -1206,12 +1210,12 @@ function ModelBreakdownTab({ models, history, metadata, fmtCost, currency }: { m
                       <div className="mt-0.5 truncate pl-4 text-[10px] text-muted-foreground/50">{model.resolvedCost.metadata.displayName}</div>
                     )}
                   </td>
-                  <td className="px-3 py-3 text-right font-mono font-semibold text-pink-400">{fmtCost(model.resolvedCost.amount, model.resolvedCost.known)}</td>
-                  <td className="px-3 py-3 text-right font-mono text-emerald-400/80">{fmtCost(model.cost, true)}</td>
+                  <td className="px-3 py-3 text-right font-mono font-semibold text-pink-700 dark:text-pink-400">{fmtCost(model.resolvedCost.amount, model.resolvedCost.known)}</td>
+                  <td className="px-3 py-3 text-right font-mono text-emerald-700/80 dark:text-emerald-400/80">{fmtCost(model.cost, true)}</td>
                   <td className="px-3 py-3 text-right font-mono tabular-nums">{fmtTokens(model.volume)}</td>
-                  <td className="px-3 py-3 text-right font-mono tabular-nums text-cyan-400">{fmtPercent(model.cacheHit)}</td>
-                  <td className="px-3 py-3 text-right font-mono tabular-nums text-amber-400">{fmtMs(model.avg_ttft_ms)}</td>
-                  <td className="px-3 py-3 text-right font-mono tabular-nums text-emerald-400">{fmtTps(model.avg_tps)}</td>
+                  <td className="px-3 py-3 text-right font-mono tabular-nums text-cyan-700 dark:text-cyan-400">{fmtPercent(model.cacheHit)}</td>
+                  <td className="px-3 py-3 text-right font-mono tabular-nums text-amber-700 dark:text-amber-400">{fmtMs(model.avg_ttft_ms)}</td>
+                  <td className="px-3 py-3 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400">{fmtTps(model.avg_tps)}</td>
                   <td className="px-2 py-3 text-right text-muted-foreground/45"><ChevronRight className={cn("size-3.5 transition-transform", selected && "rotate-90 text-primary")} /></td>
                 </tr>
               )
@@ -1264,9 +1268,9 @@ function LatestRequestCard() {
       </div>
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
         <DetailMetric label="TTFT" value={fmtMs(ttft)} tone="text-primary" />
-        <DetailMetric label="Total" value={fmtMs(timing.total_duration_ms)} tone="text-emerald-400" />
-        <DetailMetric label="Headers" value={fmtMs(timing.ttft_headers_ms)} tone="text-amber-400" />
-        <DetailMetric label="First event" value={fmtMs(timing.ttft_first_event_ms)} tone="text-cyan-400" />
+        <DetailMetric label="Total" value={fmtMs(timing.total_duration_ms)} tone="text-emerald-700 dark:text-emerald-400" />
+        <DetailMetric label="Headers" value={fmtMs(timing.ttft_headers_ms)} tone="text-amber-700 dark:text-amber-400" />
+        <DetailMetric label="First event" value={fmtMs(timing.ttft_first_event_ms)} tone="text-cyan-700 dark:text-cyan-400" />
       </div>
     </div>
   )
@@ -1283,13 +1287,13 @@ function PerformanceMetricChart({ perf, metric }: { perf: PerfRecord[]; metric: 
   }))
   const values = valid.map((record) => metric === "ttft" ? record.ttft_ms : record.tps)
   const averageValue = average(values)
-  const stroke = metric === "ttft" ? CHART_COLORS.ttft : CHART_COLORS.tps
+  const stroke = metric === "ttft" ? chartColors().ttft : chartColors().tps
 
   if (valid.length === 0) {
     return (
       <div className="rounded-xl border border-dashed border-border/30 bg-card/20 p-4">
         <div className="flex items-center gap-2 text-xs font-medium">
-          {metric === "ttft" ? <Clock className="size-3.5 text-primary" /> : <Zap className="size-3.5 text-emerald-400" />}
+          {metric === "ttft" ? <Clock className="size-3.5 text-primary" /> : <Zap className="size-3.5 text-emerald-700 dark:text-emerald-400" />}
           {metric === "ttft" ? "Time to first token" : "Generation speed"}
         </div>
         <div className="flex min-h-[190px] flex-col items-center justify-center text-center text-xs text-muted-foreground/50">
@@ -1305,7 +1309,7 @@ function PerformanceMetricChart({ perf, metric }: { perf: PerfRecord[]; metric: 
       <div className="flex items-start justify-between gap-3">
         <div>
           <div className="flex items-center gap-2 text-xs font-medium">
-            {metric === "ttft" ? <Clock className="size-3.5 text-primary" /> : <Zap className="size-3.5 text-emerald-400" />}
+            {metric === "ttft" ? <Clock className="size-3.5 text-primary" /> : <Zap className="size-3.5 text-emerald-700 dark:text-emerald-400" />}
             {metric === "ttft" ? "Time to first token" : "Generation speed"}
           </div>
           <div className="mt-1 text-[10px] text-muted-foreground/55">{metric === "ttft" ? "Earliest reasoning or response token, latest samples" : "Per-model samples, measured over generation time"}</div>
@@ -1318,7 +1322,7 @@ function PerformanceMetricChart({ perf, metric }: { perf: PerfRecord[]; metric: 
             <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.08)" />
             <XAxis dataKey="index" tick={false} axisLine={false} tickLine={false} />
             <YAxis
-              tick={{ fontSize: 9, fill: "#94a3b8" }}
+              tick={{ fontSize: 9, fill: chartColors().tick }}
               axisLine={false}
               tickLine={false}
               width={52}
@@ -1339,7 +1343,7 @@ function PerformanceMetricChart({ perf, metric }: { perf: PerfRecord[]; metric: 
             {models.map((model, index) => (
               <Line key={model} type="monotone" dataKey={model} name={shortModelId(model)} stroke={modelColor(index)} strokeWidth={1.7} dot={false} connectNulls />
             ))}
-            {models.length > 1 && <Legend wrapperStyle={{ fontSize: 10, color: "#94a3b8", paddingTop: 8 }} iconType="circle" iconSize={6} />}
+            {models.length > 1 && <Legend wrapperStyle={{ fontSize: 10, color: chartColors().tick, paddingTop: 8 }} iconType="circle" iconSize={6} />}
           </LineChart>
         </ResponsiveContainer>
       </div>
@@ -1376,7 +1380,7 @@ function RecentPerformance({ perf }: { perf: PerfRecord[] }) {
                 <td className="px-3 py-2 text-muted-foreground/70">{timestampLabel(record.ts)}</td>
                 <td className="max-w-[220px] truncate px-3 py-2 font-mono text-foreground/80">{shortModelId(record.model)}</td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-primary">{fmtMs(record.ttft_ms)}</td>
-                <td className="px-3 py-2 text-right font-mono tabular-nums text-emerald-400">{fmtTps(record.tps)}</td>
+                <td className="px-3 py-2 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400">{fmtTps(record.tps)}</td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-muted-foreground/70">{fmtTokens(record.output_tokens)}</td>
               </tr>
             ))}
@@ -1444,9 +1448,9 @@ function HistoryTable({ data, fmtCost }: { data: DailyView[]; fmtCost: (value: n
               <td className="px-3 py-3 font-medium sm:px-4">{entry.label}</td>
               <td className="px-3 py-3 text-right font-mono tabular-nums text-muted-foreground/75">{fmtExactTokens(entry.sessions)}</td>
               <td className="px-3 py-3 text-right font-mono tabular-nums">{fmtTokens(entry.volume)}</td>
-              <td className="px-3 py-3 text-right font-mono tabular-nums text-cyan-400">{fmtPercent(entry.cacheHit)}</td>
-              <td className="px-3 py-3 text-right font-mono font-semibold text-pink-400">{fmtCost(entry.value, entry.valueKnown)}</td>
-              <td className="px-3 py-3 text-right font-mono text-emerald-400/80">{fmtCost(entry.cost, true)}</td>
+              <td className="px-3 py-3 text-right font-mono tabular-nums text-cyan-700 dark:text-cyan-400">{fmtPercent(entry.cacheHit)}</td>
+              <td className="px-3 py-3 text-right font-mono font-semibold text-pink-700 dark:text-pink-400">{fmtCost(entry.value, entry.valueKnown)}</td>
+              <td className="px-3 py-3 text-right font-mono text-emerald-700/80 dark:text-emerald-400/80">{fmtCost(entry.cost, true)}</td>
             </tr>
           ))}
         </tbody>

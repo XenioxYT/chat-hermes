@@ -270,7 +270,7 @@ export default function AppearanceTab(_props: AppearanceTabProps) {
         aria-label={`Use ${label} as the base colour`}
         aria-pressed={baseAccent === colour}
         title={`${label}: ${oklchToHex(colour)}`}
-        className={`flex size-11 items-center justify-center rounded-full border transition-all ${baseAccent === colour ? "border-primary ring-2 ring-primary/40 ring-offset-2 ring-offset-background" : "border-border/40 hover:scale-105"}`}
+        className={`flex size-11 items-center justify-center rounded-full border transition-[border-color,box-shadow,transform] ${baseAccent === colour ? "border-primary ring-2 ring-primary/40 ring-offset-2 ring-offset-background" : "border-border/40 hover:scale-[1.04]"}`}
       >
         <span className="size-8 rounded-full shadow-inner" style={{ background: `oklch(${colour})` }} />
       </button>

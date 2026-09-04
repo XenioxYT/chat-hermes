@@ -3,6 +3,8 @@ import { createPortal } from "react-dom"
 import { AnimatePresence, motion } from "framer-motion"
 import { Check, ChevronDown, ChevronRight, Zap, Cpu, Search, Eye, Sparkles, Code, Star, Clock, Loader2 } from "lucide-react"
 import { canonicalModelProviderSlug, getModelMetaFor, refreshModelMeta, shortModelId, useModelMeta } from "../api/modelsDev"
+import { cn } from "@/lib/utils"
+import { useMenuKeyboard } from "@/lib/menuKeys"
 
 interface ProviderSection {
   slug: string
@@ -129,6 +131,9 @@ export function ModelPicker({
   const searchRef = useRef<HTMLInputElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const dropdownRef = useRef<HTMLDivElement>(null)
+  const closeDropdown = useCallback(() => setOpen(false), [])
+  // Keyboard support without stealing focus from the search input.
+  useMenuKeyboard(dropdownRef, closeDropdown, open, false)
 
   // Build search query matching — MUST be before useEffect that references it
   const normalizedQuery = search.toLowerCase().trim()
@@ -417,16 +422,9 @@ export function ModelPicker({
         {/* Favourites section */}
         {favEntries.length > 0 && (
           <div>
-            <div style={{
-              display: "flex", alignItems: "center", gap: 6,
-              padding: "8px 14px 4px",
-            }}>
-              <Star style={{ width: 10, height: 10, color: "#fbbf24", fill: "#fbbf24" }} />
-              <span style={{
-                fontSize: 11, fontWeight: 700, letterSpacing: "0.1em",
-                textTransform: "uppercase",
-                color: "#d4d4d4",
-              }}>
+            <div className="flex items-center gap-1.5 px-[14px] pb-1 pt-2">
+              <Star className="size-2.5 fill-amber-600 text-amber-600 dark:fill-amber-400 dark:text-amber-400" />
+              <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-foreground/80">
                 Favourites
               </span>
             </div>
@@ -438,40 +436,25 @@ export function ModelPicker({
               return (
                 <div
                   key={`fav-${providerSlug}-${modelId}`}
-                  style={{
-                    display: "flex", alignItems: "center",
-                    padding: "7px 14px",
-                    background: isActive ? "rgba(255,255,255,0.09)" : "transparent",
-                  }}
+                  className={cn("flex items-center rounded-md px-[14px] py-[7px] transition-colors", isActive ? "bg-foreground/[0.06]" : "hover:bg-muted/40")}
                 >
                   <button
                     type="button"
                     onClick={() => selectModel(providerSlug, modelId)}
-                    style={{
-                      flex: 1, display: "flex", border: "none", cursor: "pointer", textAlign: "left",
-                      background: "transparent", padding: 0,
-                    }}
+                    className="flex flex-1 cursor-pointer border-0 bg-transparent p-0 text-left"
                   >
-                    <span style={{
-                      width: 5, height: 5, borderRadius: "50%", flexShrink: 0,
-                      marginTop: 6,
-                      background: isActive ? "var(--primary, #4ade80)" : "transparent",
-                      border: isActive ? "none" : "1px solid color-mix(in srgb, var(--border, #555) 70%, transparent)",
-                    }} />
+                    <span className={cn("mt-1.5 size-[5px] shrink-0 rounded-full transition-colors", isActive ? "bg-primary" : "border border-[color-mix(in_srgb,var(--border)_70%,transparent)]")} />
                     <div style={{ flex: 1, minWidth: 0, marginLeft: 8 }}>
-                      <div style={{
-                        display: "flex", alignItems: "center", gap: 6,
-                        fontSize: 12, fontWeight: 500, color: "#e4e4e4",
-                      }}>
-                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                        <span className="truncate" title={meta?.displayName || shortName}>
                           {meta?.displayName || shortName}
                         </span>
                         {isActive && (
-                          <Check style={{ width: 11, height: 11, flexShrink: 0, color: "var(--primary, #4ade80)" }} />
+                          <Check className="size-[11px] shrink-0 text-primary" />
                         )}
                       </div>
-                      <div style={{ marginTop: 2, fontSize: 10, color: "#888" }}>
-                        <span style={{ opacity: 0.7 }}>{providerName}</span>
+                      <div className="mt-0.5 text-[10px] text-muted-foreground/70">
+                        <span>{providerName}</span>
                         {meta && <span> · {fmtCtx(meta.ctxIn)} ctx</span>}
                       </div>
                     </div>
@@ -479,13 +462,11 @@ export function ModelPicker({
                   <button
                     type="button"
                     onClick={(e) => { e.stopPropagation(); toggleFavourite(providerSlug, modelId) }}
-                    style={{
-                      background: "none", border: "none", cursor: "pointer", padding: "4px",
-                      flexShrink: 0, display: "flex", alignItems: "center",
-                    }}
+                    className="flex shrink-0 cursor-pointer items-center rounded-sm p-1 opacity-40 transition-opacity hover:opacity-100"
                     title="Remove from favourites"
+                    aria-label={meta ? `Remove ${meta.displayName || shortName} from favourites` : "Remove from favourites"}
                   >
-                    <Star style={{ width: 12, height: 12, color: "#fbbf24", fill: "#fbbf24" }} />
+                    <Star className="size-3 fill-amber-600 text-amber-600 dark:fill-amber-400 dark:text-amber-400" />
                   </button>
                 </div>
               )
@@ -496,19 +477,9 @@ export function ModelPicker({
         {/* Recent section */}
         {recentEntries.length > 0 && (
           <div>
-            <div style={{
-              display: "flex", alignItems: "center", gap: 6,
-              padding: "8px 14px 4px",
-              borderTop: favEntries.length > 0
-                ? "1px solid color-mix(in srgb, var(--border, #444) 35%, transparent)"
-                : undefined,
-            }}>
-              <Clock style={{ width: 10, height: 10, color: "#94a3b8" }} />
-              <span style={{
-                fontSize: 11, fontWeight: 700, letterSpacing: "0.1em",
-                textTransform: "uppercase",
-                color: "#d4d4d4",
-              }}>
+            <div className={cn("flex items-center gap-1.5 px-[14px] pb-1 pt-2", favEntries.length > 0 && "border-t border-border/35")}>
+              <Clock className="size-2.5 text-muted-foreground" />
+              <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-foreground/80">
                 Recent
               </span>
             </div>
@@ -520,40 +491,25 @@ export function ModelPicker({
               return (
                 <div
                   key={`recent-${providerSlug}-${modelId}`}
-                  style={{
-                    display: "flex", alignItems: "center",
-                    padding: "7px 14px",
-                    background: isActive ? "rgba(255,255,255,0.09)" : "transparent",
-                  }}
+                  className={cn("flex items-center rounded-md px-[14px] py-[7px] transition-colors", isActive ? "bg-foreground/[0.06]" : "hover:bg-muted/40")}
                 >
                   <button
                     type="button"
                     onClick={() => selectModel(providerSlug, modelId)}
-                    style={{
-                      flex: 1, display: "flex", border: "none", cursor: "pointer", textAlign: "left",
-                      background: "transparent", padding: 0,
-                    }}
+                    className="flex flex-1 cursor-pointer border-0 bg-transparent p-0 text-left"
                   >
-                    <span style={{
-                      width: 5, height: 5, borderRadius: "50%", flexShrink: 0,
-                      marginTop: 6,
-                      background: isActive ? "var(--primary, #4ade80)" : "transparent",
-                      border: isActive ? "none" : "1px solid color-mix(in srgb, var(--border, #555) 70%, transparent)",
-                    }} />
+                    <span className={cn("mt-1.5 size-[5px] shrink-0 rounded-full transition-colors", isActive ? "bg-primary" : "border border-[color-mix(in_srgb,var(--border)_70%,transparent)]")} />
                     <div style={{ flex: 1, minWidth: 0, marginLeft: 8 }}>
-                      <div style={{
-                        display: "flex", alignItems: "center", gap: 6,
-                        fontSize: 12, fontWeight: 500, color: "#e4e4e4",
-                      }}>
-                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                        <span className="truncate" title={meta?.displayName || shortName}>
                           {meta?.displayName || shortName}
                         </span>
                         {isActive && (
-                          <Check style={{ width: 11, height: 11, flexShrink: 0, color: "var(--primary, #4ade80)" }} />
+                          <Check className="size-[11px] shrink-0 text-primary" />
                         )}
                       </div>
-                      <div style={{ marginTop: 2, fontSize: 10, color: "#888" }}>
-                        <span style={{ opacity: 0.7 }}>{providerName}</span>
+                      <div className="mt-0.5 text-[10px] text-muted-foreground/70">
+                        <span>{providerName}</span>
                         {meta && <span> · {fmtCtx(meta.ctxIn)} ctx</span>}
                       </div>
                     </div>
@@ -561,13 +517,10 @@ export function ModelPicker({
                   <button
                     type="button"
                     onClick={(e) => { e.stopPropagation(); toggleFavourite(providerSlug, modelId) }}
-                    style={{
-                      background: "none", border: "none", cursor: "pointer", padding: "4px",
-                      flexShrink: 0, display: "flex", alignItems: "center",
-                    }}
+                    className="flex shrink-0 cursor-pointer items-center rounded-sm p-1 opacity-40 transition-opacity hover:opacity-100"
                     title="Add to favourites"
                   >
-                    <Star style={{ width: 12, height: 12, color: "#888", fill: "none" }} />
+                    <Star className="size-3 text-muted-foreground" />
                   </button>
                 </div>
               )
@@ -589,24 +542,16 @@ export function ModelPicker({
                 }))
               }
             }}
-            style={{
-              display: "flex", alignItems: "center", gap: 6, width: "100%",
-              border: "none", background: "transparent", cursor: normalizedQuery ? "default" : "pointer",
-              padding: "8px 14px 4px",
-              borderTop: i > 0 || favEntries.length > 0 || recentEntries.length > 0
-                ? "1px solid color-mix(in srgb, var(--border, #444) 35%, transparent)"
-                : undefined,
-              textAlign: "left",
-            }}
+            className={cn(
+              "flex w-full items-center gap-1.5 border-0 bg-transparent px-[14px] pb-1 pt-2 text-left",
+              normalizedQuery ? "cursor-default" : "cursor-pointer",
+              (i > 0 || favEntries.length > 0 || recentEntries.length > 0) && "border-t border-border/35",
+            )}
           >
             <span style={{
               flex: 1, display: "flex", alignItems: "center", gap: 6,
             }}>
-              <span style={{
-                fontSize: 11, fontWeight: 700, letterSpacing: "0.1em",
-                textTransform: "uppercase",
-                color: "#d4d4d4",
-              }}>
+              <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-foreground/80">
                 {section.name}
               </span>
               {section.is_current && (
@@ -622,8 +567,8 @@ export function ModelPicker({
             </span>
             {!normalizedQuery && (
               collapsedSections[section.slug]
-                ? <ChevronRight style={{ width: 12, height: 12, opacity: 0.4, flexShrink: 0 }} />
-                : <ChevronDown style={{ width: 12, height: 12, opacity: 0.4, flexShrink: 0 }} />
+                ? <ChevronRight className="size-3 shrink-0 opacity-40" />
+                : <ChevronDown className="size-3 shrink-0 opacity-40" />
             )}
           </button>
 
@@ -637,106 +582,63 @@ export function ModelPicker({
             return (
               <div
                 key={`${section.slug}-${modelId}`}
-                style={{
-                  display: "flex", alignItems: "center",
-                  padding: "7px 14px",
-                  background: isActive ? "rgba(255,255,255,0.09)" : "transparent",
-                }}
+                className={cn("flex items-center rounded-md px-[14px] py-[7px] transition-colors", isActive ? "bg-foreground/[0.06]" : "hover:bg-muted/40")}
               >
                 <button
                   type="button"
                   onClick={() => selectModel(section.slug, modelId)}
-                  style={{
-                    flex: 1, display: "flex", border: "none", cursor: "pointer", textAlign: "left",
-                    background: "transparent", padding: 0,
-                  }}
+                  className="flex flex-1 cursor-pointer border-0 bg-transparent p-0 text-left"
                 >
-                  <span style={{
-                    width: 5, height: 5, borderRadius: "50%", flexShrink: 0,
-                    marginTop: 6,
-                    background: isActive ? "var(--primary, #4ade80)" : "transparent",
-                    border: isActive ? "none" : "1px solid color-mix(in srgb, var(--border, #555) 70%, transparent)",
-                    transition: "background 0.15s",
-                  }} />
+                  <span className={cn("mt-1.5 size-[5px] shrink-0 rounded-full transition-colors", isActive ? "bg-primary" : "border border-[color-mix(in_srgb,var(--border)_70%,transparent)]")} />
 
                   <div style={{ flex: 1, minWidth: 0, marginLeft: 8 }}>
-                    <div style={{
-                      display: "flex", alignItems: "center", gap: 6,
-                      fontSize: 12, fontWeight: 500,
-                      color: "#e4e4e4",
-                    }}>
-                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                        {meta?.displayName || shortName}
+                    <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                      <span className="truncate" title={meta?.displayName || shortName}>
+                          {meta?.displayName || shortName}
                       </span>
                       {isActive && (
-                        <Check style={{ width: 11, height: 11, flexShrink: 0,
-                          color: "var(--primary, #4ade80)" }} />
+                        <Check className="size-[11px] shrink-0 text-primary" />
                       )}
                     </div>
 
                     {meta ? (
-                      <div style={{
-                        display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap",
-                        marginTop: 2, fontSize: 10,
-                        color: "#a6a6a6",
-                      }}>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
                         {/* Context */}
                         <span>{fmtCtx(meta.ctxIn)} ctx</span>
 
                         {/* Vision */}
                         {meta.vision && (
-                          <span style={{
-                            background: "rgba(129,140,248,0.15)",
-                            color: "#818cf8",
-                            padding: "0 4px", borderRadius: 3, fontSize: 9,
-                            display: "inline-flex", alignItems: "center", gap: 2,
-                          }}>
-                            <Eye style={{ width: 9, height: 9 }} />
+                          <span className="inline-flex items-center gap-0.5 rounded-sm bg-violet-400/15 px-1 text-[9px] text-violet-700 dark:text-violet-400">
+                            <Eye className="size-[9px]" />
                             vision
                           </span>
                         )}
 
                         {/* Reasoning */}
                         {meta.reasoning && (
-                          <span style={{
-                            background: "rgba(251,191,36,0.15)",
-                            color: "#fbbf24",
-                            padding: "0 4px", borderRadius: 3, fontSize: 9,
-                            display: "inline-flex", alignItems: "center", gap: 2,
-                          }}>
-                            <Sparkles style={{ width: 9, height: 9 }} />
+                          <span className="inline-flex items-center gap-0.5 rounded-sm bg-amber-400/15 px-1 text-[9px] text-amber-700 dark:text-amber-400">
+                            <Sparkles className="size-[9px]" />
                             reasoning
                           </span>
                         )}
 
                         {/* Open source */}
                         {meta.openSource && (
-                          <span style={{
-                            background: "rgba(52,211,153,0.15)",
-                            color: "#34d399",
-                            padding: "0 4px", borderRadius: 3, fontSize: 9,
-                            display: "inline-flex", alignItems: "center", gap: 2,
-                          }}>
-                            <Code style={{ width: 9, height: 9 }} />
+                          <span className="inline-flex items-center gap-0.5 rounded-sm bg-emerald-400/15 px-1 text-[9px] text-emerald-700 dark:text-emerald-400">
+                            <Code className="size-[9px]" />
                             open
                           </span>
                         )}
 
                         {/* Pricing */}
                         {(meta.priceIn || meta.priceOut) && (
-                          <span style={{
-                            background: "rgba(148,163,184,0.12)",
-                            color: "#94a3b8",
-                            padding: "0 4px", borderRadius: 3, fontSize: 9,
-                          }}>
+                          <span className="rounded-sm bg-slate-400/15 px-1 text-[9px] text-muted-foreground">
                             ${meta.priceIn || "—"} / ${meta.priceOut || "—"}
                           </span>
                         )}
                       </div>
                     ) : (
-                      <div style={{
-                        marginTop: 2, fontSize: 10, color: "#666",
-                      }}>
+                      <div className="mt-0.5 text-[10px] text-muted-foreground/70">
                         Unknown
                       </div>
                     )}
@@ -745,18 +647,11 @@ export function ModelPicker({
                 <button
                   type="button"
                   onClick={(e) => { e.stopPropagation(); toggleFavourite(section.slug, modelId) }}
-                  style={{
-                    background: "none", border: "none", cursor: "pointer", padding: "4px",
-                    flexShrink: 0, display: "flex", alignItems: "center",
-                    opacity: isFav ? 1 : 0.35,
-                  }}
+                  className={cn("flex shrink-0 cursor-pointer items-center rounded-sm p-1 transition-opacity", isFav ? "opacity-100" : "opacity-40 hover:opacity-100")}
                   title={isFav ? "Remove from favourites" : "Add to favourites"}
+                  aria-label={isFav ? `Remove ${meta?.displayName || shortName} from favourites` : `Add ${meta?.displayName || shortName} to favourites`}
                 >
-                  <Star style={{
-                    width: 12, height: 12,
-                    color: isFav ? "#fbbf24" : "#888",
-                    fill: isFav ? "#fbbf24" : "none",
-                  }} />
+                  <Star className={cn("size-3", isFav ? "fill-amber-600 text-amber-600 dark:fill-amber-400 dark:text-amber-400" : "text-muted-foreground")} />
                 </button>
               </div>
             )
@@ -783,7 +678,7 @@ export function ModelPicker({
         className={`
           inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg
           border border-transparent px-2 text-xs font-medium text-muted-foreground/80
-          transition-all outline-none hover:bg-muted hover:text-foreground
+          transition-[background-color,color] outline-none hover:bg-muted hover:text-foreground
           focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30
           disabled:pointer-events-none disabled:opacity-50
           ${open

@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useState, useEffect, useRef, useTransition, useLayoutEffect } from "react"
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion"
+import { useMenuKeyboard } from "@/lib/menuKeys"
 import {
   ArrowDown,
   ArrowUp,
@@ -1532,7 +1533,7 @@ const ThinkingDisclosure = React.memo(function ThinkingDisclosure({
         )}
         <ChevronDown className={cn("size-4 shrink-0 transition-transform duration-250", open ? "rotate-180" : "-rotate-90")} />
       </button>
-      <div className={cn("grid transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]", open ? "grid-rows-[1fr]" : "grid-rows-[0fr]")} >
+      <div className={cn("grid transition-[grid-template-rows] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]", open ? "grid-rows-[1fr]" : "grid-rows-[0fr]")} >
         <div className="min-h-0 overflow-hidden">
           <ThinkingBody
             thinking={thinking}
@@ -1705,7 +1706,7 @@ const TodoDisclosure = React.memo(function TodoDisclosure({
         </span>
         <ChevronDown className={cn("size-4 shrink-0 transition-transform duration-250", open ? "rotate-180" : "-rotate-90")} />
       </button>
-      <div className={cn("grid transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]", open ? "grid-rows-[1fr]" : "grid-rows-[0fr]")}>
+      <div className={cn("grid transition-[grid-template-rows] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]", open ? "grid-rows-[1fr]" : "grid-rows-[0fr]")}>
         <div className="min-h-0 overflow-hidden">
           <div className="border-t border-border/60 px-3 py-2">
             <ul className="space-y-1.5">
@@ -1893,6 +1894,8 @@ function MessageActions({
   const [speaking, setSpeaking] = useState(false)
   const [readAloudAvailable, setReadAloudAvailable] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
+  const closeMenu = useCallback(() => setMenuOpen(false), [])
+  useMenuKeyboard(menuRef, closeMenu, menuOpen)
 
   useEffect(() => {
     const updateCapabilities = () => setReadAloudAvailable(Boolean(nativeCapabilities().readAloud && nativeBridge()?.speak))
@@ -1988,7 +1991,7 @@ function MessageActions({
           )
         })()
       )}
-      <Button variant="ghost" size="icon-xs" onClick={handleCopy} title="Copy message">
+      <Button variant="ghost" size="icon-xs" onClick={handleCopy} title="Copy message" aria-label="Copy message">
         {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
       </Button>
       {message.role === "assistant" && readAloudAvailable && (
@@ -1997,13 +2000,13 @@ function MessageActions({
         </Button>
       )}
       {onBookmark && (
-        <Button variant="ghost" size="icon-xs" onClick={() => onBookmark(message.id)} title={isBookmarked ? "Remove bookmark" : "Bookmark message"}>
-          <Star className={cn("size-3", isBookmarked ? "fill-yellow-500 text-yellow-500" : "")} />
+        <Button variant="ghost" size="icon-xs" onClick={() => onBookmark(message.id)} title={isBookmarked ? "Remove bookmark" : "Bookmark message"} aria-label={isBookmarked ? "Remove bookmark" : "Bookmark message"}>
+          <Star className={cn("size-3", isBookmarked ? "fill-amber-600 text-amber-600 dark:fill-amber-400 dark:text-amber-400" : "")} />
         </Button>
       )}
       {(onEdit || onDelete) && (
         <div className="relative" ref={menuRef}>
-          <Button variant="ghost" size="icon-xs" onClick={() => setMenuOpen((v) => !v)} title="More actions">
+          <Button variant="ghost" size="icon-xs" onClick={() => setMenuOpen((v) => !v)} title="More actions" aria-label="Message actions">
             <MoreHorizontal className="size-3" />
           </Button>
           <AnimatePresence>

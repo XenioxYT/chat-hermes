@@ -134,7 +134,7 @@ export default function FilePreviewPanel({
         if (cancelled) return
         setState({
           status: "error",
-          message: err instanceof Error ? err.message : "Failed to load file",
+          message: err instanceof Error ? err.message : "Couldn't load this file. It may have moved or been deleted.",
         })
       })
     return () => {

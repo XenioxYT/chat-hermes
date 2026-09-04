@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { motion, AnimatePresence } from "framer-motion"
 import { ArrowDownCircle, Cable, Check, Copy, Info, LogOut, Maximize2, Menu, Monitor, PanelLeftClose, Pencil, Play, Plus, Search, Settings, Star, X, AlertCircle, Zap } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { useMenuKeyboard } from "@/lib/menuKeys"
 import SessionSidebar from "./SessionSidebar"
 import MessageList from "./MessageList"
 import MessageInput from "./MessageInput"
@@ -341,6 +342,9 @@ export default function ChatPage({
 
   // ── Export menu ─────────────────────────────────────────────────────────
   const [exportMenuOpen, setExportMenuOpen] = useState(false)
+  const exportMenuRef = useRef<HTMLDivElement>(null)
+  const closeExportMenu = useCallback(() => setExportMenuOpen(false), [])
+  useMenuKeyboard(exportMenuRef, closeExportMenu, exportMenuOpen)
 
   // Session features: search, slash commands, export and bookmarks
   const [showSearch, setShowSearch] = useState(false)
@@ -2225,12 +2229,13 @@ export default function ChatPage({
                 )}
               </Button>
             )}
-            <div className="relative">
+            <div className="relative" ref={exportMenuRef}>
               <Button
                 variant="ghost"
                 size="icon-sm"
                 onClick={() => setExportMenuOpen((v) => !v)}
                 title="Export conversation"
+                aria-label="Export conversation"
                 disabled={!activeSessionId}
               >
                 <Download className="size-4" />
@@ -2238,7 +2243,7 @@ export default function ChatPage({
               {exportMenuOpen && (
                 <>
                   <div className="fixed inset-0 z-10" onClick={() => setExportMenuOpen(false)} />
-                  <div className="absolute right-0 top-full z-20 mt-1 w-44 overflow-hidden rounded-lg border border-border/70 bg-popover py-1 shadow-lg">
+                  <div role="menu" className="absolute right-0 top-full z-20 mt-1 w-44 overflow-hidden rounded-lg border border-border/70 bg-popover py-1 shadow-lg">
                     <button
                       type="button"
                       onClick={() => handleExport("markdown")}
@@ -2304,14 +2309,14 @@ export default function ChatPage({
                     className="flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground/50"
                   />
                   {searchQuery && (
-                    <button type="button" onClick={() => { setSearchQuery(""); setSearchResults([]) }} className="text-muted-foreground hover:text-foreground">
+                    <button type="button" onClick={() => { setSearchQuery(""); setSearchResults([]) }} className="text-muted-foreground hover:text-foreground" aria-label="Clear search query">
                       <X className="size-3.5" />
                     </button>
                   )}
                   <Button variant="secondary" size="xs" onClick={handleSearchMessages} disabled={searching || !searchQuery.trim()}>
                     {searching ? "Searching..." : "Search"}
                   </Button>
-                  <Button variant="ghost" size="icon-xs" onClick={toggleSearch}>
+                  <Button variant="ghost" size="icon-xs" onClick={toggleSearch} aria-label="Close search">
                     <X className="size-3.5" />
                   </Button>
                 </div>
@@ -2344,7 +2349,7 @@ export default function ChatPage({
                 <div className="mb-2 flex items-center gap-2">
                   <Star className="size-4 fill-yellow-500 text-yellow-500" />
                   <span className="text-xs font-medium">Bookmarked Messages</span>
-                  <Button variant="ghost" size="icon-xs" onClick={toggleBookmarks}>
+                  <Button variant="ghost" size="icon-xs" onClick={toggleBookmarks} aria-label="Close bookmarks">
                     <X className="size-3.5" />
                   </Button>
                 </div>
@@ -2448,9 +2453,9 @@ export default function ChatPage({
                     onClick={jumpDown}
                     className={cn(
                       "glass flex items-center gap-1.5 rounded-full px-4 py-2 text-xs",
-                      "text-muted-foreground shadow-lg transition-all",
+                      "text-muted-foreground shadow-lg transition-[color,box-shadow,transform]",
                       "hover:text-foreground hover:shadow-xl hover:glow-border",
-                      "active:scale-95",
+                      "active:scale-[0.96]",
                     )}
                   >
                     <ArrowDownCircle className="size-4" />

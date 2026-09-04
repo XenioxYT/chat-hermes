@@ -59,6 +59,10 @@ html.reduce-motion .aurora-glow {
     --chart-3: oklch(0.6759 0.2187 10.6927);
     --chart-4: oklch(0.9058 0.1489 189.5823);
     --chart-5: oklch(0.7957 0.1175 20.6473);
+    --chart-6: oklch(0.72 0.14 200);
+    --chart-7: oklch(0.80 0.16 90);
+    --chart-8: oklch(0.62 0.20 300);
+    --chart-9: oklch(0.70 0.20 350);
     --sidebar: oklch(1.0000 0 0);
     --sidebar-foreground: oklch(0 0 0);
     --sidebar-primary: oklch(0.62 0.18 145);
@@ -109,6 +113,10 @@ html.reduce-motion .aurora-glow {
     --chart-3: oklch(0.9013 0.0704 339.0721);
     --chart-4: oklch(0.9207 0.1231 191.4263);
     --chart-5: oklch(0.7957 0.1175 20.6473);
+    --chart-6: oklch(0.9207 0.1231 191.4263);
+    --chart-7: oklch(0.9058 0.1231 90);
+    --chart-8: oklch(0.9013 0.0704 300);
+    --chart-9: oklch(0.9013 0.09 350);
     --sidebar: oklch(0.10 0 0);
     --sidebar-foreground: oklch(0.9551 0 0);
     --sidebar-primary: oklch(0.62 0.18 145);
@@ -734,6 +742,13 @@ html {
 @keyframes fadeIn {
   from { opacity: 0; }
   to { opacity: 1; }
+}
+
+/* Suppress transitions during a theme flip so colours snap instead of smearing */
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition: none !important;
 }
 
 /* Recharts: remove grey background on bar hover */

@@ -23,6 +23,7 @@ import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Separator } from "@/components/ui/separator"
 import { cn } from "@/lib/utils"
+import { useMenuKeyboard } from "@/lib/menuKeys"
 
 interface DateGroup {
   label: string
@@ -251,6 +252,8 @@ export default function SessionSidebar({
   const [renameValue, setRenameValue] = useState("")
   const [showArchived, setShowArchived] = useState(false)
   const contextMenuRef = useRef<HTMLDivElement>(null)
+  const closeContextMenu = useCallback(() => setContextMenuSessionId(null), [])
+  useMenuKeyboard(contextMenuRef, closeContextMenu, contextMenuSessionId !== null)
   const renameInputRef = useRef<HTMLInputElement>(null)
   const sidebarScrollRef = useRef<HTMLDivElement>(null)
   const rowHeightsRef = useRef<Map<string, number>>(new Map())
@@ -460,7 +463,7 @@ export default function SessionSidebar({
       >
         <div
           className={cn(
-            "group relative rounded-[6px] border transition-all duration-200",
+            "group relative rounded-[6px] border transition-[border-color,background-color,box-shadow] duration-200",
             isActive
               ? "sidebar-active-border bg-sidebar-accent shadow-sm"
               : "sidebar-hover border-transparent",
@@ -512,7 +515,7 @@ export default function SessionSidebar({
       >
         <div
           className={cn(
-            "group relative rounded-[6px] border transition-all duration-200",
+            "group relative rounded-[6px] border transition-[border-color,background-color,box-shadow] duration-200",
             isActive
               ? "sidebar-active-border bg-sidebar-accent shadow-sm"
               : "sidebar-hover border-transparent",
@@ -578,6 +581,7 @@ export default function SessionSidebar({
               }}
               className="absolute right-2 top-2 z-10 size-6"
               title="Click again to confirm"
+              aria-label="Confirm delete session"
             >
               <Trash2 className="size-2.5" />
             </Button>
@@ -595,10 +599,11 @@ export default function SessionSidebar({
                 )
               }}
               className={cn(
-                "absolute right-2 top-2 size-6 opacity-0 transition-opacity group-hover:opacity-100",
+                "absolute right-2 top-2 size-6 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100",
                 contextMenuSessionId === session.session_id && "opacity-100",
               )}
               title="More actions"
+              aria-label="Session actions"
             >
               <MoreHorizontal className="size-2.5" />
             </Button>
@@ -807,7 +812,7 @@ export default function SessionSidebar({
   return (
     <aside
       className={cn(
-        "sidebar-drawer flex h-full flex-col border-r border-sidebar-border sidebar-bg text-sidebar-foreground backdrop-blur transition-all duration-300 ease-in-out",
+        "sidebar-drawer flex h-full flex-col border-r border-sidebar-border sidebar-bg text-sidebar-foreground backdrop-blur transition-[width,transform] duration-300 ease-in-out",
         open ? "w-64" : "w-0 overflow-hidden",
       )}
     >
@@ -855,6 +860,7 @@ export default function SessionSidebar({
                   <button
                     type="button"
                     title="Search conversation titles"
+                    aria-label="Search conversation titles"
                     onClick={() => { setSearchMode("titles"); setSearchQuery("") }}
                     className={cn(
                       "px-1.5 py-0.5 text-[9px] font-medium transition-colors",
@@ -868,6 +874,7 @@ export default function SessionSidebar({
                   <button
                     type="button"
                     title="Full-text search of message contents"
+                    aria-label="Full-text search of message contents"
                     onClick={() => { setSearchMode("fts"); setSearchQuery("") }}
                     className={cn(
                       "flex items-center gap-0.5 px-1.5 py-0.5 text-[9px] font-medium transition-colors",

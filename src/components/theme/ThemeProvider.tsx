@@ -185,12 +185,19 @@ function resolvedIsDark(theme: ThemeMode): boolean {
 
 function applySettingsToDom(settings: ThemeSettings): void {
   const root = document.documentElement
+  // Suppress every colour transition for this frame: a theme flip touches
+  // background, borders and shadows on nearly every element at once, and the
+  // simultaneous transitions read as a smear instead of a snap.
+  root.classList.add("theme-switching")
   root.classList.toggle("dark", resolvedIsDark(settings.theme))
   root.classList.toggle("reduce-motion", settings.reducedMotion)
   applyAccent(settings.effectiveAccent)
   applyBlurStrength(settings.blurStrength, settings.blurOverrides)
   applyCaStrength(settings.caStrength, settings.caDirection)
   applyFontSettings(settings.fonts)
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => root.classList.remove("theme-switching"))
+  })
 }
 
 function extraFromSettings(settings: ThemeSettings): ExtraSettings {
