@@ -183,6 +183,37 @@ function readableForeground(oklch: string): string {
     : "oklch(1 0 0)"
 }
 
+/**
+ * Pick black or white text that stays readable on `accent` tinted at
+ * `percentage` over the theme background. readableForeground() answers for the
+ * full accent fill (primary buttons); tinted surfaces such as --secondary are
+ * far darker in dark mode, so their foreground must be derived from the
+ * rendered tint rather than from the accent alone.
+ */
+function readableForegroundOnMixed(accent: string, percentage: number): string {
+  const accentParsed = parseOklch(accent)
+  const backgroundValue = getComputedStyle(rootElement()).getPropertyValue("--background").trim()
+  const backgroundParsed = parseOklch(backgroundValue)
+  if (!accentParsed || !backgroundParsed) return readableForeground(accent)
+
+  const accentLinear = oklchToLinearRgb(accentParsed.L, accentParsed.C, accentParsed.H)
+  const backgroundLinear = oklchToLinearRgb(backgroundParsed.L, backgroundParsed.C, backgroundParsed.H)
+  const weight = percentage / 100
+  // color-mix(in srgb, ...) blends gamma-encoded channels, so mirror that here.
+  const mixedHex = accentLinear
+    .map((channel, index) => {
+      const accentSrgb = linearToSrgb(Math.max(0, channel))
+      const backgroundSrgb = linearToSrgb(Math.max(0, backgroundLinear[index]))
+      return weight * accentSrgb + (1 - weight) * backgroundSrgb
+    })
+    .map((channel) => Math.round(Math.max(0, Math.min(1, channel)) * 255).toString(16).padStart(2, "0"))
+    .join("")
+  const mixed = `#${mixedHex}`
+  return contrastRatio("#000000", mixed) >= contrastRatio("#ffffff", mixed)
+    ? "oklch(0 0 0)"
+    : "oklch(1 0 0)"
+}
+
 function mixedColour(accent: string, percentage: number, base: string): string {
   return `color-mix(in srgb, ${accent} ${percentage}%, ${base})`
 }
@@ -361,13 +392,19 @@ export function applyAccent(oklch: string): void {
     root.style.setProperty(variable, accent)
   }
 
-  for (const variable of ["--primary-foreground", "--sidebar-primary-foreground", "--accent-foreground", "--secondary-foreground"]) {
+  for (const variable of ["--primary-foreground", "--sidebar-primary-foreground"]) {
     root.style.setProperty(variable, foreground)
   }
 
   const dark = root.classList.contains("dark")
   root.style.setProperty("--accent", mixedColour(accent, dark ? 24 : 8, "var(--background)"))
   root.style.setProperty("--secondary", mixedColour(accent, dark ? 42 : 8, "var(--background)"))
+  // Secondary surfaces are the accent tinted over the background, which in dark
+  // mode is far darker than the accent itself. Derive their foreground from the
+  // rendered tint (42% dark / 8% light) so pills and secondary buttons keep
+  // readable text for any accent hue.
+  root.style.setProperty("--secondary-foreground", readableForegroundOnMixed(accent, dark ? 42 : 8))
+  root.style.setProperty("--accent-foreground", readableForegroundOnMixed(accent, dark ? 24 : 8))
   root.style.setProperty("--sidebar-accent", mixedColour(accent, dark ? 30 : 8, "var(--sidebar)"))
   // The sidebar-accent chip is always a dark tint in dark mode and a light tint
   // in light mode, so its foreground is theme-fixed rather than accent-derived.
