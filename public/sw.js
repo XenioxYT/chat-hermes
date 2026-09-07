@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hermes-chat-v2';
+const CACHE_NAME = 'hermes-chat-v3';
 const STATIC_ASSETS = [
   '/manifest.json',
   '/icon.svg'
@@ -15,16 +15,43 @@ self.addEventListener('install', (event) => {
   self.skipWaiting();
 });
 
-// Activate: clean up old caches
+// Activate: clean up old caches and stale hashed assets
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((cacheNames) => {
-      return Promise.all(
-        cacheNames
-          .filter((name) => name !== CACHE_NAME)
-          .map((name) => caches.delete(name))
+    (async () => {
+      const names = await caches.keys();
+      // Drop every cache that isn't the current version (also purges the
+      // legacy v2 name after this bump).
+      await Promise.all(
+        names.filter((name) => name !== CACHE_NAME).map((name) => caches.delete(name))
       );
-    })
+      // /assets/ files are content-hashed: an entry whose hash the CURRENT
+      // build's index.html no longer references can never be reused again,
+      // so evict it. Cache Storage has no listing-by-URL API, so walk the
+      // cached request keys instead. If the fresh index fetch fails we skip
+      // eviction entirely (fail-open: keeping stale entries is the old
+      // behaviour and never breaks the app).
+      try {
+        const cache = await caches.open(CACHE_NAME);
+        const keys = await cache.keys();
+        const indexResp = await fetch('/', { cache: 'no-store' });
+        const html = indexResp.ok ? await indexResp.text() : '';
+        const referenced = new Set(
+          [...html.matchAll(/assets\/[A-Za-z0-9_.-]+\.(?:js|css|woff2?|png|svg|ico)/g)].map((m) => m[0])
+        );
+        if (referenced.size > 0) {
+          await Promise.all(
+            keys
+              .map((req) => new URL(req.url).pathname)
+              .filter((p) => p.startsWith('/assets/'))
+              .filter((p) => !referenced.has(p.slice(1)))
+              .map((p) => cache.delete(p))
+          );
+        }
+      } catch (_) {
+        /* fail-open: eviction is best-effort */
+      }
+    })()
   );
   // Take control of all clients immediately
   self.clients.claim();
