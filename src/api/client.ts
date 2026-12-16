@@ -95,6 +95,12 @@ export interface ChatInteraction {
   disabled?: boolean
   selected?: string
   created_at?: number
+  /** Tool-call fields are present when kind === "tool_call". */
+  tool?: string
+  args?: unknown
+  result?: string
+  status?: "running" | "completed" | "error"
+  tool_call_id?: string
 }
 
 export type TodoStatus = "pending" | "in_progress" | "completed" | "cancelled"

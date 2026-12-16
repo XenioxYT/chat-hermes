@@ -1045,19 +1045,37 @@ export default function ChatPage({
         break
       case "interaction":
         if (event.interaction) {
-          const updated = upsertInteraction(streamingInteractionsRef.current, event.interaction)
+          const interaction = event.interaction
+          const updated = upsertInteraction(streamingInteractionsRef.current, interaction)
           streamingInteractionsRef.current = updated
           setStreamingInteractions([...updated])
-          if (event.interaction.kind === "tool_call") {
-            streamingToolCallsRef.current = upsertInteraction(streamingToolCallsRef.current, event.interaction)
+          if (interaction.kind === "tool_call") {
+            streamingToolCallsRef.current = upsertInteraction(streamingToolCallsRef.current, interaction)
             setStreamingToolCalls([...streamingToolCallsRef.current])
-            streamingBlocksRef.current.push({ type: "tool_call", interaction: event.interaction })
-            setStreamingBlocks([...streamingBlocksRef.current])
-            // Reset the live thinking chunk — the next reasoning delta will
-            // create a new text block. The previous text block is now frozen
-            // (immutable) and rendered from the blocks array.
-            setStreamingThinking("")
-            setStreamingReasoningTruncated(false)
+
+            const blocks = streamingBlocksRef.current
+            const blockIndex = blocks.findIndex(
+              (block) =>
+                block?.type === "tool_call" &&
+                block.interaction?.id === interaction.id,
+            )
+            const isNewToolCall = blockIndex === -1
+            if (isNewToolCall) {
+              blocks.push({ type: "tool_call", interaction })
+            } else {
+              // Completion events reuse the same interaction id. Replace the
+              // existing ordered block instead of appending a duplicate.
+              blocks[blockIndex] = { type: "tool_call", interaction }
+            }
+            setStreamingBlocks([...blocks])
+
+            if (isNewToolCall) {
+              // Reset the live thinking chunk — the next reasoning delta will
+              // create a new text block. The previous text block is now frozen
+              // (immutable) and rendered from the blocks array.
+              setStreamingThinking("")
+              setStreamingReasoningTruncated(false)
+            }
             onContent()
           }
         }

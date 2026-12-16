@@ -527,9 +527,10 @@ function buildArtifactEarlyGuard(): string {
     };
     window.onerror = function(message, source, line, column, error) {
       const sourceText = String(source || "");
-      if (/unpkg\\.com|cdnjs\\.cloudflare\\.com/i.test(sourceText)) return true;
-      const detail = String(message || "Script error") + (sourceText ? "\\n" + sourceText : "");
-      window.__hermesArtifactEarlyErrors.push(detail.slice(0, 4000));
+      const details = [String(message || "Script error")];
+      if (sourceText) details.push(sourceText + (line ? ":" + line + ":" + (column || 0) : ""));
+      if (error && error.stack) details.push(String(error.stack));
+      window.__hermesArtifactEarlyErrors.push(details.join("\\n").slice(0, 4000));
       return true;
     };
     window.onunhandledrejection = function(event) {
@@ -553,12 +554,12 @@ function buildReactSrcdoc(code: string, targetOrigin: string, themeInfo: ThemeIn
 <body>
   ${buildArtifactEarlyGuard()}
   <div id="root">Loading artifact...</div>
-  <script src="https://unpkg.com/react@18/umd/react.production.min.js" onerror="window.__hermesArtifactDependencyError('React')"></script>
-  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" onerror="window.__hermesArtifactDependencyError('ReactDOM')"></script>
-  <script src="https://unpkg.com/@babel/standalone@7/babel.min.js" onerror="window.__hermesArtifactDependencyError('Babel')"></script>
-  <script src="https://unpkg.com/prop-types@15.8.1/prop-types.min.js" onerror="window.__hermesArtifactDependencyError('PropTypes')"></script>
-  <script src="https://unpkg.com/recharts@3.8.1/umd/Recharts.js" onerror="window.__hermesArtifactDependencyError('Recharts')"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js" onerror="window.__hermesArtifactDependencyError('d3')"></script>
+  <script crossorigin="anonymous" src="https://unpkg.com/react@18.3.1/umd/react.production.min.js" onerror="window.__hermesArtifactDependencyError('React')"></script>
+  <script crossorigin="anonymous" src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js" onerror="window.__hermesArtifactDependencyError('ReactDOM')"></script>
+  <script crossorigin="anonymous" src="https://unpkg.com/react-is@18.3.1/umd/react-is.production.min.js" onerror="window.__hermesArtifactDependencyError('ReactIs')"></script>
+  <script crossorigin="anonymous" src="https://unpkg.com/@babel/standalone@7.29.8/babel.min.js" onerror="window.__hermesArtifactDependencyError('Babel')"></script>
+  <script crossorigin="anonymous" src="https://unpkg.com/recharts@3.8.1/umd/Recharts.js" onerror="window.__hermesArtifactDependencyError('Recharts')"></script>
+  <script crossorigin="anonymous" src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js" onerror="window.__hermesArtifactDependencyError('d3')"></script>
   <script>
     ${buildThemeScript(themeInfo)}
     ${buildSharedRuntimeScript(targetOrigin)}
@@ -575,7 +576,13 @@ function buildReactSrcdoc(code: string, targetOrigin: string, themeInfo: ThemeIn
       src = src.replace(/import\\s+\\*\\s+as\\s+d3\\s+from\\s*["']d3["'];?/g, "var d3 = window.d3;");
       src = src.replace(/import\\s+\\{([^}]+)\\}\\s+from\\s*["'](?:@\\/components\\/ui\\/[\\w-]+|shadcn|@hermes\\/ui)["'];?/g, "var {$1} = Shadcn;");
       src = src.replace(/import\\s+\\{([^}]+)\\}\\s+from\\s*["']lucide-react["'];?/g, "var {$1} = Icons;");
-      src = src.replace(/import\\s+[^;]+;?/g, "");
+      // Fail clearly on imports that have no injected sandbox equivalent. Do not
+      // use an unanchored import regex: it can match ordinary JSX text such as
+      // "d3 namespace import test" and delete the rest of the source.
+      const unsupportedImport = src.split(String.fromCharCode(10)).find(line => line.trim().startsWith("import "));
+      if (unsupportedImport) {
+        throw new Error("Unsupported artifact import: " + unsupportedImport.trim() + ". Use the documented sandbox imports.");
+      }
 
       const namedDefault = src.match(/export\\s+default\\s+function\\s+([A-Za-z_$][\\w$]*)/);
       if (namedDefault) {

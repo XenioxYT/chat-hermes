@@ -5,6 +5,7 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  CircleAlert,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -556,54 +557,364 @@ function ImageCarousel({ items }: { items: ImageItem[] }) {
 }
 
 // ---------------------------------------------------------------------------
-// ToolCallBubble — compact inline pill for tool calls
+// ToolCallBubble — compact tool call with expandable arguments + result
 // ---------------------------------------------------------------------------
 
+function parseEmbeddedJson(value: unknown): unknown {
+  let current = value
+  for (let depth = 0; depth < 2; depth += 1) {
+    if (typeof current !== "string") break
+    const candidate = current.trim()
+    if (!candidate) break
+    try {
+      const parsed = JSON.parse(candidate)
+      if (typeof parsed === "string" && parsed === current) break
+      current = parsed
+    } catch {
+      break
+    }
+  }
+  return current
+}
+
+function formatToolValue(value: unknown): string {
+  if (typeof value === "string") return value
+  try {
+    return JSON.stringify(value, null, 2) ?? String(value)
+  } catch {
+    return String(value)
+  }
+}
+
+function compactToolValue(value: unknown, maxLength = 80): string {
+  const text = typeof value === "string" ? value : (JSON.stringify(value) ?? "")
+  if (!text) return ""
+  return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text
+}
+
+type ToolRecord = Record<string, unknown>
+
+function isToolRecord(value: unknown): value is ToolRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function hasToolValue(value: unknown): boolean {
+  return value !== undefined && value !== null && value !== ""
+}
+
+function toolFieldLabel(value: string): string {
+  return value.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase())
+}
+
+function normalizeToolResult(value: unknown): unknown {
+  const parsed = parseEmbeddedJson(value)
+  if (!isToolRecord(parsed)) return parsed
+
+  const normalized = { ...parsed }
+  for (const key of ["output", "stdout", "stderr", "error"]) {
+    if (key in normalized) normalized[key] = parseEmbeddedJson(normalized[key])
+  }
+  return normalized
+}
+
+function markdownTextValue(value: unknown): { key: string; text: string } | null {
+  if (typeof value === "string") return { key: "content", text: value }
+  if (!Array.isArray(value)) return null
+
+  const textParts = value.map((part) => {
+    if (!isToolRecord(part) || typeof part.text !== "string") return null
+    return part.text
+  })
+  if (textParts.some((part) => part === null)) return null
+  return { key: "content", text: textParts.join("\n\n") }
+}
+
+function markdownField(value: ToolRecord): { key: string; text: string } | null {
+  for (const key of ["content", "markdown", "body", "text"]) {
+    const content = markdownTextValue(value[key])
+    if (content) return { key, text: content.text }
+  }
+  return null
+}
+
+function ToolResultObjectContent({ value }: { value: ToolRecord }) {
+  const markdown = markdownField(value)
+  if (!markdown) {
+    return (
+      <pre className="max-h-[33vh] overflow-auto whitespace-pre-wrap break-words rounded bg-muted/30 p-2.5 font-mono text-[11px] leading-5 text-strong">
+        {formatToolValue(value)}
+      </pre>
+    )
+  }
+
+  const metadata = Object.entries(value).filter(([key]) => key !== markdown.key)
+  return (
+    <div className="space-y-2">
+      {metadata.length > 0 && (
+        <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 rounded bg-muted/20 px-2.5 py-2 font-mono text-[10px] leading-5">
+          {metadata.map(([key, fieldValue]) => (
+            <React.Fragment key={key}>
+              <span className="text-subtle">{key}</span>
+              <code className="min-w-0 whitespace-pre-wrap break-words text-strong">
+                {formatToolValue(fieldValue)}
+              </code>
+            </React.Fragment>
+          ))}
+        </div>
+      )}
+      <div>
+        <div className="mb-1 text-[10px] text-subtle">{toolFieldLabel(markdown.key)}</div>
+        <div className="max-h-[50vh] overflow-auto rounded bg-muted/20 px-2.5 py-2 text-[11px] leading-5 text-strong">
+          <MarkdownRenderer content={markdown.text} />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function ToolArgumentContent({ value }: { value: unknown }) {
+  if (isToolRecord(value) && typeof value.command === "string") {
+    const options = Object.entries(value).filter(([key]) => key !== "command")
+    return (
+      <div className="space-y-2">
+        <div>
+          <div className="mb-1 text-[10px] text-subtle">command</div>
+          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-muted/30 p-2.5 font-mono text-[11px] leading-5 text-strong">
+            {value.command}
+          </pre>
+        </div>
+        {options.length > 0 && (
+          <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 rounded bg-muted/20 px-2.5 py-2 font-mono text-[10px] leading-5">
+            {options.map(([key, option]) => (
+              <React.Fragment key={key}>
+                <span className="text-subtle">{key}</span>
+                <code className="min-w-0 whitespace-pre-wrap break-words text-strong">
+                  {formatToolValue(option)}
+                </code>
+              </React.Fragment>
+            ))}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-muted/30 p-2.5 font-mono text-[11px] leading-5 text-strong">
+      {formatToolValue(value)}
+    </pre>
+  )
+}
+
+function ToolResultField({ label, value }: { label: string; value: unknown }) {
+  const parsed = normalizeToolResult(value)
+  const parsedRecord = isToolRecord(parsed) ? parsed : null
+  const markdown = parsedRecord ? markdownField(parsedRecord) : null
+  return (
+    <div>
+      <div className="mb-1 text-[10px] text-subtle">{label}</div>
+      {markdown && parsedRecord ? (
+        <ToolResultObjectContent value={parsedRecord} />
+      ) : (
+        <pre className="max-h-[33vh] overflow-auto whitespace-pre-wrap break-words rounded bg-muted/30 p-2.5 font-mono text-[11px] leading-5 text-strong">
+          {formatToolValue(parsed)}
+        </pre>
+      )}
+    </div>
+  )
+}
+
+function ToolResultContent({ value }: { value: unknown }) {
+  const parsed = normalizeToolResult(value)
+  if (!isToolRecord(parsed)) {
+    return <ToolResultField label="Output" value={parsed} />
+  }
+
+  const envelopeKeys = new Set([
+    "output",
+    "stdout",
+    "stderr",
+    "error",
+    "exit_code",
+    "exitCode",
+    "returncode",
+    "return_code",
+  ])
+  const isEnvelope = Object.keys(parsed).some((key) => envelopeKeys.has(key))
+  if (!isEnvelope) return <ToolResultField label="Output" value={parsed} />
+
+  const output = parsed.output ?? parsed.stdout
+  const stderr = parsed.stderr
+  const error = parsed.error
+  const exitCode = parsed.exit_code ?? parsed.exitCode ?? parsed.returncode ?? parsed.return_code
+  const extraEntries = Object.entries(parsed).filter(
+    ([key, fieldValue]) =>
+      !envelopeKeys.has(key) && hasToolValue(fieldValue),
+  )
+
+  return (
+    <div className="space-y-2">
+      {hasToolValue(output) && <ToolResultField label="Output" value={output} />}
+      {hasToolValue(stderr) && <ToolResultField label="Stderr" value={stderr} />}
+      {hasToolValue(error) && <ToolResultField label="Error" value={error} />}
+      {hasToolValue(exitCode) && (
+        <div className="flex items-center gap-2 rounded bg-muted/20 px-2.5 py-1.5 font-mono text-[10px]">
+          <span className="text-subtle">Exit code</span>
+          <code className="text-strong">{formatToolValue(exitCode)}</code>
+        </div>
+      )}
+      {extraEntries.map(([key, fieldValue]) => (
+        <ToolResultField key={key} label={toolFieldLabel(key)} value={fieldValue} />
+      ))}
+    </div>
+  )
+}
+
 function ToolCallBubble({ interaction }: { interaction?: ChatInteraction }) {
+  const [expanded, setExpanded] = useState(false)
+  const [copied, setCopied] = useState<"args" | "result" | null>(null)
+
   // Defensive: a malformed block must never crash the reasoning panel.
   if (!interaction) return null
-  const [expanded, setExpanded] = useState(false)
 
-  // Build a short arg preview from content (truncated JSON or text)
+  const copyToolValue = async (value: string, field: "args" | "result") => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(value)
+      } else {
+        const textarea = document.createElement("textarea")
+        textarea.value = value
+        textarea.setAttribute("readonly", "true")
+        textarea.style.position = "fixed"
+        textarea.style.opacity = "0"
+        document.body.appendChild(textarea)
+        textarea.select()
+        document.execCommand("copy")
+        textarea.remove()
+      }
+      setCopied(field)
+      window.setTimeout(() => setCopied(null), 1600)
+    } catch {
+      // Clipboard access is optional; the output remains readable without it.
+    }
+  }
+
   const rawContent = interaction.content || ""
-  const firstLine = rawContent.split("\n")[0]?.trim() || ""
-  const argsPreview =
-    firstLine.length > 80 ? firstLine.slice(0, 77) + "..." : firstLine
-  const hasDetails = rawContent.length > 0
-
-  const toolName = interaction.title || interaction.kind || "tool"
+  const toolName =
+    interaction.tool ||
+    interaction.title?.replace(/^Tool:\s*/i, "") ||
+    interaction.kind ||
+    "tool"
+  const rawArgs = interaction.args !== undefined ? interaction.args : rawContent || undefined
+  const argsValue = parseEmbeddedJson(rawArgs)
+  const argsPreviewValue =
+    isToolRecord(argsValue) && typeof argsValue.command === "string"
+      ? argsValue.command
+      : argsValue
+  const argsPreview = argsPreviewValue === undefined ? "" : compactToolValue(argsPreviewValue)
+  const argsCopyText = argsValue === undefined ? "" : formatToolValue(argsValue)
+  const hasResult = interaction.result !== undefined && interaction.result !== null
+  const resultValue = hasResult ? normalizeToolResult(interaction.result) : undefined
+  const resultCopyText = hasResult ? formatToolValue(resultValue) : ""
+  const status = interaction.status || (hasResult ? "completed" : "")
+  const StatusIcon =
+    status === "running"
+      ? Loader2
+      : status === "error"
+        ? CircleAlert
+        : status === "completed"
+          ? Check
+          : null
+  const hasDetails = Boolean(argsValue !== undefined || hasResult || status === "running")
 
   return (
     <div className="my-2 rounded-lg border border-border/40 bg-muted/10 px-2.5 py-1.5">
       <button
         type="button"
-        onClick={() => hasDetails && setExpanded(!expanded)}
+        onClick={() => hasDetails && setExpanded((value) => !value)}
         className={cn(
           "flex w-full items-center gap-2 text-left text-xs",
           hasDetails ? "cursor-pointer hover:opacity-80" : "cursor-default",
         )}
+        aria-expanded={hasDetails ? expanded : undefined}
       >
+        <span className="shrink-0 text-subtle">Tool:</span>
         <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[11px] font-medium text-accent-text">
           {toolName}
         </span>
         {argsPreview && (
-          <span className="min-w-0 flex-1 truncate text-muted-foreground">
+          <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-subtle">
             {argsPreview}
           </span>
+        )}
+        {StatusIcon && (
+          <StatusIcon
+            className={cn(
+              "size-3 shrink-0",
+              status === "running" && "animate-spin text-accent-text",
+              status === "error" && "text-destructive",
+              status === "completed" && "text-accent-text",
+            )}
+            aria-label={status}
+          />
         )}
         {hasDetails && (
           <ChevronDown
             className={cn(
-              "size-3 shrink-0 text-muted-foreground transition-transform",
+              "size-3 shrink-0 text-subtle transition-transform",
               expanded && "rotate-180",
             )}
+            aria-hidden="true"
           />
         )}
       </button>
       {expanded && hasDetails && (
-        <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-muted/30 p-2 font-mono text-[10px] leading-4 text-muted-foreground">
-          {rawContent}
-        </pre>
+        <div className="mt-2 space-y-3 border-t border-border/40 pt-2">
+          {argsValue !== undefined && (
+            <div>
+              <div className="mb-1 flex items-center justify-between gap-2 text-[10px] uppercase tracking-wider text-strong">
+                <span>Arguments</span>
+                {argsCopyText && (
+                  <button
+                    type="button"
+                    onClick={() => void copyToolValue(argsCopyText, "args")}
+                    className="rounded p-1 text-subtle transition-colors hover:bg-muted hover:text-strong"
+                    title="Copy arguments"
+                    aria-label="Copy arguments"
+                  >
+                    {copied === "args" ? <Check className="size-3" /> : <Copy className="size-3" />}
+                  </button>
+                )}
+              </div>
+              <ToolArgumentContent value={argsValue} />
+            </div>
+          )}
+          {(hasResult || status === "running" || status === "error") && (
+            <div>
+              <div className="mb-1 flex items-center justify-between gap-2 text-[10px] uppercase tracking-wider text-strong">
+                <span>Result</span>
+                {resultCopyText && (
+                  <button
+                    type="button"
+                    onClick={() => void copyToolValue(resultCopyText, "result")}
+                    className="rounded p-1 text-subtle transition-colors hover:bg-muted hover:text-strong"
+                    title="Copy result"
+                    aria-label="Copy result"
+                  >
+                    {copied === "result" ? <Check className="size-3" /> : <Copy className="size-3" />}
+                  </button>
+                )}
+              </div>
+              {hasResult ? (
+                <ToolResultContent value={resultValue} />
+              ) : (
+                <div className="rounded bg-muted/30 p-2.5 font-mono text-[11px] leading-5 text-subtle">
+                  {status === "running" ? "Running…" : "No result returned"}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       )}
     </div>
   )

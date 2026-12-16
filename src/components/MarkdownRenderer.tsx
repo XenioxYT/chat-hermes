@@ -39,6 +39,7 @@ const MermaidRenderer = lazy(() => import("./MermaidRenderer"))
 const ChartWidget = lazy(() => import("./ChartWidget"))
 const SyntaxHighlighter = lazy(() => import("./SyntaxHighlightedCode"))
 const CalloutBox = lazy(() => import("./CalloutBox"))
+const ArtifactRenderer = lazy(() => import("./ArtifactRenderer"))
 
 // ---------------------------------------------------------------------------
 // Types
@@ -882,11 +883,18 @@ const PLACEHOLDER_HEIGHTS: Record<string, string> = {
   "source card": "h-28",
 }
 
-function splitStreamingTail(content: string): { main: string; tail: string | null } {
+function splitStreamingTail(content: string): {
+  main: string
+  tail: string | null
+  tailCode: string
+  tailLanguage: string
+  tailTitle?: string
+} {
   // Walk the lines tracking fence state. A fence is open when we've seen an
   // opener (```lang) without a matching closer (```).
   let fenceOpen = false
   let fenceLang = ""
+  let fenceTitle = ""
   let tailStart = -1
   const lines = content.split("\n")
   for (let i = 0; i < lines.length; i++) {
@@ -894,9 +902,11 @@ function splitStreamingTail(content: string): { main: string; tail: string | nul
     if (trimmed.startsWith("```")) {
       if (!fenceOpen) {
         fenceOpen = true
-        // Strip trailing colons so "callout:" / "artifact-react:" fences
-        // resolve to their label keys.
-        fenceLang = trimmed.replace(/^```/, "").trim().split(/\s+/)[0]?.toLowerCase().replace(/[:;]+$/, "") || ""
+        const info = trimmed.slice(3).trim()
+        const firstSpace = info.search(/\s/)
+        const rawLanguage = firstSpace >= 0 ? info.slice(0, firstSpace) : info
+        fenceLang = rawLanguage.toLowerCase().replace(/[:;]+$/, "")
+        fenceTitle = info.slice(rawLanguage.length).replace(/^[:;\s]+/, "").trim()
         tailStart = i
       } else if (trimmed === "```" || trimmed.startsWith("``` ") || trimmed.replace(/`/g, "") === "") {
         fenceOpen = false
@@ -904,23 +914,195 @@ function splitStreamingTail(content: string): { main: string; tail: string | nul
       }
     }
   }
-  if (!fenceOpen || tailStart === -1) return { main: content, tail: null }
+  if (!fenceOpen || tailStart === -1) {
+    return { main: content, tail: null, tailCode: "", tailLanguage: "" }
+  }
   const label = STREAMING_FENCE_LABELS[fenceLang]
-  if (!label) return { main: content, tail: null }
-  return { main: lines.slice(0, tailStart).join("\n"), tail: label }
+  if (!label) return { main: content, tail: null, tailCode: "", tailLanguage: "" }
+  return {
+    main: lines.slice(0, tailStart).join("\n"),
+    tail: label,
+    tailCode: lines.slice(tailStart + 1).join("\n"),
+    tailLanguage: fenceLang,
+    tailTitle: fenceTitle || undefined,
+  }
 }
 
-/** Skeleton that stands in for a streaming rich block until the fence closes. */
-function StreamingFencePlaceholder({ label }: { label: string }) {
+function StreamingFencePlaceholder({
+  label,
+  showLabel = true,
+}: {
+  label: string
+  showLabel?: boolean
+}) {
   const height = PLACEHOLDER_HEIGHTS[label] ?? "h-[160px]"
+  const verb = label === "artifact" ? "Writing" : "Rendering"
   return (
     <div
       className={`my-3 flex ${height} items-center justify-center rounded-xl border border-border/70 bg-card shadow-sm`}
+      aria-label={`${verb} ${label}`}
+      aria-live="polite"
     >
-      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+      <div className="flex items-center gap-2 text-xs text-subtle">
         <span className="size-2 animate-pulse rounded-full bg-primary/70" />
-        <span>Rendering {label}…</span>
+        {showLabel && <span>{verb} {label}…</span>}
       </div>
+    </div>
+  )
+}
+
+function hasBalancedJavaScript(source: string): boolean {
+  const pairs: Record<string, string> = { ")": "(", "]": "[", "}": "{" }
+  const stack: string[] = []
+  let quote: "'" | '"' | "`" | null = null
+  let escaped = false
+  let lineComment = false
+  let blockComment = false
+
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source[index]
+    const next = source[index + 1]
+
+    if (lineComment) {
+      if (char === String.fromCharCode(10)) lineComment = false
+      continue
+    }
+    if (blockComment) {
+      if (char === "*" && next === "/") {
+        blockComment = false
+        index += 1
+      }
+      continue
+    }
+    if (quote) {
+      if (escaped) {
+        escaped = false
+      } else if (char === String.fromCharCode(92)) {
+        escaped = true
+      } else if (char === quote) {
+        quote = null
+      }
+      continue
+    }
+    if (char === "/" && next === "/") {
+      lineComment = true
+      index += 1
+      continue
+    }
+    if (char === "/" && next === "*") {
+      blockComment = true
+      index += 1
+      continue
+    }
+    if (char === "'" || char === '"' || char === "`") {
+      quote = char
+      continue
+    }
+    if (char === "(" || char === "[" || char === "{") {
+      stack.push(char)
+    } else if (char === ")" || char === "]" || char === "}") {
+      if (stack.pop() !== pairs[char]) return false
+    }
+  }
+
+  return !quote && !lineComment && !blockComment && stack.length === 0
+}
+
+/**
+ * Conservative gate for previews of an open streaming fence. It is deliberately
+ * not a JavaScript parser: it only refuses to execute source that visibly ends
+ * inside a string, delimiter or JSX element. A complete fence is still allowed
+ * to report a normal Babel/runtime error in the iframe.
+ */
+function looksLikeCompleteArtifactSource(source: string, kind: "react" | "html"): boolean {
+  const trimmed = source.trim()
+  if (!trimmed || !hasBalancedJavaScript(trimmed)) return false
+  if (kind === "react" && !trimmed.includes("export default")) return false
+  if (/<[A-Za-z][^<>]*$/.test(trimmed)) return false
+
+  const tags: string[] = []
+  const tagPattern = /<>|<\/\s*>|<\/?([A-Za-z][A-Za-z0-9_.:-]*)(?:\s[^<>]*?)?\/?\/>/g
+  let match: RegExpExecArray | null
+  while ((match = tagPattern.exec(trimmed)) !== null) {
+    const token = match[0]
+    if (token === "<>") {
+      tags.push("")
+    } else if (token.startsWith("</")) {
+      if (tags.pop() !== (match[1] || "")) return false
+    } else if (!token.endsWith("/>") && match[1]) {
+      tags.push(match[1])
+    }
+  }
+  return tags.length === 0
+}
+
+function InlineArtifactPreview({
+  code,
+  language,
+  title,
+  streaming,
+  onOpen,
+}: {
+  code: string
+  language: "artifact-react" | "artifact-html"
+  title?: string
+  streaming: boolean
+  onOpen?: (code: string, language: string, title?: string) => void
+}) {
+  const kind = language === "artifact-html" ? "html" : "react"
+  const [stableCode, setStableCode] = useState<string | null>(null)
+  const [writing, setWriting] = useState(true)
+  const latestCode = useRef(code)
+
+  useEffect(() => {
+    latestCode.current = code
+    setWriting(true)
+    if (!looksLikeCompleteArtifactSource(code, kind)) return
+
+    const timer = window.setTimeout(() => {
+      if (latestCode.current === code) {
+        setStableCode(code)
+        setWriting(false)
+      }
+    }, streaming ? 280 : 120)
+    return () => window.clearTimeout(timer)
+  }, [code, kind, streaming])
+
+  const status = writing
+    ? streaming ? "Writing artifact…" : "Preparing preview…"
+    : "Live preview"
+
+  return (
+    <div
+      className="my-3 not-prose"
+      role="region"
+      aria-label={title || "Artifact preview"}
+      aria-busy={writing}
+      data-artifact-state={writing ? "writing" : "ready"}
+    >
+      <div className="mb-1 flex min-h-7 items-center justify-between gap-3 px-1 text-xs">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate font-medium text-foreground">{title || "Artifact"}</span>
+          <span className={writing ? "text-accent-text" : "text-subtle"}>{status}</span>
+        </div>
+        {onOpen && stableCode && (
+          <button
+            type="button"
+            className="shrink-0 rounded-md px-2 py-1 text-subtle transition-colors hover:bg-muted hover:text-foreground"
+            onClick={() => onOpen(stableCode, language, title)}
+          >
+            Open full view
+          </button>
+        )}
+      </div>
+
+      {stableCode ? (
+        <Suspense fallback={<StreamingFencePlaceholder label="artifact" showLabel={false} />}>
+          <ArtifactRenderer code={stableCode} language={language} view="preview" />
+        </Suspense>
+      ) : (
+        <StreamingFencePlaceholder label="artifact" showLabel={false} />
+      )}
     </div>
   )
 }
@@ -981,8 +1163,11 @@ export default function MarkdownRenderer({
 }: MarkdownRendererProps) {
   // While streaming, cut any unterminated fence out of the markdown so the
   // raw JSON/DSL doesn't flash as a code block; render a placeholder instead.
-  const { main, tail } = splitStreamingTail(streaming ? content : "")
+  const { main, tail, tailCode, tailLanguage, tailTitle } = splitStreamingTail(streaming ? content : "")
   const renderContent = streaming ? main : content
+  const streamingArtifactLanguage = tail === "artifact"
+    ? tailLanguage === "artifact-html" ? "artifact-html" : "artifact-react"
+    : null
   const containsMath = /(^|[^\\])\$\$|\\(?:\(|\[|begin\{)/.test(renderContent)
   const [mathPlugins, setMathPlugins] = useState<typeof import("../lib/markdownMath") | null>(null)
 
@@ -1110,6 +1295,17 @@ export default function MarkdownRenderer({
       }
       const artifactInfo = parseArtifactInfo(className, props.node?.data?.meta)
       if (artifactInfo) {
+        if (streamingRef.current) {
+          return (
+            <InlineArtifactPreview
+              code={code}
+              language={artifactInfo.language}
+              title={artifactInfo.title}
+              streaming
+              onOpen={onArtifactSidebar}
+            />
+          )
+        }
         return <ArtifactCard code={code} language={artifactInfo.language} title={artifactInfo.title} onOpen={onArtifactSidebar} />
       }
       // ```quote-email / ```quote-whatsapp / ```quote-file → live quote card
@@ -1194,7 +1390,17 @@ export default function MarkdownRenderer({
   return (
     <div className="prose prose-sm max-w-none dark:prose-invert prose-pre:m-0 prose-pre:bg-transparent prose-pre:p-0 prose-code:before:content-none prose-code:after:content-none">
       {renderMarkdown(renderContent)}
-      {tail && <StreamingFencePlaceholder label={tail} />}
+      {streamingArtifactLanguage ? (
+        <InlineArtifactPreview
+          code={tailCode}
+          language={streamingArtifactLanguage}
+          title={tailTitle}
+          streaming
+          onOpen={onArtifactSidebar}
+        />
+      ) : tail ? (
+        <StreamingFencePlaceholder label={tail} />
+      ) : null}
     </div>
   )
 }

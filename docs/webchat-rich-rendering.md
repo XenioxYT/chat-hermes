@@ -440,7 +440,25 @@ export default function RequestTester() {
 
 The exact sandbox imports and component kit are documented by the artifact runtime. Do not place credentials, tokens, or destructive side effects in an artifact. If the artifact sidebar callback is not available, the renderer retains a readable card/code fallback.
 
-Artifact previews run in an isolated iframe with an early `window.onerror`/unhandled-rejection buffer, dependency `onerror` reporting, stable-size gating for React/Recharts mounts, runtime/import validation, and an in-iframe React error boundary. A failed dependency, malformed export, or user-code exception is converted into a visible `role="alert"` error panel and cannot replace the parent chat renderer. HTML artifacts without a `#root` use the document body as the fallback host.
+During an active response, a closed artifact fence is shown inline as a live preview. An open `artifact-react` or `artifact-html` fence is held out of the Markdown parser and labelled `Writing artifact…`; source is only promoted to the iframe after a conservative check confirms it does not visibly end inside an unbalanced delimiter, string, or JSX element. This prevents the iframe from flashing syntax errors on every streamed token. Once the response is committed, the normal lightweight artifact launcher remains available for the full sidebar view.
+
+Artifact previews run in an isolated iframe with an early `window.onerror`/unhandled-rejection buffer, dependency `onerror` reporting, stable-size gating for React/Recharts mounts, runtime/import validation, and an in-iframe React error boundary. A failed dependency, malformed export, unsupported import, or user-code exception is converted into a visible `role="alert"` error panel and cannot replace the parent chat renderer. HTML artifacts without a `#root` use the document body as the fallback host.
+
+### Artifact runtime contract
+
+The React sandbox uses a deliberately pinned UMD stack:
+
+- React 18.3.1 and ReactDOM 18.3.1;
+- `@babel/standalone` 7.29.8, transformed with the classic JSX runtime;
+- `react-is` 18.3.1;
+- Recharts 3.8.1 from its full `umd/Recharts.js` build;
+- d3 7.9.0.
+
+Recharts 3.8.1 is kept in step with the SPA. Its UMD wrapper requires the additional `react-is` global, and omitting that dependency previously caused the sandbox's Recharts script to fail before user code ran. All CDN URLs are exact-version pinned and use `crossorigin="anonymous"` so dependency errors retain useful diagnostics.
+
+The supported React-side import forms are named imports from `react`, `recharts`, `lucide-react`, and the small `@/components/ui/*` kit, plus `import * as d3 from "d3"`. The runtime rewrites these imports to its injected globals. Unsupported package imports are not installed into the iframe and should not be added to an artifact without extending the runtime deliberately.
+
+Use React state or in-memory values inside artifacts. Do not rely on `localStorage`, `sessionStorage`, cookies, IndexedDB, or same-origin access to `window.parent`. Tailwind is not JIT-compiled inside the iframe, so prefer the injected semantic CSS variables and ordinary CSS for artifact styling. Keep artefacts self-contained and include a short title in the fence info string.
 
 ## 14. Maps
 
